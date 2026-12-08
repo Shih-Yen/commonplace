@@ -13,6 +13,7 @@ const saveInboxBtn = document.getElementById('saveInboxBtn');
 const statusBox = document.getElementById('statusBox');
 const candBox = document.getElementById('candBox');
 const candList = document.getElementById('candList');
+const autoCloseChk = document.getElementById('autoCloseChk');
 
 let activeTab = null;
 let currentArm = null;
@@ -55,7 +56,21 @@ async function init() {
     armBox.style.display = 'block';
     armTitle.textContent = currentArm.title || currentArm.slug;
   }
+
+  // Auto-close companion window preference
+  try {
+    const pref = await ext.storage.local.get('rfAutoClose');
+    autoCloseChk.checked = pref && typeof pref.rfAutoClose === 'boolean' ? pref.rfAutoClose : true;
+  } catch {
+    autoCloseChk.checked = true;
+  }
 }
+
+autoCloseChk.addEventListener('change', async () => {
+  try {
+    await ext.storage.local.set({ rfAutoClose: autoCloseChk.checked });
+  } catch {}
+});
 
 disarmBtn.addEventListener('click', async () => {
   await ext.runtime.sendMessage({ type: 'RF_DISARM_CAPTURE' });

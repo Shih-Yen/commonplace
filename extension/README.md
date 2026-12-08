@@ -7,7 +7,7 @@ A lightweight, **Manifest V3 WebExtension** that lets institutional/paywalled PD
 ---
 
 ## Features
-- **Armed Catch ("Open & Catch PDF"):** Click **Open & Catch PDF** inside Commonplace → opens the publisher page with your browser's institutional SSO/VPN session → when you click **Download PDF** (or view the PDF inline), the extension uploads the PDF straight to `POST /api/papers/<slug>/pdf` (Main Paper first, subsequent PDFs as Supplement) and cancels the redundant `~/Downloads` copy *only after upload succeeds*.
+- **Armed Catch ("Open & Catch PDF"):** Click **Open & Catch PDF** inside Commonplace → pops open a focused, side-by-side companion browser window right alongside Commonplace (using your browser's institutional SSO/VPN session) → when you click **Download PDF** (or view the PDF inline), the extension uploads the PDF straight to `POST /api/papers/<slug>/pdf` (Main Paper first, subsequent PDFs as Supplement), cancels the redundant `~/Downloads` copy *only after upload succeeds*, and automatically closes the side window & snaps focus back to Commonplace *(configurable via a checkbox in the toolbar popup if you want to stay open for Supplements)*.
 - **1-Click Auto-Match on Any Open PDF Tab:** Click the toolbar icon on any PDF open in your browser → backend inspects Page 1 DOI / arXiv ID / title and attaches it automatically (or lets you pick from top candidates).
 - **Quick Inbox Clipper:** Click **Save Page URL to Quick Inbox** on any article or blog post to drop it straight into `inbox_items`.
 
