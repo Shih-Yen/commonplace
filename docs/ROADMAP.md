@@ -53,3 +53,20 @@ Currently, the default worked example (`config/examples/pathology/`) and `TIER1_
 - **Embedding-Gated Journal Auto-Discovery (Zero-LLM):** Analogous to Key Labs discovery, add an **Auto-Discover Journals for My Topics** button in Settings that runs OpenAlex `works?search=<topic_query>&group_by=primary_location.source.id` gated by topic embeddings (`>= 0.72`), proposing top field journals with verified OpenAlex IDs, h-index/2yr-mean-citedness, and OA status for 1-click approval.
 - **AI-Curated Domain Setup Wizard (`./rf onboard "<your field>"` or agent skill):** Given a 2-sentence description of a researcher's discipline (e.g., *"algebraic geometry and homotopy type theory"* or *"computational sociology and labor economics"*), an AI agent drafts a tailored `config/topics.yaml`, verifies recommended journals against OpenAlex (`sources.yaml`), and generates a domain-appropriate Tier-1 / Tier-2 / Tier-3 venue credibility table in `config/quality-heuristics.md`.
 - **Data-Driven Venue Tiering:** Move `TIER1_PATTERNS` / `TIER3_CAUTION_PATTERNS` out of hardcoded Python constants in `backend/ingest/provenance.py` into a user-editable YAML/table (`config/venue-tiers.yaml` or `sources.tier`) so every discipline controls its own credibility baseline without touching Python code.
+
+---
+
+## Maintenance, Branching & Versioning Policy
+
+Now that **Commonplace** is published publicly (`Shih-Yen/commonplace`), all future development follows these rules:
+
+1. **Trunk + Short Feature Branches (GitHub Flow):**
+   - `main` is always runnable and green (typecheck + build + server startup verified). **Never force-push or rewrite history on `main`.**
+   - Build new features or multi-step refactors on a short-lived branch (`feat/<name>`, `fix/<name>`), test locally (using `./rf backup` or an isolated port `8766` + temporary `RF_DB_PATH` for risky DB changes), then merge cleanly into `main` and delete the branch.
+2. **Semantic Versioning (`vMAJOR.MINOR.PATCH`) via Git Tags & Releases:**
+   - `vX.Y.Z` tags on `main` mark stable releases (`PATCH` = bug fixes, `MINOR` = backward-compatible features, `MAJOR` = breaking CLI/API/schema changes; optional `vX.Y.0-beta.1` tags for pre-releases).
+   - Keep versions synced in `backend/api/main.py` and `frontend/package.json`.
+3. **Backward Compatibility & Additive Migrations:**
+   - SQLite schema updates in `init_db()` must be additive and idempotent (`CREATE TABLE IF NOT EXISTS`, `ALTER TABLE ... ADD COLUMN ... DEFAULT ...`) so existing users' `data/research.db` upgrades cleanly on restart.
+   - Preserve `./rf` CLI flags and `docs/SCHEMAS.md` JSON contracts for external agent automations, and keep optional integrations (browser extension, Gmail/Notion, LLM keys) gracefully degrading when absent.
+   - Keep experimental UI additions opt-in (sub-tab or toggle) while iterating.
