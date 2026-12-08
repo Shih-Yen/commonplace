@@ -1,0 +1,7 @@
+# Optional Research Plans (link papers to active manuscripts, grants, or thesis aims).
+# Leave empty (`[]`) if you want a pure general knowledge base without project-specific plans.
+- slug: plan-main-project
+  name: 'Plan 1: Active Manuscript / Project'
+  is_active: true
+  color: '#2563eb'
+  description: Replace with the concrete hypotheses, bottlenecks, or deliverables of your active project.

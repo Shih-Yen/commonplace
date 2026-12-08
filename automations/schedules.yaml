@@ -1,0 +1,154 @@
+# ==============================================================================
+# Commonplace — Scheduled Automation Specifications
+# ==============================================================================
+# Machine- and agent-readable blueprint for reproducing all scheduled agent tasks.
+# Replace `<REPO_ROOT>` with the absolute path to your cloned repository and
+# adjust `timezone` to your local IANA timezone (e.g., America/New_York, UTC).
+#
+# Staggering rationale:
+#   08:00 (every 2d) -> rf-daily-feed      (discovers new papers + publishes digest)
+#   08:15 (daily)    -> rf-inbox-sweep     (ingests Gmail/Notion/GUI inbox & queues deep-reads)
+#   08:30 (daily)    -> rf-deep-read-sweep (expands queued papers into full-text deep-reads)
+#   09:00 (Mon/Thu)  -> rf-linkedin-sweep  (optional browser-assisted LinkedIn feed scan)
+# ==============================================================================
+
+version: 2
+default_timezone: America/New_York
+
+automations:
+  - id: rf-daily-feed
+    name: Daily / Periodic Commonplace Briefing
+    cron: "0 8 */2 * *"
+    cadence_human: "Every 2 days at 08:00 local time (change to '0 8 * * *' for daily)"
+    enabled_by_default: true
+    skill_path: skills/daily-feed/SKILL.md
+    schema_reference: docs/SCHEMAS.md
+    heuristics_reference: config/quality-heuristics.md
+    required_tools:
+      - shell          # Runs <REPO_ROOT>/rf sweep, upsert-papers, save-digest, log-run, backup
+      - file_read      # Reads config/{topics,plans}.yaml, config/quality-heuristics.md, /tmp/rf_shortlist.json
+      - file_write     # Writes /tmp/rf_papers.json and /tmp/rf_digest.json
+      - web_search     # Broader Landscape (Part B): AI releases, clinical trials, funding/policy
+    optional_tools: []
+    allowed_command_prefixes:
+      - "<REPO_ROOT>/rf"
+      - "<REPO_ROOT>/.venv/bin/python"
+    prompt: |
+      Read `<REPO_ROOT>/skills/daily-feed/SKILL.md`, `<REPO_ROOT>/config/quality-heuristics.md`,
+      `<REPO_ROOT>/docs/SCHEMAS.md`, `<REPO_ROOT>/config/topics.yaml`, and `<REPO_ROOT>/config/plans.yaml`,
+      then execute the full Commonplace periodic discovery & structured v2 digest curation workflow.
+
+      Key requirements:
+      1. Run `<REPO_ROOT>/rf sweep --sources journals,topics,arxiv,authors --top 50 --out /tmp/rf_shortlist.json`.
+      2. Apply the 3-tier venue & preprint confidence rubric (`config/quality-heuristics.md`) BEFORE ranking,
+         populating a crisp `confidence_reason` (<=160 chars) on every selected paper.
+      3. Run 3–4 focused web searches for Broader Landscape (`landscape`).
+      4. Emit a structured v2 digest (`schema_version: 2`) with natural human prose in `big_picture`
+         (no `low`-confidence anchors, no backticks, no housekeeping), Two-Track Top Picks (`spotlights`
+         tagged `peer_reviewed` vs `preprint`), 3-tier items (`lead`, `notable`, `radar`), and active
+         emerging signals with 300–500 word `brief_md` primers.
+      5. Persist via `<REPO_ROOT>/rf upsert-papers`, `<REPO_ROOT>/rf save-digest`,
+         `<REPO_ROOT>/rf log-run --task daily-feed`, and `<REPO_ROOT>/rf backup`.
+      6. NEVER set `is_read = true`. Return a concise 6–10 line summary.
+
+  - id: rf-inbox-sweep
+    name: Inbox Sweep (Gmail, Notion & GUI Quick Inbox)
+    cron: "15 8 * * *"
+    cadence_human: "Daily at 08:15 local time (15 min before deep-read sweep)"
+    enabled_by_default: true
+    skill_path: skills/inbox-sweep/SKILL.md
+    schema_reference: docs/SCHEMAS.md
+    required_tools:
+      - shell          # Runs <REPO_ROOT>/rf inbox-list, lookup, upsert-papers, inbox-done, log-run, backup
+      - file_read      # Reads config/topics.yaml and .env (for optional Notion IDs)
+      - file_write     # Writes /tmp/rf_inbox_papers.json
+    optional_tools:
+      - gmail_readonly # Optional: sweeps Google Scholar "new articles" & LinkedIn newsletter emails
+      - notion_mcp     # Optional: sweeps Notion reading-list DB configured in .env
+      - web_search     # Optional: resolves non-paper blog/news URLs dropped into GUI inbox
+    allowed_command_prefixes:
+      - "<REPO_ROOT>/rf"
+      - "<REPO_ROOT>/.venv/bin/python"
+      - "gmail readonly"
+    prompt: |
+      Read `<REPO_ROOT>/skills/inbox-sweep/SKILL.md`, `<REPO_ROOT>/docs/SCHEMAS.md`,
+      and `<REPO_ROOT>/config/topics.yaml`, then run the daily Inbox Sweep.
+
+      Key requirements:
+      1. Process every connected source independently (skip any optional source that is not configured):
+         - Gmail (if connected): Google Scholar `"new articles"` alerts (last 2 days, skip `"new related research"`)
+           and LinkedIn newsletter / researcher post emails (exclude job alerts).
+         - Notion (if connected & `NOTION_LINKS_DATA_SOURCE` is set in `.env`): fetch new links, classify
+           research vs non-research, move processed pages to `NOTION_PROCESSED_PAGE_ID` and append skipped
+           non-research links to `NOTION_SKIPPED_PAGE_ID`.
+         - Web GUI Quick Inbox: run `<REPO_ROOT>/rf inbox-list`, resolve each item via `<REPO_ROOT>/rf lookup`,
+           and mark processed with `<REPO_ROOT>/rf inbox-done --id <id> --paper-slug <slug>`.
+      2. Default ingested inbox papers to `is_starred: true` and `queue_deep_read: true`.
+      3. Persist via `<REPO_ROOT>/rf upsert-papers --file /tmp/rf_inbox_papers.json`,
+         log via `<REPO_ROOT>/rf log-run --task inbox-sweep`, and run `<REPO_ROOT>/rf backup` if papers were added.
+      4. NEVER set `is_read = true` and NEVER send/delete emails. Return a concise 4–8 line summary.
+
+  - id: rf-deep-read-sweep
+    name: Full-Text Deep-Read Sweep
+    cron: "30 8 * * *"
+    cadence_human: "Daily at 08:30 local time (processes up to 10 queued papers)"
+    enabled_by_default: true
+    skill_path: skills/deep-read-sweep/SKILL.md
+    schema_reference: docs/SCHEMAS.md
+    required_tools:
+      - shell          # Runs <REPO_ROOT>/rf queue, resolve-concept, save-deep-reads-dir, defer-paper, log-run, backup; curl for OA PDFs
+      - file_read      # Reads downloaded PDFs or full-text extracts
+      - file_write     # Writes /tmp/rf_dr/dr_<slug>.json files (NEVER shell heredocs)
+    optional_tools:
+      - paperclip      # Optional biomedical/arXiv full-text CLI (`paperclip lookup doi <DOI>`)
+      - subagents      # Optional parallel subagents for batch reading
+    allowed_command_prefixes:
+      - "<REPO_ROOT>/rf"
+      - "<REPO_ROOT>/.venv/bin/python"
+      - "curl"
+      - "paperclip"
+    prompt: |
+      Read `<REPO_ROOT>/skills/deep-read-sweep/SKILL.md` and `<REPO_ROOT>/docs/SCHEMAS.md`,
+      then run the daily Deep-Read Sweep for up to 10 pending papers.
+
+      Key requirements:
+      1. Fetch the prioritized queue with `<REPO_ROOT>/rf queue --limit 10` (never grep files).
+      2. For each paper, obtain full text in order: local PDF -> `paperclip` (if installed) -> OA/arXiv PDF download
+         to `<REPO_ROOT>/pdfs/<slug>.pdf` (verify `%PDF` header and >15 KB).
+      3. STRICT DEFER RULE: If full text cannot be retrieved for a paywalled research paper, run
+         `<REPO_ROOT>/rf defer-paper --slug <slug> --reason "<brief reason>"` — NEVER fabricate a deep-read from an abstract.
+      4. For each readable paper, resolve 2–4 concepts via `<REPO_ROOT>/rf resolve-concept` to avoid synonyms,
+         optionally extract up to 2 key figures via `backend.api.helpers.extract_pdf_figures`, and write
+         `/tmp/rf_dr/dr_<slug>.json` using file-write tools (never `cat << EOF` heredocs).
+      5. Save all prepared deep-reads in ONE direct command (never wrap in a bash `for` loop or `&&` chain):
+         `<REPO_ROOT>/rf save-deep-reads-dir --dir /tmp/rf_dr`
+      6. Log via `<REPO_ROOT>/rf log-run --task deep-read-sweep`, run `<REPO_ROOT>/rf backup`,
+         and return a concise table of completed vs deferred slugs.
+
+  - id: rf-linkedin-sweep
+    name: LinkedIn Home-Feed Sweep (Optional, Browser-Assisted)
+    cron: "0 9 * * 1,4"
+    cadence_human: "Mondays & Thursdays at 09:00 local time (bounded, read-only)"
+    enabled_by_default: false
+    skill_path: skills/linkedin-sweep/SKILL.md
+    schema_reference: docs/SCHEMAS.md
+    required_tools:
+      - browser        # Authenticated browser subagent with user-approved linkedin.com access
+      - shell          # Runs <REPO_ROOT>/rf lookup, upsert-papers, log-run
+      - file_read      # Reads config/topics.yaml
+      - file_write     # Writes /tmp/rf_linkedin_papers.json
+    optional_tools: []
+    allowed_command_prefixes:
+      - "<REPO_ROOT>/rf"
+      - "<REPO_ROOT>/.venv/bin/python"
+    prompt: |
+      Read `<REPO_ROOT>/skills/linkedin-sweep/SKILL.md`, `<REPO_ROOT>/docs/SCHEMAS.md`,
+      and `<REPO_ROOT>/config/topics.yaml`, then run a bounded, read-only LinkedIn feed sweep.
+
+      Key requirements:
+      1. Inspect at most 25–30 recent posts on `https://www.linkedin.com/feed/` via the browser subagent.
+      2. STRICT SAFETY: Never like, comment, repost, or follow. If LinkedIn shows a login/2FA/bot check
+         or if browser access to `linkedin.com` is declined, stop cleanly and report the status.
+      3. Resolve linked papers via `<REPO_ROOT>/rf lookup`, skip duplicates, upsert new papers/insights
+         with `source_channel: "linkedin"`, and log via `<REPO_ROOT>/rf log-run --task linkedin-sweep`.
+      4. NEVER set `is_read = true`. Return a concise 5–8 line summary.

@@ -1,0 +1,382 @@
+export interface TagChip {
+  slug: string
+  name: string
+  color: string
+  is_primary?: boolean
+}
+
+export interface PaperSummary {
+  id: number
+  slug: string
+  title: string
+  authors: string
+  senior_author?: string
+  senior_author_role?: 'corresponding' | 'last' | string
+  affiliation?: string
+  venue: string
+  source_type?: 'peer_reviewed' | 'preprint' | 'caution_venue' | 'news' | string
+  venue_tier?: number
+  pub_date: string
+  date_added: string
+  doi: string
+  arxiv_id: string
+  url: string
+  code_url: string
+  has_code: boolean
+  pdf_path: string
+  figures: string[]
+  confidence: string
+  confidence_reason: string
+  summary: string
+  key_takeaway: string
+  lemma: string
+  plan_implication: string
+  modality: string
+  datasets: string[]
+  tags: string[]
+  is_read: boolean
+  is_starred: boolean
+  user_feedback: number
+  deep_read_status: 'none' | 'pending' | 'complete' | 'deferred'
+  deep_read_date: string
+  deferred_reason: string
+  source_channel: string
+  has_notes: boolean
+  topics: TagChip[]
+  plans: TagChip[]
+  collections: TagChip[]
+  concept_count: number
+  search_score?: {
+    rrf: number
+    semantic: number
+    bm25_rank?: number | null
+  }
+}
+
+export interface PaperPdfAnnotation {
+  page: number
+  kind: string
+  quote: string
+  note: string
+}
+
+export interface PaperPdfAttachment {
+  id: number
+  label: string
+  file_path: string
+  orig_filename: string
+  size_bytes: number
+  is_primary: boolean
+  annotations: PaperPdfAnnotation[]
+  annotations_count: number
+  exists: boolean
+  created_at: string
+}
+
+export interface PaperDetail extends PaperSummary {
+  abstract: string
+  pdfs?: PaperPdfAttachment[]
+  pinned_pi_topics?: { slug: string; name: string; researcher_id?: number; researcher_name?: string }[]
+  key_claims: string[]
+  methods: string
+  results: string
+  limitations: string
+  body_md: string
+  user_notes: string
+  concepts: {
+    id: number
+    slug: string
+    canonical_name: string
+    tier: string
+    paper_count: number
+    contribution_note: string
+  }[]
+  digests: {
+    slug: string
+    date: string
+    title: string
+    item_number: number
+    headline: string
+  }[]
+  bibtex: string
+}
+
+export interface DigestSummary {
+  id: number
+  slug: string
+  date: string
+  title: string
+  covers: string
+  is_read: boolean
+  schema_version?: number
+  counts_line: string
+  paper_count: number
+}
+
+export interface DigestKeyFinding {
+  label: string
+  detail: string
+}
+
+export interface DigestItem {
+  id: number
+  paper_id: number | null
+  paper_slug: string
+  item_number: number
+  is_starred: number
+  tier?: 'lead' | 'notable' | 'radar' | string
+  topic_slug?: string
+  plan_slug?: string
+  topic_info?: { slug: string; name: string; color: string } | null
+  plan_info?: { slug: string; name: string; color: string } | null
+  section_name: string
+  headline: string
+  tldr?: string
+  key_findings?: DigestKeyFinding[]
+  limitation?: string
+  lemma?: string
+  plan_connection?: string
+  carry_for_work: string
+  excerpt_md: string
+  paper_title?: string
+  authors?: string
+  senior_author?: string
+  senior_author_role?: 'corresponding' | 'last' | string
+  affiliation?: string
+  is_tracked_pi?: boolean
+  venue?: string
+  source_type?: 'peer_reviewed' | 'preprint' | 'caution_venue' | 'news' | string
+  venue_tier?: number
+  pub_date?: string
+  confidence?: string
+  confidence_reason?: string
+  paper_read?: number
+  paper_starred?: number
+  user_feedback?: number
+  deep_read_status?: string
+  pdf_path?: string
+  has_code?: number
+  code_url?: string
+  url?: string
+}
+
+export interface DigestBigPictureItem {
+  theme: string
+  body: string
+}
+
+export interface DigestSpotlight {
+  track?: 'peer_reviewed' | 'preprint' | string
+  paper_slug: string
+  label: string
+  venue?: string
+  source_type?: string
+  venue_tier?: number
+  confidence?: string
+  confidence_reason?: string
+  paper_read?: boolean
+  authors?: string
+  senior_author?: string
+  senior_author_role?: 'corresponding' | 'last' | string
+  affiliation?: string
+  is_tracked_pi?: boolean
+  finding: string
+  takeaway: string
+}
+
+export interface DigestLandscapeItem {
+  category: string
+  title: string
+  url?: string
+  paper_slug?: string
+  summary: string
+  why_it_matters?: string
+}
+
+export interface DigestEmergingLink {
+  proposal_slug?: string
+  proposal_id?: number
+  title: string
+  track?: 'convergence' | 'horizon' | string
+  status?: string
+  note?: string
+}
+
+export interface DigestDetail extends DigestSummary {
+  read_first_md: string
+  run_character_md: string
+  part_b_md: string
+  emerging_md: string
+  cross_run_md: string
+  big_picture?: DigestBigPictureItem[]
+  spotlights?: DigestSpotlight[]
+  landscape?: DigestLandscapeItem[]
+  emerging_links?: DigestEmergingLink[]
+  body_md: string
+  items: DigestItem[]
+}
+
+export interface ConceptSummary {
+  id: number
+  slug: string
+  canonical_name: string
+  aliases: string[]
+  tier: 'hub' | 'minor' | 'archive'
+  overview: string
+  paper_count: number
+  has_notes: boolean
+  similarity?: number
+}
+
+export interface ConceptDetail extends ConceptSummary {
+  key_papers_md: string
+  open_questions: string
+  connections_md: string
+  body_md: string
+  user_notes: string
+  papers: {
+    id: number
+    slug: string
+    title: string
+    authors: string
+    venue: string
+    pub_date: string
+    confidence: string
+    is_read: boolean
+    is_starred: boolean
+    deep_read_status: string
+    contribution_note: string
+  }[]
+}
+
+export interface MergeSuggestion {
+  id: number
+  similarity: number
+  reason: string
+  source_id: number
+  source_slug: string
+  source_name: string
+  source_count: number
+  source_overview: string
+  target_id: number
+  target_slug: string
+  target_name: string
+  target_count: number
+  target_overview: string
+}
+
+export interface TopicItem {
+  id: number
+  slug: string
+  name: string
+  tier: string
+  description: string
+  scope_guards: string
+  seed_queries: string[]
+  color: string
+  is_active: boolean
+  paper_count: number
+  pinned_pi_count?: number
+}
+
+export interface TopicResearcher {
+  id: number
+  openalex_author_id: string
+  name: string
+  affiliation: string
+  h_index: number
+  works_count: number
+  role: 'pi' | 'rising' | string
+  status: 'pinned' | 'suggested' | 'muted' | string
+  pi_score: number
+  field_works: number
+  field_cites: number
+  recent_works: number
+  local_count: number
+  local_starred: number
+  signature_papers: {
+    title: string
+    year: number
+    venue: string
+    cites: number
+    role: string
+    in_lib?: boolean
+  }[]
+  library_papers?: {
+    id: number
+    slug: string
+    title: string
+    venue: string
+    pub_date: string
+    is_starred: boolean
+    confidence: string
+    in_topic: boolean
+  }[]
+}
+
+export interface TopicResearchersResponse {
+  topic_slug: string
+  pinned: TopicResearcher[]
+  suggested: TopicResearcher[]
+  rising: TopicResearcher[]
+  muted: TopicResearcher[]
+}
+
+export interface PlanItem {
+  id: number
+  slug: string
+  name: string
+  description: string
+  color: string
+  is_active: boolean
+  paper_count: number
+}
+
+export interface ProposalItem {
+  id: number
+  slug: string
+  title: string
+  track: 'horizon' | 'convergence'
+  proposed_date: string
+  summary: string
+  brief_md?: string
+  supporting_paper_slugs: string[]
+  supporting_papers?: {
+    slug: string
+    title: string
+    authors: string
+    venue: string
+    pub_date: string
+    confidence: string
+    key_takeaway: string
+    url: string
+  }[]
+  independent_group_count: number
+  status: 'pending' | 'watch' | 'approved' | 'rejected'
+  notes: string
+}
+
+export interface Stats {
+  papers_total: number
+  papers_unread: number
+  papers_starred: number
+  deep_complete: number
+  deep_pending: number
+  deep_deferred: number
+  pdfs_count: number
+  concepts_hub: number
+  concepts_minor: number
+  concepts_archive: number
+  merge_suggestions_pending: number
+  digests_total: number
+  digests_unread: number
+  surveys_total: number
+  proposals_pending: number
+  inbox_pending: number
+  last_run: {
+    task_name: string
+    started_at: string
+    status: string
+    summary: string
+  } | null
+}

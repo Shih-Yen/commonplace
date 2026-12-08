@@ -1,0 +1,134 @@
+const BASE = ''
+
+async function req<T>(url: string, opts?: RequestInit): Promise<T> {
+  const res = await fetch(`${BASE}${url}`, {
+    headers: opts?.body instanceof FormData ? undefined : { 'Content-Type': 'application/json' },
+    ...opts,
+  })
+  if (!res.ok) {
+    const txt = await res.text()
+    throw new Error(txt || `HTTP ${res.status}`)
+  }
+  return res.json()
+}
+
+export const api = {
+  stats: () => req<any>('/api/stats'),
+  facets: () => req<any>('/api/facets'),
+
+  digests: () => req<any>('/api/digests'),
+  digest: (slug: string) => req<any>(`/api/digests/${encodeURIComponent(slug)}`),
+  updateDigest: (slug: string, is_read: boolean) =>
+    req<any>(`/api/digests/${encodeURIComponent(slug)}`, { method: 'PATCH', body: JSON.stringify({ is_read }) }),
+
+  papers: (params: Record<string, any>) => {
+    const sp = new URLSearchParams()
+    Object.entries(params).forEach(([k, v]) => {
+      if (v !== undefined && v !== null && v !== '') sp.set(k, String(v))
+    })
+    return req<any>(`/api/papers?${sp.toString()}`)
+  },
+  paper: (slug: string) => req<any>(`/api/papers/${encodeURIComponent(slug)}`),
+  updatePaper: (slug: string, body: Record<string, any>) =>
+    req<any>(`/api/papers/${encodeURIComponent(slug)}`, { method: 'PATCH', body: JSON.stringify(body) }),
+  uploadPdf: (slug: string, file: File, opts?: { label?: string; replace_pdf_id?: number }) => {
+    const fd = new FormData()
+    fd.append('file', file)
+    if (opts?.label) fd.append('label', opts.label)
+    if (opts?.replace_pdf_id !== undefined) fd.append('replace_pdf_id', String(opts.replace_pdf_id))
+    return req<any>(`/api/papers/${encodeURIComponent(slug)}/pdf`, { method: 'POST', body: fd })
+  },
+  updatePaperPdf: (slug: string, pdfId: number, body: { label?: string; set_primary?: boolean }) =>
+    req<any>(`/api/papers/${encodeURIComponent(slug)}/pdfs/${pdfId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    }),
+  deletePaperPdf: (slug: string, pdfId: number) =>
+    req<any>(`/api/papers/${encodeURIComponent(slug)}/pdfs/${pdfId}`, { method: 'DELETE' }),
+  openPaperPdfNative: (slug: string, pdfId: number) =>
+    req<any>(`/api/papers/${encodeURIComponent(slug)}/pdfs/${pdfId}/open-native`, { method: 'POST' }),
+  syncPaperPdfAnnotations: (slug: string, pdfId: number) =>
+    req<any>(`/api/papers/${encodeURIComponent(slug)}/pdfs/${pdfId}/sync-annotations`, { method: 'POST' }),
+
+  ask: (question: string, filters: Record<string, any> = {}, top_k = 12) =>
+    req<any>('/api/ask', { method: 'POST', body: JSON.stringify({ question, filters, top_k }) }),
+
+  externalSearch: (body: {
+    query: string
+    sources?: string[]
+    sort?: 'relevance' | 'cited' | 'newest'
+    window?: 'any' | '3y' | '1y' | '90d'
+    limit?: number
+  }) => req<any>('/api/external/search', { method: 'POST', body: JSON.stringify(body) }),
+  externalImport: (body: { items: any[]; topic_slug?: string | null; queue_deep_read?: boolean }) =>
+    req<any>('/api/external/import', { method: 'POST', body: JSON.stringify(body) }),
+
+  concepts: (q = '', tier = 'hub', limit = 80, offset = 0) =>
+    req<any>(`/api/concepts?q=${encodeURIComponent(q)}&tier=${tier}&limit=${limit}&offset=${offset}`),
+  concept: (slug: string) => req<any>(`/api/concepts/${encodeURIComponent(slug)}`),
+  updateConcept: (slug: string, body: Record<string, any>) =>
+    req<any>(`/api/concepts/${encodeURIComponent(slug)}`, { method: 'PATCH', body: JSON.stringify(body) }),
+  resolveConcept: (name: string, description = '') =>
+    req<any>('/api/concepts/resolve', { method: 'POST', body: JSON.stringify({ name, description }) }),
+  mergeSuggestions: () => req<any>('/api/concepts/hygiene/suggestions'),
+  mergeConcepts: (source_id: number, target_id: number) =>
+    req<any>('/api/concepts/hygiene/merge', { method: 'POST', body: JSON.stringify({ source_id, target_id }) }),
+  dismissSuggestion: (suggestion_id: number) =>
+    req<any>('/api/concepts/hygiene/dismiss', { method: 'POST', body: JSON.stringify({ suggestion_id }) }),
+  recomputeHygiene: () => req<any>('/api/concepts/hygiene/recompute', { method: 'POST' }),
+
+  topics: () => req<any>('/api/topics'),
+  createTopic: (body: Record<string, any>) => req<any>('/api/topics', { method: 'POST', body: JSON.stringify(body) }),
+  updateTopic: (slug: string, body: Record<string, any>) =>
+    req<any>(`/api/topics/${encodeURIComponent(slug)}`, { method: 'PATCH', body: JSON.stringify(body) }),
+  topicMatches: (slug: string, min_similarity = 0.74, limit = 60) =>
+    req<any>(`/api/topics/${encodeURIComponent(slug)}/matches?min_similarity=${min_similarity}&limit=${limit}`),
+  backfillTopic: (slug: string, body: { paper_ids?: number[]; min_similarity?: number; max_papers?: number }) =>
+    req<any>(`/api/topics/${encodeURIComponent(slug)}/backfill`, { method: 'POST', body: JSON.stringify(body) }),
+  topicResearchers: (slug: string) =>
+    req<any>(`/api/topics/${encodeURIComponent(slug)}/researchers`),
+  discoverTopicResearchers: (slug: string, queries?: string[]) =>
+    req<any>(`/api/topics/${encodeURIComponent(slug)}/researchers/discover`, {
+      method: 'POST',
+      body: JSON.stringify(queries && queries.length ? { queries } : {}),
+    }),
+  addTopicResearcher: (slug: string, query: string) =>
+    req<any>(`/api/topics/${encodeURIComponent(slug)}/researchers/add`, {
+      method: 'POST',
+      body: JSON.stringify({ query }),
+    }),
+  updateTopicResearcher: (slug: string, researcherId: number, status: 'pinned' | 'suggested' | 'muted') =>
+    req<any>(`/api/topics/${encodeURIComponent(slug)}/researchers/${researcherId}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status }),
+    }),
+  researcherRecentWorks: (researcherId: number, days = 180, senior_only = true) =>
+    req<any>(`/api/researchers/${researcherId}/recent?days=${days}&senior_only=${senior_only}`),
+  researcherPivots: (days = 90) => req<any>(`/api/researchers/pivots?days=${days}`),
+
+  plans: () => req<any>('/api/plans'),
+  createPlan: (body: Record<string, any>) => req<any>('/api/plans', { method: 'POST', body: JSON.stringify(body) }),
+  updatePlan: (slug: string, body: Record<string, any>) =>
+    req<any>(`/api/plans/${encodeURIComponent(slug)}`, { method: 'PATCH', body: JSON.stringify(body) }),
+
+  collections: () => req<any>('/api/collections'),
+  createCollection: (body: Record<string, any>) =>
+    req<any>('/api/collections', { method: 'POST', body: JSON.stringify(body) }),
+
+  proposals: () => req<any>('/api/proposals'),
+  proposal: (id: number) => req<any>(`/api/proposals/${id}`),
+  updateProposal: (id: number, body: Record<string, any>) =>
+    req<any>(`/api/proposals/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
+
+  surveys: () => req<any>('/api/surveys'),
+  survey: (slug: string) => req<any>(`/api/surveys/${encodeURIComponent(slug)}`),
+  updateSurvey: (slug: string, body: Record<string, any>) =>
+    req<any>(`/api/surveys/${encodeURIComponent(slug)}`, { method: 'PATCH', body: JSON.stringify(body) }),
+
+  queue: () => req<any>('/api/queue'),
+  inbox: () => req<any>('/api/inbox'),
+  addInbox: (body: Record<string, any>) => req<any>('/api/inbox', { method: 'POST', body: JSON.stringify(body) }),
+  deleteInbox: (id: number) => req<any>(`/api/inbox/${id}`, { method: 'DELETE' }),
+  runs: () => req<any>('/api/runs'),
+  backup: () => req<any>('/api/backup', { method: 'POST' }),
+}

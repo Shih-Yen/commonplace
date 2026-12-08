@@ -1,0 +1,35 @@
+# Commonplace PDF Catcher (Optional Cross-Browser Plugin)
+
+A lightweight, **Manifest V3 WebExtension** that lets institutional/paywalled PDFs flow directly from publisher websites into your local Commonplace library (`http://127.0.0.1:8765`) — **skipping Finder and `~/Downloads`**.
+
+> **100% optional & backward-compatible:** Commonplace works cleanly with zero errors if this extension is not installed. Installing it simply lights up **"Open & Catch PDF"** buttons on paper pages and deferred queue items, plus a toolbar clipper.
+
+---
+
+## Features
+- **Armed Catch ("Open & Catch PDF"):** Click **Open & Catch PDF** inside Commonplace → opens the publisher page with your browser's institutional SSO/VPN session → when you click **Download PDF** (or view the PDF inline), the extension uploads the PDF straight to `POST /api/papers/<slug>/pdf` (Main Paper first, subsequent PDFs as Supplement) and cancels the redundant `~/Downloads` copy *only after upload succeeds*.
+- **1-Click Auto-Match on Any Open PDF Tab:** Click the toolbar icon on any PDF open in your browser → backend inspects Page 1 DOI / arXiv ID / title and attaches it automatically (or lets you pick from top candidates).
+- **Quick Inbox Clipper:** Click **Save Page URL to Quick Inbox** on any article or blog post to drop it straight into `inbox_items`.
+
+---
+
+## Install (30 Seconds)
+
+### Microsoft Edge
+1. Open `edge://extensions`
+2. Enable **Developer mode** (left sidebar)
+3. Click **Load unpacked** and select this `extension/` folder.
+4. Refresh Commonplace (`Cmd+R`) — **"Open & Catch PDF"** buttons appear automatically.
+
+### Google Chrome / Brave / Arc
+1. Open `chrome://extensions`
+2. Enable **Developer mode** (top right)
+3. Click **Load unpacked** and select this `extension/` folder.
+4. Refresh Commonplace (`Cmd+R`).
+
+### Apple Safari (macOS)
+Safari packages WebExtensions into a small local Mac app wrapper via Xcode's standard converter:
+```bash
+./scripts/build-safari-extension.sh
+```
+Then build/run once in Xcode and enable **Commonplace PDF Catcher** under *Safari → Settings → Extensions* (note: Safari relies on inline PDF tab capture and the 1-click toolbar button; download cancellation is Chromium-specific).

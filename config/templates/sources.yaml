@@ -1,0 +1,44 @@
+# Minimal domain-neutral starter sources (OpenAlex source IDs drive automated journal sweeps).
+# Find any journal's OpenAlex source ID at: https://api.openalex.org/sources?search=<Journal+Name>
+- name: Nature
+  kind: journal
+  category: Flagship Multidisciplinary
+  url: https://www.nature.com
+  openalex_id: S137773608
+  notes: Flagship general science
+  is_active: true
+- name: Science
+  kind: journal
+  category: Flagship Multidisciplinary
+  url: https://www.science.org
+  openalex_id: S3880285
+  notes: Flagship general science
+  is_active: true
+- name: Nature Machine Intelligence
+  kind: journal
+  category: Core AI / ML
+  url: https://www.nature.com/natmachintell
+  openalex_id: S4210185081
+  notes: Applied and foundational ML
+  is_active: true
+- name: Nature Methods
+  kind: journal
+  category: Methods
+  url: https://www.nature.com/nmeth
+  openalex_id: S127827428
+  notes: Computational & experimental methods
+  is_active: true
+- name: Hugging Face Papers
+  kind: aggregator
+  category: General AI / Machine Learning
+  url: https://huggingface.co/papers/trending
+  openalex_id: ''
+  notes: Used by Horizon scan
+  is_active: true
+- name: alphaXiv
+  kind: aggregator
+  category: General AI / Machine Learning
+  url: https://www.alphaxiv.org
+  openalex_id: ''
+  notes: Community preprint discussions
+  is_active: true

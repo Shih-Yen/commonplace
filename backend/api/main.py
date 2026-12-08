@@ -1,0 +1,2167 @@
+"""FastAPI backend for Commonplace."""
+from __future__ import annotations
+
+import json
+import mimetypes
+import re
+import time
+from pathlib import Path
+from typing import Any
+
+# Ensure Mozilla PDF.js ES modules (.mjs), Fluent locales (.ftl), and WASM serve with strict MIME types across Edge/Chrome/Safari
+mimetypes.add_type("application/javascript", ".mjs")
+mimetypes.add_type("application/wasm", ".wasm")
+mimetypes.add_type("text/plain", ".ftl")
+
+from dotenv import load_dotenv
+from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, PlainTextResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+
+from backend.api.helpers import (
+    extract_pdf_annotations,
+    extract_pdf_figures,
+    format_bibtex,
+    run_safe_backup,
+    synthesize_answer_optional,
+)
+from backend.config import DB_PATH, IMAGES_DIR, PDF_DIR, ROOT_DIR
+from backend.db.concepts import (
+    compute_merge_suggestions,
+    merge_concepts,
+    refresh_concept_counts_and_tiers,
+    resolve_concept,
+)
+from backend.db.embeddings import embed_single_concept, embed_single_paper, embed_single_topic
+from backend.db.schema import get_conn, init_db, sync_concept_fts, sync_paper_fts, sync_survey_fts
+from backend.db.search import search_concepts, search_papers
+from backend.ingest.external_search import search_external_literature
+from backend.ingest.lab_discovery import (
+    add_researcher_by_name,
+    detect_lab_pivots,
+    discover_and_store_topic_labs,
+    fetch_researcher_recent_works,
+)
+from backend.ingest.provenance import assess_paper_confidence, classify_venue_tier
+from backend.ingest.writer import upsert_papers_batch
+from backend.migrate.import_vault import export_yaml_configs
+
+load_dotenv(ROOT_DIR / ".env")
+
+app = FastAPI(title="Commonplace", version="2.0.0")
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["http://localhost:5173", "http://127.0.0.1:5173", "http://localhost:8765", "http://127.0.0.1:8765"],
+    allow_origin_regex=r"^(chrome-extension|safari-web-extension|moz-extension)://.*",
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+PDF_DIR.mkdir(parents=True, exist_ok=True)
+app.mount("/pdfs", StaticFiles(directory=str(PDF_DIR)), name="pdfs")
+
+
+@app.on_event("startup")
+def _startup() -> None:
+    conn = init_db()
+    conn.close()
+
+
+# ---- Request Schemas ----
+class PaperUpdate(BaseModel):
+    is_read: bool | None = None
+    is_starred: bool | None = None
+    user_feedback: int | None = None
+    deep_read_status: str | None = None
+    deferred_reason: str | None = None
+    user_notes: str | None = None
+    confidence: str | None = None
+    confidence_reason: str | None = None
+    topic_slugs: list[str] | None = None
+    plan_slugs: list[str] | None = None
+    collection_slugs: list[str] | None = None
+
+
+class DigestUpdate(BaseModel):
+    is_read: bool
+
+
+class ConceptUpdate(BaseModel):
+    canonical_name: str | None = None
+    aliases: list[str] | None = None
+    tier: str | None = None
+    overview: str | None = None
+    open_questions: str | None = None
+    user_notes: str | None = None
+
+
+class ConceptResolveReq(BaseModel):
+    name: str
+    description: str = ""
+    top_k: int = 5
+
+
+class MergeReq(BaseModel):
+    source_id: int
+    target_id: int
+
+
+class DismissReq(BaseModel):
+    suggestion_id: int
+
+
+class TopicCreate(BaseModel):
+    slug: str | None = None
+    name: str
+    tier: str = "active"
+    description: str = ""
+    scope_guards: str = ""
+    seed_queries: list[str] = []
+    color: str = "#2563eb"
+
+
+class TopicUpdate(BaseModel):
+    name: str | None = None
+    tier: str | None = None
+    description: str | None = None
+    scope_guards: str | None = None
+    seed_queries: list[str] | None = None
+    color: str | None = None
+    is_active: bool | None = None
+
+
+class TopicBackfillReq(BaseModel):
+    paper_ids: list[int] | None = None
+    min_similarity: float = 0.74
+    max_papers: int = 100
+
+
+class PlanCreate(BaseModel):
+    slug: str | None = None
+    name: str
+    description: str = ""
+    color: str = "#6366f1"
+
+
+class PlanUpdate(BaseModel):
+    name: str | None = None
+    description: str | None = None
+    color: str | None = None
+    is_active: bool | None = None
+
+
+class CollectionCreate(BaseModel):
+    slug: str | None = None
+    name: str
+    description: str = ""
+    color: str = "#10b981"
+
+
+class ProposalUpdate(BaseModel):
+    status: str  # pending | watch | approved | rejected
+    notes: str | None = None
+    create_topic: bool = False
+    topic_tier: str = "active"
+
+
+class SurveyUpdate(BaseModel):
+    user_notes: str | None = None
+    body_md: str | None = None
+
+
+class InboxCreate(BaseModel):
+    url: str = ""
+    title: str = ""
+    notes: str = ""
+    source: str = "manual"
+
+
+class AskReq(BaseModel):
+    question: str
+    filters: dict[str, Any] = {}
+    top_k: int = 12
+    provider: str = "auto"
+
+
+class ExternalSearchReq(BaseModel):
+    query: str
+    sources: list[str] = ["openalex", "arxiv", "pubmed"]
+    sort: str = "relevance"  # relevance | cited | newest
+    window: str = "any"      # any | 3y | 1y | 90d
+    limit: int = 25
+
+
+class ExternalImportReq(BaseModel):
+    items: list[dict[str, Any]]
+    topic_slug: str | None = None
+    queue_deep_read: bool = False
+
+
+def _slugify(text: str) -> str:
+    return re.sub(r"-{2,}", "-", re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-"))[:70]
+
+
+# ---- Stats & Facets ----
+@app.get("/api/stats")
+def get_stats() -> dict[str, Any]:
+    conn = get_conn()
+    try:
+        papers_total = conn.execute("SELECT COUNT(*) FROM papers").fetchone()[0]
+        papers_unread = conn.execute("SELECT COUNT(*) FROM papers WHERE is_read = 0").fetchone()[0]
+        papers_starred = conn.execute("SELECT COUNT(*) FROM papers WHERE is_starred = 1").fetchone()[0]
+        deep_complete = conn.execute("SELECT COUNT(*) FROM papers WHERE deep_read_status = 'complete'").fetchone()[0]
+        deep_pending = conn.execute("SELECT COUNT(*) FROM papers WHERE deep_read_status = 'pending'").fetchone()[0]
+        deep_deferred = conn.execute("SELECT COUNT(*) FROM papers WHERE deep_read_status = 'deferred'").fetchone()[0]
+        pdfs_count = conn.execute("SELECT COUNT(*) FROM papers WHERE pdf_path != ''").fetchone()[0]
+        concept_tiers = dict(conn.execute("SELECT tier, COUNT(*) FROM concepts GROUP BY tier").fetchall())
+        merge_pending = conn.execute("SELECT COUNT(*) FROM concept_merge_suggestions WHERE status = 'pending'").fetchone()[0]
+        digests_total = conn.execute("SELECT COUNT(*) FROM digests").fetchone()[0]
+        digests_unread = conn.execute("SELECT COUNT(*) FROM digests WHERE is_read = 0").fetchone()[0]
+        surveys_total = conn.execute("SELECT COUNT(*) FROM surveys").fetchone()[0]
+        proposals_pending = conn.execute("SELECT COUNT(*) FROM topic_proposals WHERE status IN ('pending', 'watch')").fetchone()[0]
+        inbox_pending = conn.execute("SELECT COUNT(*) FROM inbox_items WHERE status = 'pending'").fetchone()[0]
+        last_run = conn.execute("SELECT * FROM runs ORDER BY id DESC LIMIT 1").fetchone()
+        return {
+            "papers_total": papers_total,
+            "papers_unread": papers_unread,
+            "papers_starred": papers_starred,
+            "deep_complete": deep_complete,
+            "deep_pending": deep_pending,
+            "deep_deferred": deep_deferred,
+            "pdfs_count": pdfs_count,
+            "concepts_hub": concept_tiers.get("hub", 0),
+            "concepts_minor": concept_tiers.get("minor", 0),
+            "concepts_archive": concept_tiers.get("archive", 0),
+            "merge_suggestions_pending": merge_pending,
+            "digests_total": digests_total,
+            "digests_unread": digests_unread,
+            "surveys_total": surveys_total,
+            "proposals_pending": proposals_pending,
+            "inbox_pending": inbox_pending,
+            "last_run": dict(last_run) if last_run else None,
+        }
+    finally:
+        conn.close()
+
+
+@app.get("/api/facets")
+def get_facets() -> dict[str, Any]:
+    conn = get_conn()
+    try:
+        topics = [
+            dict(r)
+            for r in conn.execute(
+                """
+                SELECT t.slug, t.name, t.tier, t.color, t.is_active, COUNT(pt.paper_id) AS paper_count
+                FROM topics t LEFT JOIN paper_topics pt ON pt.topic_id = t.id
+                GROUP BY t.id ORDER BY t.sort_order ASC, t.id ASC
+                """
+            ).fetchall()
+        ]
+        plans = [
+            dict(r)
+            for r in conn.execute(
+                """
+                SELECT rp.slug, rp.name, rp.color, rp.is_active, COUNT(pp.paper_id) AS paper_count
+                FROM research_plans rp LEFT JOIN paper_plans pp ON pp.plan_id = rp.id
+                GROUP BY rp.id ORDER BY rp.id ASC
+                """
+            ).fetchall()
+        ]
+        collections = [
+            dict(r)
+            for r in conn.execute(
+                """
+                SELECT c.slug, c.name, c.color, COUNT(pc.paper_id) AS paper_count
+                FROM collections c LEFT JOIN paper_collections pc ON pc.collection_id = c.id
+                GROUP BY c.id ORDER BY c.id ASC
+                """
+            ).fetchall()
+        ]
+        modalities: dict[str, int] = {}
+        datasets: dict[str, int] = {}
+        for r in conn.execute("SELECT modality, datasets_json FROM papers").fetchall():
+            for m in [x.strip() for x in (r["modality"] or "").split(",") if x.strip()]:
+                modalities[m] = modalities.get(m, 0) + 1
+            for d in json.loads(r["datasets_json"] or "[]"):
+                datasets[d] = datasets.get(d, 0) + 1
+
+        venues = [
+            {"name": r[0], "count": r[1]}
+            for r in conn.execute(
+                "SELECT venue, COUNT(*) AS c FROM papers WHERE venue != '' GROUP BY venue ORDER BY c DESC LIMIT 35"
+            ).fetchall()
+        ]
+        sources = [
+            {"name": r[0], "count": r[1]}
+            for r in conn.execute(
+                "SELECT source_channel, COUNT(*) AS c FROM papers GROUP BY source_channel ORDER BY c DESC"
+            ).fetchall()
+        ]
+        years = [
+            {"year": r[0], "count": r[1]}
+            for r in conn.execute(
+                "SELECT substr(pub_date, 1, 4) AS y, COUNT(*) AS c FROM papers WHERE length(pub_date) >= 4 GROUP BY y ORDER BY y DESC LIMIT 12"
+            ).fetchall()
+        ]
+        return {
+            "topics": topics,
+            "plans": plans,
+            "collections": collections,
+            "modalities": [{"name": k, "count": v} for k, v in sorted(modalities.items(), key=lambda x: -x[1])],
+            "datasets": [{"name": k, "count": v} for k, v in sorted(datasets.items(), key=lambda x: -x[1])[:25]],
+            "venues": venues,
+            "sources": sources,
+            "years": years,
+        }
+    finally:
+        conn.close()
+
+
+# ---- Digests ----
+@app.get("/api/digests")
+def list_digests(limit: int = 200, offset: int = 0) -> dict[str, Any]:
+    conn = get_conn()
+    try:
+        total = conn.execute("SELECT COUNT(*) FROM digests").fetchone()[0]
+        rows = conn.execute(
+            "SELECT id, slug, date, title, covers, is_read, schema_version, counts_line, paper_count FROM digests ORDER BY date DESC, schema_version DESC, slug DESC LIMIT ? OFFSET ?",
+            (limit, offset),
+        ).fetchall()
+        return {"total": total, "items": [dict(r) for r in rows]}
+    finally:
+        conn.close()
+
+
+@app.get("/api/digests/{slug}")
+def get_digest(slug: str) -> dict[str, Any]:
+    conn = get_conn()
+    try:
+        row = conn.execute("SELECT * FROM digests WHERE slug = ?", (slug,)).fetchone()
+        if not row:
+            raise HTTPException(404, "Digest not found")
+        d = dict(row)
+        d["is_read"] = bool(d["is_read"])
+        d["schema_version"] = int(d.get("schema_version") or 1)
+        d["big_picture"] = json.loads(d.pop("big_picture_json", None) or "[]")
+        d["spotlights"] = json.loads(d.pop("spotlights_json", None) or "[]")
+        d["landscape"] = json.loads(d.pop("landscape_json", None) or "[]")
+        raw_emerging = json.loads(d.pop("emerging_links_json", None) or "[]")
+
+        # Hydrate proposal IDs for emerging links if they match topic_proposals
+        emerging_links = []
+        for el in raw_emerging:
+            entry = dict(el) if isinstance(el, dict) else {"title": str(el)}
+            if entry.get("proposal_slug"):
+                pr = conn.execute(
+                    "SELECT id, title, track, status FROM topic_proposals WHERE slug = ?",
+                    (entry["proposal_slug"],),
+                ).fetchone()
+                if pr:
+                    entry["proposal_id"] = pr["id"]
+                    entry.setdefault("title", pr["title"])
+                    entry.setdefault("track", pr["track"])
+                    entry["status"] = pr["status"]
+            emerging_links.append(entry)
+        d["emerging_links"] = emerging_links
+
+        # Topic & Plan lookup maps for native pills
+        topic_map = {
+            r["slug"]: {"slug": r["slug"], "name": r["name"], "color": r["color"]}
+            for r in conn.execute("SELECT slug, name, color FROM topics").fetchall()
+        }
+        plan_map = {
+            r["slug"]: {"slug": r["slug"], "name": r["name"], "color": r["color"]}
+            for r in conn.execute("SELECT slug, name, color FROM research_plans").fetchall()
+        }
+
+        tracked_researchers_lower = {
+            r[0].strip().lower()
+            for r in conn.execute(
+                """
+                SELECT name FROM sources WHERE is_active = 1 AND kind = 'researcher'
+                UNION
+                SELECT r.name FROM researchers r
+                JOIN topic_researchers tr ON tr.researcher_id = r.id
+                WHERE tr.status = 'pinned' AND r.is_active = 1
+                """
+            ).fetchall()
+            if r[0] and r[0].strip()
+        }
+
+        items = conn.execute(
+            """
+            SELECT di.*, p.title AS paper_title, p.authors, p.senior_author, p.senior_author_role, p.affiliation,
+                   p.venue, p.pub_date, p.confidence,
+                   p.confidence_reason, p.doi, p.arxiv_id, p.biorxiv_id, p.is_non_paper,
+                   p.is_read AS paper_read, p.is_starred AS paper_starred, p.user_feedback,
+                   p.deep_read_status, p.pdf_path, p.has_code, p.code_url, p.url, p.user_notes
+            FROM digest_items di
+            LEFT JOIN papers p ON p.id = di.paper_id
+            WHERE di.digest_id = ?
+            ORDER BY di.item_number ASC, di.id ASC
+            """,
+            (row["id"],),
+        ).fetchall()
+        hydrated_items = []
+        by_slug_meta: dict[str, dict[str, Any]] = {}
+        for r in items:
+            it = dict(r)
+            it["key_findings"] = json.loads(it.pop("key_findings_json", None) or "[]")
+            tslug = it.get("topic_slug") or ""
+            pslug = it.get("plan_slug") or ""
+            it["topic_info"] = topic_map.get(tslug)
+            it["plan_info"] = plan_map.get(pslug)
+            senior = (it.get("senior_author") or "").strip()
+            auth_blob = f"{senior} {it.get('authors') or ''}".lower()
+            it["is_tracked_pi"] = bool(
+                tracked_researchers_lower and any(tr in auth_blob for tr in tracked_researchers_lower)
+            )
+            vt = classify_venue_tier(
+                venue=it.get("venue") or "",
+                doi=it.get("doi") or "",
+                arxiv_id=it.get("arxiv_id") or "",
+                biorxiv_id=it.get("biorxiv_id") or "",
+                is_non_paper=bool(it.get("is_non_paper")),
+            )
+            it["source_type"] = vt["source_type"]
+            it["venue_tier"] = vt["venue_tier"]
+            hydrated_items.append(it)
+            if it.get("paper_slug"):
+                by_slug_meta[it["paper_slug"]] = it
+        d["items"] = hydrated_items
+
+        # Hydrate spotlights with live confidence, confidence_reason, PI/Lab, and source_type/track
+        hydrated_spotlights = []
+        for sp in d["spotlights"]:
+            entry = dict(sp)
+            meta = by_slug_meta.get(entry.get("paper_slug") or "")
+            if meta:
+                entry["confidence"] = meta.get("confidence") or entry.get("confidence")
+                entry["confidence_reason"] = meta.get("confidence_reason") or ""
+                entry["source_type"] = meta.get("source_type")
+                entry["venue_tier"] = meta.get("venue_tier")
+                entry["paper_read"] = bool(meta.get("paper_read"))
+                entry["authors"] = meta.get("authors") or ""
+                entry["senior_author"] = meta.get("senior_author") or ""
+                entry["senior_author_role"] = meta.get("senior_author_role") or ""
+                entry["affiliation"] = meta.get("affiliation") or ""
+                entry["is_tracked_pi"] = bool(meta.get("is_tracked_pi"))
+                if not entry.get("venue"):
+                    entry["venue"] = meta.get("venue") or ""
+            else:
+                vt = classify_venue_tier(venue=entry.get("venue") or "")
+                entry["source_type"] = vt["source_type"]
+                entry["venue_tier"] = vt["venue_tier"]
+            if not entry.get("track"):
+                entry["track"] = "peer_reviewed" if entry.get("source_type") == "peer_reviewed" else "preprint"
+            hydrated_spotlights.append(entry)
+        d["spotlights"] = hydrated_spotlights
+        return d
+    finally:
+        conn.close()
+
+
+@app.patch("/api/digests/{slug}")
+def update_digest(slug: str, body: DigestUpdate) -> dict[str, Any]:
+    conn = get_conn()
+    try:
+        cur = conn.execute("UPDATE digests SET is_read = ? WHERE slug = ?", (1 if body.is_read else 0, slug))
+        if cur.rowcount == 0:
+            raise HTTPException(404, "Digest not found")
+        conn.commit()
+        return {"slug": slug, "is_read": body.is_read}
+    finally:
+        conn.close()
+
+
+# ---- Papers & Search ----
+@app.get("/api/papers")
+def list_or_search_papers(
+    q: str = "",
+    mode: str = "hybrid",
+    topic: str | None = None,
+    plan: str | None = None,
+    concept: str | None = None,
+    collection: str | None = None,
+    confidence: str | None = None,
+    modality: str | None = None,
+    dataset: str | None = None,
+    venue: str | None = None,
+    source_channel: str | None = None,
+    deep_read_status: str | None = None,
+    is_read: bool | None = None,
+    is_starred: bool | None = None,
+    has_code: bool | None = None,
+    has_pdf: bool | None = None,
+    year_min: str | None = None,
+    year_max: str | None = None,
+    hide_downvoted: bool = True,
+    sort: str = "relevance",
+    limit: int = Query(30, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+) -> dict[str, Any]:
+    conn = get_conn()
+    try:
+        filters = {
+            "topic": topic,
+            "plan": plan,
+            "concept": concept,
+            "collection": collection,
+            "confidence": confidence,
+            "modality": modality,
+            "dataset": dataset,
+            "venue": venue,
+            "source_channel": source_channel,
+            "deep_read_status": deep_read_status,
+            "is_read": is_read,
+            "is_starred": is_starred,
+            "has_code": has_code,
+            "has_pdf": has_pdf,
+            "year_min": year_min,
+            "year_max": year_max,
+            "hide_downvoted": hide_downvoted,
+        }
+        return search_papers(conn, query=q, filters=filters, mode=mode, sort=sort, limit=limit, offset=offset)
+    finally:
+        conn.close()
+
+
+@app.get("/api/papers/{slug}")
+def get_paper(slug: str) -> dict[str, Any]:
+    conn = get_conn()
+    try:
+        r = conn.execute("SELECT * FROM papers WHERE slug = ?", (slug,)).fetchone()
+        if not r:
+            raise HTTPException(404, "Paper not found")
+        pid = r["id"]
+        topics = [
+            dict(x)
+            for x in conn.execute(
+                "SELECT t.slug, t.name, t.color, pt.is_primary FROM paper_topics pt JOIN topics t ON t.id = pt.topic_id WHERE pt.paper_id = ?",
+                (pid,),
+            ).fetchall()
+        ]
+        plans = [
+            dict(x)
+            for x in conn.execute(
+                "SELECT rp.slug, rp.name, rp.color, pp.relevance_note FROM paper_plans pp JOIN research_plans rp ON rp.id = pp.plan_id WHERE pp.paper_id = ?",
+                (pid,),
+            ).fetchall()
+        ]
+        collections = [
+            dict(x)
+            for x in conn.execute(
+                "SELECT c.slug, c.name, c.color FROM paper_collections pc JOIN collections c ON c.id = pc.collection_id WHERE pc.paper_id = ?",
+                (pid,),
+            ).fetchall()
+        ]
+        concepts = [
+            dict(x)
+            for x in conn.execute(
+                "SELECT c.id, c.slug, c.canonical_name, c.tier, c.paper_count, pc.contribution_note FROM paper_concepts pc JOIN concepts c ON c.id = pc.concept_id WHERE pc.paper_id = ? ORDER BY c.paper_count DESC",
+                (pid,),
+            ).fetchall()
+        ]
+        digests = [
+            dict(x)
+            for x in conn.execute(
+                "SELECT d.slug, d.date, d.title, di.item_number, di.headline FROM digest_items di JOIN digests d ON d.id = di.digest_id WHERE di.paper_id = ? ORDER BY d.date DESC",
+                (pid,),
+            ).fetchall()
+        ]
+        # Ensure primary pdf_path is reflected in paper_pdfs
+        if r["pdf_path"]:
+            conn.execute(
+                "INSERT OR IGNORE INTO paper_pdfs (paper_id, label, file_path, orig_filename, is_primary) VALUES (?, 'Main Paper', ?, ?, 1)",
+                (pid, r["pdf_path"], Path(r["pdf_path"]).name),
+            )
+            conn.commit()
+        pdf_rows = conn.execute(
+            """
+            SELECT id, label, file_path, orig_filename, size_bytes, is_primary, annotations_json, created_at
+            FROM paper_pdfs
+            WHERE paper_id = ?
+            ORDER BY is_primary DESC, id ASC
+            """,
+            (pid,),
+        ).fetchall()
+        pdfs = []
+        for pr in pdf_rows:
+            pabs = ROOT_DIR / pr["file_path"]
+            sz = pr["size_bytes"] or (pabs.stat().st_size if pabs.exists() else 0)
+            anns = json.loads(pr["annotations_json"] or "[]")
+            pdfs.append(
+                {
+                    "id": pr["id"],
+                    "label": pr["label"],
+                    "file_path": pr["file_path"],
+                    "orig_filename": pr["orig_filename"] or Path(pr["file_path"]).name,
+                    "size_bytes": sz,
+                    "is_primary": bool(pr["is_primary"]),
+                    "annotations": anns,
+                    "annotations_count": len(anns),
+                    "exists": pabs.exists(),
+                    "created_at": pr["created_at"],
+                }
+            )
+        # Check whether this paper's senior/corresponding PI(s) are already pinned in any Topic's Key Labs
+        pinned_pi_topics: list[dict[str, str]] = []
+        sa_raw = (r["senior_author"] if "senior_author" in r.keys() else "") or ""
+        sa_names = [x.strip().lower() for x in sa_raw.split(",") if x.strip()]
+        if sa_names:
+            ph = ",".join("?" for _ in sa_names)
+            pinned_pi_topics = [
+                {"slug": x["slug"], "name": x["name"], "researcher_id": x["researcher_id"], "researcher_name": x["researcher_name"]}
+                for x in conn.execute(
+                    f"""
+                    SELECT DISTINCT t.slug, t.name, tr.researcher_id, res.name AS researcher_name
+                    FROM topic_researchers tr
+                    JOIN researchers res ON res.id = tr.researcher_id
+                    JOIN topics t ON t.id = tr.topic_id
+                    WHERE tr.status = 'pinned' AND lower(res.name) IN ({ph})
+                    ORDER BY t.sort_order ASC, t.name ASC
+                    """,
+                    sa_names,
+                ).fetchall()
+            ]
+        return {
+            "id": r["id"],
+            "slug": r["slug"],
+            "title": r["title"],
+            "authors": r["authors"],
+            "senior_author": r["senior_author"] if "senior_author" in r.keys() else "",
+            "senior_author_role": r["senior_author_role"] if "senior_author_role" in r.keys() else "",
+            "affiliation": r["affiliation"] if "affiliation" in r.keys() else "",
+            "pinned_pi_topics": pinned_pi_topics,
+            "venue": r["venue"],
+            "pub_date": r["pub_date"],
+            "date_added": r["date_added"],
+            "doi": r["doi"],
+            "arxiv_id": r["arxiv_id"],
+            "biorxiv_id": r["biorxiv_id"],
+            "pmid": r["pmid"],
+            "url": r["url"],
+            "code_url": r["code_url"],
+            "has_code": bool(r["has_code"]),
+            "pdf_path": r["pdf_path"],
+            "pdfs": pdfs,
+            "figures": json.loads(r["figures_json"] or "[]"),
+            "confidence": r["confidence"],
+            "confidence_reason": r["confidence_reason"],
+            **classify_venue_tier(
+                venue=r["venue"] or "",
+                doi=r["doi"] or "",
+                arxiv_id=r["arxiv_id"] or "",
+                biorxiv_id=r["biorxiv_id"] or "",
+                is_non_paper=bool(r["is_non_paper"]),
+            ),
+            "abstract": r["abstract"],
+            "summary": r["summary"],
+            "key_claims": json.loads(r["key_claims_json"] or "[]"),
+            "methods": r["methods"],
+            "results": r["results"],
+            "limitations": r["limitations"],
+            "key_takeaway": r["key_takeaway"],
+            "lemma": r["lemma"],
+            "plan_implication": r["plan_implication"],
+            "body_md": r["body_md"],
+            "user_notes": r["user_notes"],
+            "modality": r["modality"],
+            "datasets": json.loads(r["datasets_json"] or "[]"),
+            "tags": json.loads(r["tags_json"] or "[]"),
+            "is_read": bool(r["is_read"]),
+            "is_starred": bool(r["is_starred"]),
+            "user_feedback": r["user_feedback"],
+            "deep_read_status": r["deep_read_status"],
+            "deep_read_date": r["deep_read_date"],
+            "deferred_reason": r["deferred_reason"],
+            "source_channel": r["source_channel"],
+            "topics": topics,
+            "plans": plans,
+            "collections": collections,
+            "concepts": concepts,
+            "digests": digests,
+            "bibtex": format_bibtex(r),
+        }
+    finally:
+        conn.close()
+
+
+@app.get("/api/papers/{slug}/bibtex", response_class=PlainTextResponse)
+def get_paper_bibtex(slug: str) -> str:
+    conn = get_conn()
+    try:
+        r = conn.execute("SELECT * FROM papers WHERE slug = ?", (slug,)).fetchone()
+        if not r:
+            raise HTTPException(404, "Paper not found")
+        return format_bibtex(r)
+    finally:
+        conn.close()
+
+
+@app.patch("/api/papers/{slug}")
+def update_paper(slug: str, body: PaperUpdate) -> dict[str, Any]:
+    conn = get_conn()
+    try:
+        row = conn.execute("SELECT id FROM papers WHERE slug = ?", (slug,)).fetchone()
+        if not row:
+            raise HTTPException(404, "Paper not found")
+        pid = row["id"]
+
+        updates = []
+        vals: list[Any] = []
+        if body.is_read is not None:
+            updates.append("is_read = ?")
+            vals.append(1 if body.is_read else 0)
+        if body.is_starred is not None:
+            updates.append("is_starred = ?")
+            vals.append(1 if body.is_starred else 0)
+        if body.user_feedback is not None:
+            updates.append("user_feedback = ?")
+            vals.append(max(-1, min(1, body.user_feedback)))
+        if body.deep_read_status is not None:
+            updates.append("deep_read_status = ?")
+            vals.append(body.deep_read_status)
+            if body.deep_read_status in ("pending", "none", "complete"):
+                updates.append("deferred_reason = ''")
+        if body.deferred_reason is not None:
+            updates.append("deferred_reason = ?")
+            vals.append(body.deferred_reason.strip()[:260])
+        if body.user_notes is not None:
+            updates.append("user_notes = ?")
+            vals.append(body.user_notes)
+        if body.confidence is not None:
+            cval = body.confidence.strip().lower()
+            if cval not in {"high", "medium", "low", ""}:
+                raise HTTPException(400, "confidence must be high, medium, low, or empty")
+            updates.append("confidence = ?")
+            vals.append(cval)
+        if body.confidence_reason is not None:
+            updates.append("confidence_reason = ?")
+            vals.append(body.confidence_reason.strip()[:300])
+
+        if updates:
+            updates.append("updated_at = datetime('now')")
+            conn.execute(f"UPDATE papers SET {', '.join(updates)} WHERE id = ?", [*vals, pid])
+
+        if body.topic_slugs is not None:
+            conn.execute("DELETE FROM paper_topics WHERE paper_id = ?", (pid,))
+            for i, ts in enumerate(body.topic_slugs):
+                tr = conn.execute("SELECT id FROM topics WHERE slug = ?", (ts,)).fetchone()
+                if tr:
+                    conn.execute(
+                        "INSERT OR IGNORE INTO paper_topics (paper_id, topic_id, is_primary) VALUES (?, ?, ?)",
+                        (pid, tr[0], 1 if i == 0 else 0),
+                    )
+
+        if body.plan_slugs is not None:
+            conn.execute("DELETE FROM paper_plans WHERE paper_id = ?", (pid,))
+            for ps in body.plan_slugs:
+                pr = conn.execute("SELECT id FROM research_plans WHERE slug = ?", (ps,)).fetchone()
+                if pr:
+                    conn.execute("INSERT OR IGNORE INTO paper_plans (paper_id, plan_id) VALUES (?, ?)", (pid, pr[0]))
+
+        if body.collection_slugs is not None:
+            conn.execute("DELETE FROM paper_collections WHERE paper_id = ?", (pid,))
+            for cs in body.collection_slugs:
+                cr = conn.execute("SELECT id FROM collections WHERE slug = ?", (cs,)).fetchone()
+                if cr:
+                    conn.execute("INSERT OR IGNORE INTO paper_collections (paper_id, collection_id) VALUES (?, ?)", (pid, cr[0]))
+
+        conn.commit()
+        if body.user_notes is not None:
+            sync_paper_fts(conn, pid)
+            embed_single_paper(conn, pid)
+            conn.commit()
+        return {"ok": True, "slug": slug}
+    finally:
+        conn.close()
+
+
+def _safe_pdf_filename(name: str, fallback: str = "attachment.pdf") -> str:
+    stem = re.sub(r"[^a-zA-Z0-9._-]+", "-", Path(name or fallback).stem).strip("-.")[:60] or "attachment"
+    return f"{stem}.pdf"
+
+
+def _sync_primary_pdf_to_paper(conn: Any, paper_id: int) -> None:
+    """Keep papers.pdf_path synchronized with the primary paper_pdfs row."""
+    prim = conn.execute(
+        "SELECT id, file_path FROM paper_pdfs WHERE paper_id = ? ORDER BY is_primary DESC, id ASC LIMIT 1",
+        (paper_id,),
+    ).fetchone()
+    if prim:
+        conn.execute(
+            "UPDATE paper_pdfs SET is_primary = CASE WHEN id = ? THEN 1 ELSE 0 END WHERE paper_id = ?",
+            (prim["id"], paper_id),
+        )
+        conn.execute(
+            "UPDATE papers SET pdf_path = ?, updated_at = datetime('now') WHERE id = ?",
+            (prim["file_path"], paper_id),
+        )
+    else:
+        conn.execute(
+            "UPDATE papers SET pdf_path = '', figures_json = '[]', updated_at = datetime('now') WHERE id = ?",
+            (paper_id,),
+        )
+
+
+@app.post("/api/papers/{slug}/pdf")
+async def upload_paper_pdf(
+    slug: str,
+    file: UploadFile = File(...),
+    label: str = Form(default=""),
+    replace_pdf_id: int | None = Form(default=None),
+    skip_figures: bool = Form(default=False),
+) -> dict[str, Any]:
+    """Upload or replace a PDF for a paper (primary stays at pdfs/<slug>.pdf; supplements under pdfs/attachments/<slug>/)."""
+    conn = get_conn()
+    try:
+        row = conn.execute("SELECT id, pdf_path, deep_read_status FROM papers WHERE slug = ?", (slug,)).fetchone()
+        if not row:
+            raise HTTPException(404, "Paper not found")
+        pid = row["id"]
+        content = await file.read()
+        if not content.startswith(b"%PDF"):
+            raise HTTPException(400, "Uploaded file is not a valid PDF")
+
+        PDF_DIR.mkdir(parents=True, exist_ok=True)
+        orig_name = file.filename or f"{slug}.pdf"
+
+        # Case 1: Replacing an existing PDF row by ID (also used by in-app PDF.js Save to Library)
+        if replace_pdf_id is not None:
+            erow = conn.execute(
+                "SELECT id, file_path, is_primary, label FROM paper_pdfs WHERE id = ? AND paper_id = ?",
+                (replace_pdf_id, pid),
+            ).fetchone()
+            if not erow:
+                raise HTTPException(404, "Target PDF not found")
+            rel_path = erow["file_path"]
+            dest = ROOT_DIR / rel_path
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(content)
+            anns = extract_pdf_annotations(dest)
+            ann_text = "\n".join(f"{a['quote']} {a['note']}".strip() for a in anns)
+            new_label = label.strip() or erow["label"]
+            conn.execute(
+                """
+                UPDATE paper_pdfs
+                SET label = ?, orig_filename = ?, size_bytes = ?, annotations_json = ?, annotations_text = ?
+                WHERE id = ?
+                """,
+                (new_label, orig_name, len(content), json.dumps(anns), ann_text, replace_pdf_id),
+            )
+            figs: list[str] = []
+            if erow["is_primary"] and not skip_figures:
+                img_dir = IMAGES_DIR / slug
+                if img_dir.exists():
+                    for old_f in img_dir.glob("*"):
+                        old_f.unlink(missing_ok=True)
+                figs = extract_pdf_figures(dest, slug, max_figs=2)
+                conn.execute(
+                    "UPDATE papers SET figures_json = ?, updated_at = datetime('now') WHERE id = ?",
+                    (json.dumps(figs), pid),
+                )
+            sync_paper_fts(conn, pid)
+            conn.commit()
+            return {
+                "ok": True,
+                "id": replace_pdf_id,
+                "pdf_path": rel_path,
+                "figures": figs,
+                "annotations_count": len(anns),
+                "annotations": anns,
+                "replaced": True,
+            }
+
+        # Case 2: Check whether a primary PDF already exists
+        has_primary = bool(
+            conn.execute("SELECT 1 FROM paper_pdfs WHERE paper_id = ? AND is_primary = 1", (pid,)).fetchone()
+        )
+        if not has_primary and row["pdf_path"]:
+            conn.execute(
+                "INSERT OR IGNORE INTO paper_pdfs (paper_id, label, file_path, orig_filename, is_primary) VALUES (?, 'Main Paper', ?, ?, 1)",
+                (pid, row["pdf_path"], Path(row["pdf_path"]).name),
+            )
+            has_primary = True
+
+        if not has_primary:
+            rel_path = f"pdfs/{slug}.pdf"
+            dest = ROOT_DIR / rel_path
+            dest.write_bytes(content)
+            is_primary = 1
+            chosen_label = label.strip() or "Main Paper"
+        else:
+            att_dir = PDF_DIR / "attachments" / slug
+            att_dir.mkdir(parents=True, exist_ok=True)
+            ts = int(time.time() * 1000) % 1000000
+            safe_name = _safe_pdf_filename(orig_name, fallback="supplement.pdf")
+            rel_path = f"pdfs/attachments/{slug}/{ts}-{safe_name}"
+            dest = ROOT_DIR / rel_path
+            dest.write_bytes(content)
+            is_primary = 0
+            chosen_label = label.strip() or (
+                "Supplement" if ("supp" in orig_name.lower() or "appendix" in orig_name.lower()) else Path(orig_name).stem[:32]
+            )
+
+        anns = extract_pdf_annotations(dest)
+        ann_text = "\n".join(f"{a['quote']} {a['note']}".strip() for a in anns)
+        cur = conn.execute(
+            """
+            INSERT INTO paper_pdfs (paper_id, label, file_path, orig_filename, size_bytes, is_primary, annotations_json, annotations_text)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (pid, chosen_label, rel_path, orig_name, len(content), is_primary, json.dumps(anns), ann_text),
+        )
+        new_id = cur.lastrowid
+
+        figs = []
+        new_status = row["deep_read_status"]
+        if is_primary:
+            figs = extract_pdf_figures(dest, slug, max_figs=2)
+            new_status = "pending" if row["deep_read_status"] in ("deferred", "none") else row["deep_read_status"]
+            conn.execute(
+                """
+                UPDATE papers
+                SET pdf_path = ?, figures_json = CASE WHEN ? != '[]' THEN ? ELSE figures_json END,
+                    deferred_reason = '', deep_read_status = ?, updated_at = datetime('now')
+                WHERE id = ?
+                """,
+                (rel_path, json.dumps(figs), json.dumps(figs), new_status, pid),
+            )
+        sync_paper_fts(conn, pid)
+        conn.commit()
+        return {
+            "ok": True,
+            "id": new_id,
+            "label": chosen_label,
+            "is_primary": bool(is_primary),
+            "pdf_path": rel_path,
+            "figures": figs,
+            "deep_read_status": new_status,
+        }
+    finally:
+        conn.close()
+
+
+@app.patch("/api/papers/{slug}/pdfs/{pdf_id}")
+def update_paper_pdf(slug: str, pdf_id: int, body: dict[str, Any]) -> dict[str, Any]:
+    conn = get_conn()
+    try:
+        row = conn.execute("SELECT id FROM papers WHERE slug = ?", (slug,)).fetchone()
+        if not row:
+            raise HTTPException(404, "Paper not found")
+        pid = row["id"]
+        prow = conn.execute("SELECT * FROM paper_pdfs WHERE id = ? AND paper_id = ?", (pdf_id, pid)).fetchone()
+        if not prow:
+            raise HTTPException(404, "PDF not found")
+        if body.get("label") is not None:
+            conn.execute("UPDATE paper_pdfs SET label = ? WHERE id = ?", (str(body["label"]).strip() or "PDF", pdf_id))
+        if body.get("set_primary"):
+            conn.execute(
+                "UPDATE paper_pdfs SET is_primary = CASE WHEN id = ? THEN 1 ELSE 0 END WHERE paper_id = ?",
+                (pdf_id, pid),
+            )
+            conn.execute(
+                "UPDATE papers SET pdf_path = ?, updated_at = datetime('now') WHERE id = ?",
+                (prow["file_path"], pid),
+            )
+        conn.commit()
+        return {"ok": True, "id": pdf_id}
+    finally:
+        conn.close()
+
+
+@app.delete("/api/papers/{slug}/pdfs/{pdf_id}")
+def delete_paper_pdf(slug: str, pdf_id: int) -> dict[str, Any]:
+    conn = get_conn()
+    try:
+        row = conn.execute("SELECT id FROM papers WHERE slug = ?", (slug,)).fetchone()
+        if not row:
+            raise HTTPException(404, "Paper not found")
+        pid = row["id"]
+        prow = conn.execute("SELECT * FROM paper_pdfs WHERE id = ? AND paper_id = ?", (pdf_id, pid)).fetchone()
+        if not prow:
+            raise HTTPException(404, "PDF not found")
+
+        target = (ROOT_DIR / prow["file_path"]).resolve()
+        if str(target).startswith(str(PDF_DIR.resolve())) and target.exists():
+            target.unlink(missing_ok=True)
+        if prow["is_primary"]:
+            img_dir = IMAGES_DIR / slug
+            if img_dir.exists():
+                for old_f in img_dir.glob("*"):
+                    old_f.unlink(missing_ok=True)
+
+        conn.execute("DELETE FROM paper_pdfs WHERE id = ?", (pdf_id,))
+        _sync_primary_pdf_to_paper(conn, pid)
+        sync_paper_fts(conn, pid)
+        conn.commit()
+        return {"ok": True, "deleted_id": pdf_id}
+    finally:
+        conn.close()
+
+
+@app.post("/api/papers/{slug}/pdfs/{pdf_id}/open-native")
+def open_paper_pdf_native(slug: str, pdf_id: int) -> dict[str, Any]:
+    """Open the actual local PDF file in the OS default PDF app (e.g., Apple Preview) so Cmd+S saves in-place."""
+    import platform
+    import subprocess
+
+    conn = get_conn()
+    try:
+        row = conn.execute("SELECT id FROM papers WHERE slug = ?", (slug,)).fetchone()
+        if not row:
+            raise HTTPException(404, "Paper not found")
+        prow = conn.execute(
+            "SELECT file_path FROM paper_pdfs WHERE id = ? AND paper_id = ?",
+            (pdf_id, row["id"]),
+        ).fetchone()
+        if not prow:
+            raise HTTPException(404, "PDF not found")
+        target = (ROOT_DIR / prow["file_path"]).resolve()
+        if not str(target).startswith(str(PDF_DIR.resolve())) or not target.exists():
+            raise HTTPException(404, "PDF file not found on disk")
+
+        sys_name = platform.system()
+        if sys_name == "Darwin":
+            subprocess.Popen(["open", str(target)])
+        elif sys_name == "Linux":
+            subprocess.Popen(["xdg-open", str(target)])
+        else:
+            raise HTTPException(400, f"Native open unsupported on {sys_name}")
+        return {"ok": True, "opened": str(target)}
+    finally:
+        conn.close()
+
+
+@app.post("/api/papers/{slug}/pdfs/{pdf_id}/sync-annotations")
+def sync_paper_pdf_annotations(slug: str, pdf_id: int) -> dict[str, Any]:
+    """Extract highlights & sticky notes saved inside the PDF (e.g., from Apple Preview) and index into FTS5."""
+    conn = get_conn()
+    try:
+        row = conn.execute("SELECT id FROM papers WHERE slug = ?", (slug,)).fetchone()
+        if not row:
+            raise HTTPException(404, "Paper not found")
+        pid = row["id"]
+        prow = conn.execute(
+            "SELECT file_path FROM paper_pdfs WHERE id = ? AND paper_id = ?",
+            (pdf_id, pid),
+        ).fetchone()
+        if not prow:
+            raise HTTPException(404, "PDF not found")
+        target = (ROOT_DIR / prow["file_path"]).resolve()
+        if not target.exists():
+            raise HTTPException(404, "PDF file not found on disk")
+
+        anns = extract_pdf_annotations(target)
+        ann_text = "\n".join(f"{a['quote']} {a['note']}".strip() for a in anns)
+        conn.execute(
+            "UPDATE paper_pdfs SET annotations_json = ?, annotations_text = ?, size_bytes = ? WHERE id = ?",
+            (json.dumps(anns), ann_text, target.stat().st_size, pdf_id),
+        )
+        sync_paper_fts(conn, pid)
+        conn.commit()
+        return {"ok": True, "count": len(anns), "annotations": anns}
+    finally:
+        conn.close()
+
+
+@app.post("/api/pdfs/auto-attach")
+async def auto_attach_pdf(
+    file: UploadFile = File(...),
+    source_url: str = Form(default=""),
+    label: str = Form(default=""),
+) -> dict[str, Any]:
+    """Identify a paper from Page 1 DOI / arXiv ID / title (or source_url) and attach the PDF automatically."""
+    import difflib
+    import io
+
+    content = await file.read()
+    if not content.startswith(b"%PDF"):
+        raise HTTPException(400, "Uploaded file is not a valid PDF")
+
+    page1_text = ""
+    meta_title = ""
+    try:
+        import fitz
+
+        doc = fitz.open(stream=content, filetype="pdf")
+        if len(doc) > 0:
+            page1_text = doc[0].get_text("text")[:4000]
+            meta_title = ((doc.metadata or {}).get("title") or "").strip()
+        doc.close()
+    except Exception:
+        pass
+
+    blob = f"{source_url}\n{page1_text}"
+    conn = get_conn()
+    try:
+        matched_row = None
+        match_method = ""
+
+        # 1. Exact DOI match
+        for m in re.finditer(r"\b(10\.\d{4,9}/[^\s\"'<>)\]]+)", blob):
+            doi = m.group(1).rstrip(".,;:")
+            r = conn.execute(
+                "SELECT id, slug, title FROM papers WHERE lower(doi) = lower(?) AND doi != '' LIMIT 1",
+                (doi,),
+            ).fetchone()
+            if r:
+                matched_row = r
+                match_method = f"doi:{doi}"
+                break
+
+        # 2. Exact arXiv ID match
+        if not matched_row:
+            for m in re.finditer(r"(?:arxiv[:\s/]+|abs/|pdf/)(\d{4}\.\d{4,5})", blob, re.I):
+                aid = m.group(1)
+                r = conn.execute(
+                    "SELECT id, slug, title FROM papers WHERE lower(arxiv_id) LIKE ? AND arxiv_id != '' LIMIT 1",
+                    (f"{aid.lower()}%",),
+                ).fetchone()
+                if r:
+                    matched_row = r
+                    match_method = f"arxiv:{aid}"
+                    break
+
+        # 3. Title fuzzy match from PDF metadata or Page 1 opening lines
+        candidates: list[dict[str, Any]] = []
+        if not matched_row:
+            first_lines = " ".join(
+                ln.strip() for ln in page1_text.splitlines()[:8] if len(ln.strip()) >= 8
+            )[:220]
+            probe = meta_title if len(meta_title) >= 18 else first_lines
+            if probe:
+                res = search_papers(conn, query=probe[:160], mode="hybrid", limit=5)
+                candidates = [
+                    {"slug": x["slug"], "title": x["title"], "venue": x.get("venue", "")}
+                    for x in res.get("items", [])
+                ]
+                norm_p = re.sub(r"[^a-z0-9]+", " ", probe.lower()).strip()
+                for c in candidates:
+                    norm_c = re.sub(r"[^a-z0-9]+", " ", (c["title"] or "").lower()).strip()
+                    if norm_c and (norm_c in norm_p or difflib.SequenceMatcher(None, norm_c, norm_p[: len(norm_c) + 25]).ratio() >= 0.82):
+                        matched_row = conn.execute(
+                            "SELECT id, slug, title FROM papers WHERE slug = ?",
+                            (c["slug"],),
+                        ).fetchone()
+                        match_method = "title"
+                        break
+
+        if not matched_row:
+            return {
+                "ok": False,
+                "matched": False,
+                "reason": "Could not uniquely match PDF to an existing library paper.",
+                "candidates": candidates,
+            }
+
+        slug = matched_row["slug"]
+        title = matched_row["title"]
+    finally:
+        conn.close()
+
+    # Delegate save cleanly to upload_paper_pdf using an in-memory UploadFile
+    re_file = UploadFile(filename=file.filename or f"{slug}.pdf", file=io.BytesIO(content))
+    saved = await upload_paper_pdf(slug=slug, file=re_file, label=label, replace_pdf_id=None, skip_figures=False)
+    return {
+        "ok": True,
+        "matched": True,
+        "slug": slug,
+        "title": title,
+        "match_method": match_method,
+        **saved,
+    }
+
+
+# ---- Ask My Library ----
+@app.post("/api/ask")
+async def ask_library(req: AskReq) -> dict[str, Any]:
+    conn = get_conn()
+    try:
+        p_res = search_papers(conn, query=req.question, filters=req.filters, mode="hybrid", limit=req.top_k)
+        c_res = search_concepts(conn, query=req.question, tier="hub", limit=5)
+
+        ctx_lines = ["### Top Matching Papers"]
+        for i, p in enumerate(p_res["items"], start=1):
+            ctx_lines.append(
+                f"{i}. [{p['slug']}] **{p['title']}** ({p['venue']}, {(p['pub_date'] or '')[:4]}, conf={p['confidence']}, code={p['has_code']})\n"
+                f"   - Takeaway: {p.get('key_takeaway') or (p.get('summary') or '')[:350]}\n"
+                + (f"   - Lemma: {p['lemma']}\n" if p.get("lemma") else "")
+                + (f"   - Plan implication: {p['plan_implication'][:350]}\n" if p.get("plan_implication") else "")
+            )
+        if c_res["items"]:
+            ctx_lines.append("\n### Relevant Concept Hubs")
+            for c in c_res["items"]:
+                ctx_lines.append(f"- [concept:{c['slug']}] **{c['canonical_name']}** ({c['paper_count']} papers): {(c['overview'] or '')[:300]}")
+
+        context_md = "\n".join(ctx_lines)
+        synth = await synthesize_answer_optional(req.question, context_md, provider=req.provider)
+        handoff_prompt = (
+            f"Answer this question using the retrieved papers from my Commonplace library "
+            f"({DB_PATH}). Cite by [slug], bold key numbers, and note contradictions or gaps.\n\n"
+            f"Question: {req.question}\n\n{context_md}"
+        )
+        return {
+            "question": req.question,
+            "mode": synth["mode"],
+            "provider": synth.get("provider"),
+            "answer": synth.get("answer"),
+            "error": synth.get("error"),
+            "papers": p_res["items"],
+            "concepts": c_res["items"],
+            "handoff_prompt": handoff_prompt,
+        }
+    finally:
+        conn.close()
+
+
+# ---- External Literature Search & Import ----
+@app.post("/api/external/search")
+async def external_search(req: ExternalSearchReq) -> dict[str, Any]:
+    conn = get_conn()
+    try:
+        return await search_external_literature(
+            conn,
+            query=req.query,
+            sources=req.sources,
+            sort=req.sort,
+            window=req.window,
+            limit=max(5, min(40, req.limit)),
+        )
+    finally:
+        conn.close()
+
+
+@app.post("/api/external/import")
+def external_import(req: ExternalImportReq) -> dict[str, Any]:
+    conn = get_conn()
+    try:
+        tracked_researchers = {
+            r[0]
+            for r in conn.execute(
+                """
+                SELECT name FROM sources WHERE is_active = 1 AND kind = 'researcher'
+                UNION
+                SELECT r.name FROM researchers r
+                JOIN topic_researchers tr ON tr.researcher_id = r.id
+                WHERE tr.status = 'pinned' AND r.is_active = 1
+                """
+            ).fetchall()
+            if r[0]
+        }
+        prepared: list[dict[str, Any]] = []
+        for raw in req.items:
+            title = (raw.get("title") or "").strip()
+            if not title:
+                continue
+            topics: list[str] = []
+            if req.topic_slug:
+                topics.append(req.topic_slug)
+            for st in raw.get("suggested_topics") or []:
+                tslug = st["slug"] if isinstance(st, dict) else str(st)
+                if tslug and tslug not in topics:
+                    topics.append(tslug)
+            abstract = (raw.get("abstract") or "").strip()
+            venue = (raw.get("venue") or "").strip()
+            pub_date = (raw.get("pub_date") or "").strip()
+            authors = (raw.get("authors") or "").strip()
+            url = (raw.get("url") or "").strip()
+            doi = (raw.get("doi") or "").strip()
+            arxiv_id = (raw.get("arxiv_id") or "").strip()
+            biorxiv_id = (raw.get("biorxiv_id") or "").strip()
+            assessed = assess_paper_confidence(
+                venue=venue,
+                authors=authors,
+                abstract=abstract,
+                doi=doi,
+                arxiv_id=arxiv_id,
+                biorxiv_id=biorxiv_id,
+                cited_by_count=int(raw.get("cited_by_count") or 0),
+                tracked_researchers=tracked_researchers,
+            )
+            body_lines = [f"# {title}"]
+            meta_bits = [b for b in [authors, venue, pub_date] if b]
+            if meta_bits:
+                body_lines.append("*" + " · ".join(meta_bits) + "*")
+            if abstract:
+                body_lines.append(f"\n## Abstract\n{abstract}")
+            prepared.append(
+                {
+                    "title": title,
+                    "authors": assessed.get("authors_full") or authors,
+                    "senior_author": (raw.get("senior_author") or assessed.get("senior_author") or "").strip(),
+                    "senior_author_role": (raw.get("senior_author_role") or assessed.get("senior_author_role") or "").strip(),
+                    "affiliation": (raw.get("affiliation") or assessed.get("affiliation") or "").strip(),
+                    "venue": venue,
+                    "pub_date": pub_date,
+                    "doi": doi,
+                    "arxiv_id": arxiv_id,
+                    "biorxiv_id": biorxiv_id,
+                    "pmid": (raw.get("pmid") or "").strip(),
+                    "pmcid": (raw.get("pmcid") or "").strip(),
+                    "url": url,
+                    "abstract": abstract,
+                    "summary": abstract[:700] if abstract else "",
+                    "body_md": "\n".join(body_lines),
+                    "confidence": assessed["confidence"],
+                    "confidence_reason": assessed["confidence_reason"],
+                    "deep_read_status": "pending" if req.queue_deep_read else "none",
+                    "source_channel": "external-search",
+                    "topics": topics,
+                }
+            )
+        if not prepared:
+            return {"ok": True, "added": 0, "updated": 0, "slugs": []}
+        res = upsert_papers_batch(conn, prepared)
+        return {"ok": True, **res}
+    finally:
+        conn.close()
+
+
+# ---- Concepts & Hygiene ----
+@app.get("/api/concepts")
+def list_concepts(
+    q: str = "",
+    tier: str = "hub",
+    limit: int = Query(60, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+) -> dict[str, Any]:
+    conn = get_conn()
+    try:
+        return search_concepts(conn, query=q, tier=tier, limit=limit, offset=offset)
+    finally:
+        conn.close()
+
+
+@app.post("/api/concepts/resolve")
+def api_resolve_concept(req: ConceptResolveReq) -> dict[str, Any]:
+    conn = get_conn()
+    try:
+        return resolve_concept(conn, req.name, req.description, top_k=req.top_k)
+    finally:
+        conn.close()
+
+
+@app.get("/api/concepts/hygiene/suggestions")
+def list_merge_suggestions(limit: int = 80) -> dict[str, Any]:
+    conn = get_conn()
+    try:
+        rows = conn.execute(
+            """
+            SELECT s.id, s.similarity, s.reason, s.status,
+                   src.id AS source_id, src.slug AS source_slug, src.canonical_name AS source_name,
+                   src.paper_count AS source_count, substr(src.overview, 1, 220) AS source_overview,
+                   tgt.id AS target_id, tgt.slug AS target_slug, tgt.canonical_name AS target_name,
+                   tgt.paper_count AS target_count, substr(tgt.overview, 1, 220) AS target_overview
+            FROM concept_merge_suggestions s
+            JOIN concepts src ON src.id = s.source_concept_id
+            JOIN concepts tgt ON tgt.id = s.target_concept_id
+            WHERE s.status = 'pending'
+            ORDER BY s.similarity DESC
+            LIMIT ?
+            """,
+            (limit,),
+        ).fetchall()
+        total = conn.execute("SELECT COUNT(*) FROM concept_merge_suggestions WHERE status = 'pending'").fetchone()[0]
+        return {"total": total, "items": [dict(r) for r in rows]}
+    finally:
+        conn.close()
+
+
+@app.post("/api/concepts/hygiene/merge")
+def api_merge_concepts(req: MergeReq) -> dict[str, Any]:
+    conn = get_conn()
+    try:
+        merged = merge_concepts(conn, req.source_id, req.target_id)
+        return {"ok": True, "target": merged}
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    finally:
+        conn.close()
+
+
+@app.post("/api/concepts/hygiene/dismiss")
+def api_dismiss_suggestion(req: DismissReq) -> dict[str, Any]:
+    conn = get_conn()
+    try:
+        conn.execute("UPDATE concept_merge_suggestions SET status = 'dismissed' WHERE id = ?", (req.suggestion_id,))
+        conn.commit()
+        return {"ok": True}
+    finally:
+        conn.close()
+
+
+@app.post("/api/concepts/hygiene/recompute")
+def api_recompute_hygiene() -> dict[str, Any]:
+    conn = get_conn()
+    try:
+        refresh_concept_counts_and_tiers(conn)
+        n = compute_merge_suggestions(conn)
+        return {"ok": True, "suggestions": n}
+    finally:
+        conn.close()
+
+
+@app.get("/api/concepts/{slug}")
+def get_concept(slug: str) -> dict[str, Any]:
+    conn = get_conn()
+    try:
+        r = conn.execute("SELECT * FROM concepts WHERE slug = ?", (slug,)).fetchone()
+        if not r:
+            raise HTTPException(404, "Concept not found")
+        papers = [
+            dict(p)
+            for p in conn.execute(
+                """
+                SELECT p.id, p.slug, p.title, p.authors, p.venue, p.pub_date, p.confidence,
+                       p.is_read, p.is_starred, p.deep_read_status, pc.contribution_note
+                FROM paper_concepts pc JOIN papers p ON p.id = pc.paper_id
+                WHERE pc.concept_id = ?
+                ORDER BY p.pub_date DESC, p.id DESC
+                """,
+                (r["id"],),
+            ).fetchall()
+        ]
+        return {
+            "id": r["id"],
+            "slug": r["slug"],
+            "canonical_name": r["canonical_name"],
+            "aliases": json.loads(r["aliases_json"] or "[]"),
+            "tier": r["tier"],
+            "overview": r["overview"],
+            "key_papers_md": r["key_papers_md"],
+            "open_questions": r["open_questions"],
+            "connections_md": r["connections_md"],
+            "body_md": r["body_md"],
+            "user_notes": r["user_notes"],
+            "paper_count": r["paper_count"],
+            "papers": papers,
+        }
+    finally:
+        conn.close()
+
+
+@app.patch("/api/concepts/{slug}")
+def update_concept(slug: str, body: ConceptUpdate) -> dict[str, Any]:
+    conn = get_conn()
+    try:
+        r = conn.execute("SELECT id FROM concepts WHERE slug = ?", (slug,)).fetchone()
+        if not r:
+            raise HTTPException(404, "Concept not found")
+        cid = r["id"]
+        updates, vals = [], []
+        if body.canonical_name is not None:
+            updates.append("canonical_name = ?")
+            vals.append(body.canonical_name)
+        if body.aliases is not None:
+            updates.append("aliases_json = ?")
+            vals.append(json.dumps(body.aliases))
+        if body.tier is not None:
+            updates.append("tier = ?")
+            vals.append(body.tier)
+        if body.overview is not None:
+            updates.append("overview = ?")
+            vals.append(body.overview)
+        if body.open_questions is not None:
+            updates.append("open_questions = ?")
+            vals.append(body.open_questions)
+        if body.user_notes is not None:
+            updates.append("user_notes = ?")
+            vals.append(body.user_notes)
+        if updates:
+            updates.append("updated_at = datetime('now')")
+            conn.execute(f"UPDATE concepts SET {', '.join(updates)} WHERE id = ?", [*vals, cid])
+            conn.commit()
+            sync_concept_fts(conn, cid)
+            embed_single_concept(conn, cid)
+            conn.commit()
+        return {"ok": True, "slug": slug}
+    finally:
+        conn.close()
+
+
+# ---- Topics, Plans, Collections & Proposals ----
+@app.get("/api/topics")
+def list_topics() -> list[dict[str, Any]]:
+    conn = get_conn()
+    try:
+        rows = conn.execute(
+            """
+            SELECT t.*,
+                   COUNT(DISTINCT pt.paper_id) AS paper_count,
+                   COUNT(DISTINCT CASE WHEN tr.status = 'pinned' THEN tr.researcher_id END) AS pinned_pi_count
+            FROM topics t
+            LEFT JOIN paper_topics pt ON pt.topic_id = t.id
+            LEFT JOIN topic_researchers tr ON tr.topic_id = t.id
+            GROUP BY t.id ORDER BY t.sort_order ASC, t.id ASC
+            """
+        ).fetchall()
+        out = []
+        for r in rows:
+            d = dict(r)
+            d["is_active"] = bool(d["is_active"])
+            d["seed_queries"] = json.loads(d.pop("seed_queries_json") or "[]")
+            out.append(d)
+        return out
+    finally:
+        conn.close()
+
+
+@app.post("/api/topics")
+def create_topic(body: TopicCreate) -> dict[str, Any]:
+    conn = get_conn()
+    try:
+        slug = body.slug or _slugify(body.name)
+        conn.execute(
+            """
+            INSERT INTO topics (slug, name, tier, description, scope_guards, seed_queries_json, color, is_active)
+            VALUES (?, ?, ?, ?, ?, ?, ?, 1)
+            """,
+            (slug, body.name, body.tier, body.description, body.scope_guards, json.dumps(body.seed_queries), body.color),
+        )
+        tid = conn.execute("SELECT id FROM topics WHERE slug = ?", (slug,)).fetchone()[0]
+        conn.commit()
+        embed_single_topic(conn, tid)
+        export_yaml_configs(conn)
+        # Auto-backfill high-confidence existing paper matches (sim >= 0.78)
+        auto_added = 0
+        try:
+            import numpy as np
+            from backend.db.embeddings import load_embedding_matrix
+
+            emb_row = conn.execute(
+                "SELECT vector FROM embeddings WHERE entity_type = 'topic' AND entity_id = ? AND field = 'main'",
+                (tid,),
+            ).fetchone()
+            if emb_row:
+                tvec = np.frombuffer(emb_row["vector"], dtype=np.float32)
+                pids, mat = load_embedding_matrix(conn, "paper", "main")
+                if pids:
+                    sims = mat @ tvec
+                    for idx in sims.argsort()[::-1][:60]:
+                        sc = float(sims[int(idx)])
+                        if sc < 0.78:
+                            break
+                        cur = conn.execute(
+                            "INSERT OR IGNORE INTO paper_topics (paper_id, topic_id, is_primary, score) VALUES (?, ?, 0, ?)",
+                            (pids[int(idx)], tid, sc),
+                        )
+                        auto_added += cur.rowcount
+                    conn.commit()
+        except Exception:
+            pass
+        return {"ok": True, "id": tid, "slug": slug, "auto_backfilled": auto_added}
+    except sqlite3.IntegrityError:
+        raise HTTPException(409, f"Topic slug '{body.slug or _slugify(body.name)}' already exists")
+    finally:
+        conn.close()
+
+
+@app.patch("/api/topics/{slug}")
+def update_topic(slug: str, body: TopicUpdate) -> dict[str, Any]:
+    conn = get_conn()
+    try:
+        row = conn.execute("SELECT id FROM topics WHERE slug = ?", (slug,)).fetchone()
+        if not row:
+            raise HTTPException(404, "Topic not found")
+        tid = row["id"]
+        updates, vals = [], []
+        if body.name is not None:
+            updates.append("name = ?")
+            vals.append(body.name)
+        if body.tier is not None:
+            updates.append("tier = ?")
+            vals.append(body.tier)
+        if body.description is not None:
+            updates.append("description = ?")
+            vals.append(body.description)
+        if body.scope_guards is not None:
+            updates.append("scope_guards = ?")
+            vals.append(body.scope_guards)
+        if body.seed_queries is not None:
+            updates.append("seed_queries_json = ?")
+            vals.append(json.dumps(body.seed_queries))
+        if body.color is not None:
+            updates.append("color = ?")
+            vals.append(body.color)
+        if body.is_active is not None:
+            updates.append("is_active = ?")
+            vals.append(1 if body.is_active else 0)
+        if updates:
+            updates.append("updated_at = datetime('now')")
+            conn.execute(f"UPDATE topics SET {', '.join(updates)} WHERE id = ?", [*vals, tid])
+            conn.commit()
+            embed_single_topic(conn, tid)
+            export_yaml_configs(conn)
+        return {"ok": True, "slug": slug}
+    finally:
+        conn.close()
+
+
+@app.get("/api/topics/{slug}/researchers")
+def list_topic_researchers(slug: str) -> dict[str, Any]:
+    conn = get_conn()
+    try:
+        trow = conn.execute("SELECT id, slug, name FROM topics WHERE slug = ?", (slug,)).fetchone()
+        if not trow:
+            raise HTTPException(404, "Topic not found")
+        rows = conn.execute(
+            """
+            SELECT r.id, r.openalex_author_id, r.name, r.affiliation, r.h_index, r.works_count,
+                   tr.role, tr.status, tr.pi_score, tr.field_works, tr.field_cites,
+                   tr.recent_works, tr.local_count, tr.local_starred, tr.signature_papers_json,
+                   tr.updated_at
+            FROM topic_researchers tr
+            JOIN researchers r ON r.id = tr.researcher_id
+            WHERE tr.topic_id = ?
+            ORDER BY CASE tr.status WHEN 'pinned' THEN 0 WHEN 'suggested' THEN 1 ELSE 2 END,
+                     tr.pi_score DESC, r.h_index DESC
+            """,
+            (trow["id"],),
+        ).fetchall()
+        items = []
+        for r in rows:
+            d = dict(r)
+            d["signature_papers"] = json.loads(d.pop("signature_papers_json") or "[]")
+            # Hydrate papers/manuscripts by this researcher already in our local SQLite DB
+            rname = (d.get("name") or "").strip()
+            lib_papers: list[dict[str, Any]] = []
+            if rname and len(rname) >= 4:
+                like_full = f"%{rname.lower()}%"
+                # Also match "Initial Lastname" (e.g. "A Madabhushi" for "Anant Madabhushi")
+                parts = rname.split()
+                like_init = f"%{parts[0][0].lower()}. {parts[-1].lower()}%" if len(parts) >= 2 else like_full
+                like_init2 = f"%{parts[0][0].lower()} {parts[-1].lower()}%" if len(parts) >= 2 else like_full
+                prows = conn.execute(
+                    """
+                    SELECT p.id, p.slug, p.title, p.venue, p.pub_date, p.is_starred, p.confidence,
+                           EXISTS(SELECT 1 FROM paper_topics pt WHERE pt.paper_id = p.id AND pt.topic_id = ?) AS in_topic
+                    FROM papers p
+                    WHERE lower(p.senior_author) LIKE ? OR lower(p.authors) LIKE ?
+                       OR lower(p.senior_author) LIKE ? OR lower(p.senior_author) LIKE ?
+                    ORDER BY in_topic DESC, p.is_starred DESC, p.pub_date DESC
+                    LIMIT 8
+                    """,
+                    (trow["id"], like_full, like_full, like_init, like_init2),
+                ).fetchall()
+                lib_papers = [
+                    {
+                        "id": pr["id"],
+                        "slug": pr["slug"],
+                        "title": pr["title"],
+                        "venue": pr["venue"],
+                        "pub_date": pr["pub_date"],
+                        "is_starred": bool(pr["is_starred"]),
+                        "confidence": pr["confidence"],
+                        "in_topic": bool(pr["in_topic"]),
+                    }
+                    for pr in prows
+                ]
+            d["library_papers"] = lib_papers
+            items.append(d)
+        return {
+            "topic_slug": slug,
+            "pinned": [x for x in items if x["status"] == "pinned"],
+            "suggested": [x for x in items if x["status"] == "suggested" and x["role"] == "pi"],
+            "rising": [x for x in items if x["status"] == "suggested" and x["role"] == "rising"],
+            "muted": [x for x in items if x["status"] == "muted"],
+        }
+    finally:
+        conn.close()
+
+
+@app.post("/api/topics/{slug}/researchers/discover")
+def api_discover_topic_researchers(slug: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
+    conn = get_conn()
+    try:
+        custom_q = (body or {}).get("queries")
+        if isinstance(custom_q, str):
+            custom_q = [x.strip() for x in custom_q.split("\n") if x.strip()]
+        summary = discover_and_store_topic_labs(conn, slug, custom_queries=custom_q or None)
+        roster = list_topic_researchers(slug)
+        return {"ok": True, "summary": summary, **roster}
+    except ValueError as e:
+        raise HTTPException(404, str(e))
+    finally:
+        conn.close()
+
+
+@app.post("/api/topics/{slug}/researchers/add")
+def api_add_topic_researcher(slug: str, body: dict[str, Any]) -> dict[str, Any]:
+    conn = get_conn()
+    try:
+        return add_researcher_by_name(conn, slug, str(body.get("query") or ""))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    finally:
+        conn.close()
+
+
+@app.patch("/api/topics/{slug}/researchers/{researcher_id}")
+def api_update_topic_researcher(slug: str, researcher_id: int, body: dict[str, Any]) -> dict[str, Any]:
+    status = str(body.get("status") or "").strip().lower()
+    if status not in {"pinned", "suggested", "muted"}:
+        raise HTTPException(400, "status must be pinned, suggested, or muted")
+    conn = get_conn()
+    try:
+        trow = conn.execute("SELECT id FROM topics WHERE slug = ?", (slug,)).fetchone()
+        if not trow:
+            raise HTTPException(404, "Topic not found")
+        cur = conn.execute(
+            "UPDATE topic_researchers SET status = ?, updated_at = datetime('now') WHERE topic_id = ? AND researcher_id = ?",
+            (status, trow["id"], researcher_id),
+        )
+        if cur.rowcount == 0:
+            raise HTTPException(404, "Researcher link not found for topic")
+        conn.commit()
+        return {"ok": True, "topic_slug": slug, "researcher_id": researcher_id, "status": status}
+    finally:
+        conn.close()
+
+
+@app.get("/api/researchers/{researcher_id}/recent")
+def api_researcher_recent(researcher_id: int, days: int = 180, senior_only: bool = True) -> dict[str, Any]:
+    conn = get_conn()
+    try:
+        return fetch_researcher_recent_works(conn, researcher_id, days=days, senior_only=senior_only)
+    except ValueError as e:
+        raise HTTPException(404, str(e))
+    finally:
+        conn.close()
+
+
+@app.get("/api/researchers/pivots")
+def api_researcher_pivots(days: int = 90) -> dict[str, Any]:
+    conn = get_conn()
+    try:
+        pivots = detect_lab_pivots(conn, recent_days=days)
+        return {"days": days, "total": len(pivots), "pivots": pivots}
+    finally:
+        conn.close()
+
+
+@app.get("/api/topics/{slug}/matches")
+def preview_topic_matches(slug: str, min_similarity: float = 0.72, limit: int = 60) -> dict[str, Any]:
+    """Find existing papers in the DB that semantically match a topic."""
+    import numpy as np
+    from backend.db.embeddings import load_embedding_matrix
+
+    conn = get_conn()
+    try:
+        topic = conn.execute("SELECT * FROM topics WHERE slug = ?", (slug,)).fetchone()
+        if not topic:
+            raise HTTPException(404, "Topic not found")
+        emb_row = conn.execute(
+            "SELECT vector FROM embeddings WHERE entity_type = 'topic' AND entity_id = ? AND field = 'main'",
+            (topic["id"],),
+        ).fetchone()
+        if not emb_row:
+            embed_single_topic(conn, topic["id"])
+            emb_row = conn.execute(
+                "SELECT vector FROM embeddings WHERE entity_type = 'topic' AND entity_id = ? AND field = 'main'",
+                (topic["id"],),
+            ).fetchone()
+        if not emb_row:
+            return {"topic": slug, "items": []}
+
+        tvec = np.frombuffer(emb_row["vector"], dtype=np.float32)
+        pids, mat = load_embedding_matrix(conn, "paper", "main")
+        if not pids:
+            return {"topic": slug, "items": []}
+
+        sims = mat @ tvec
+        existing_pids = {
+            r[0] for r in conn.execute("SELECT paper_id FROM paper_topics WHERE topic_id = ?", (topic["id"],)).fetchall()
+        }
+        order = sims.argsort()[::-1]
+        matched: list[tuple[int, float]] = []
+        for idx in order:
+            sim = float(sims[int(idx)])
+            if sim < min_similarity:
+                break
+            matched.append((pids[int(idx)], sim))
+            if len(matched) >= limit:
+                break
+
+        if not matched:
+            return {"topic": slug, "items": []}
+        ph = ",".join("?" for _ in matched)
+        rows = conn.execute(
+            f"SELECT id, slug, title, venue, pub_date, confidence, key_takeaway, substr(summary, 1, 220) AS summary FROM papers WHERE id IN ({ph})",
+            [pid for pid, _ in matched],
+        ).fetchall()
+        by_id = {r["id"]: dict(r) for r in rows}
+        items = []
+        for pid, sim in matched:
+            if pid in by_id:
+                items.append({**by_id[pid], "similarity": round(sim, 3), "already_assigned": pid in existing_pids})
+        return {"topic": slug, "total": len(items), "items": items}
+    finally:
+        conn.close()
+
+
+@app.post("/api/topics/{slug}/backfill")
+def backfill_topic_papers(slug: str, body: TopicBackfillReq) -> dict[str, Any]:
+    """Assign matching existing papers to a topic."""
+    conn = get_conn()
+    try:
+        topic = conn.execute("SELECT id FROM topics WHERE slug = ?", (slug,)).fetchone()
+        if not topic:
+            raise HTTPException(404, "Topic not found")
+        tid = topic["id"]
+
+        if body.paper_ids is not None:
+            pairs = [(pid, 1.0) for pid in body.paper_ids]
+        else:
+            preview = preview_topic_matches(slug, min_similarity=body.min_similarity, limit=body.max_papers)
+            pairs = [(it["id"], it["similarity"]) for it in preview["items"]]
+
+        added = 0
+        for pid, sc in pairs:
+            cur = conn.execute(
+                "INSERT OR IGNORE INTO paper_topics (paper_id, topic_id, is_primary, score) VALUES (?, ?, 0, ?)",
+                (pid, tid, sc),
+            )
+            added += cur.rowcount
+        conn.commit()
+        total = conn.execute("SELECT COUNT(*) FROM paper_topics WHERE topic_id = ?", (tid,)).fetchone()[0]
+        return {"ok": True, "slug": slug, "added": added, "total_papers": total}
+    finally:
+        conn.close()
+
+
+@app.get("/api/plans")
+def list_plans() -> list[dict[str, Any]]:
+    conn = get_conn()
+    try:
+        rows = conn.execute(
+            """
+            SELECT rp.*, COUNT(pp.paper_id) AS paper_count
+            FROM research_plans rp LEFT JOIN paper_plans pp ON pp.plan_id = rp.id
+            GROUP BY rp.id ORDER BY rp.id ASC
+            """
+        ).fetchall()
+        return [{**dict(r), "is_active": bool(r["is_active"])} for r in rows]
+    finally:
+        conn.close()
+
+
+@app.post("/api/plans")
+def create_plan(body: PlanCreate) -> dict[str, Any]:
+    conn = get_conn()
+    try:
+        slug = body.slug or _slugify(body.name)
+        conn.execute(
+            "INSERT INTO research_plans (slug, name, description, color, is_active) VALUES (?, ?, ?, ?, 1)",
+            (slug, body.name, body.description, body.color),
+        )
+        conn.commit()
+        export_yaml_configs(conn)
+        return {"ok": True, "slug": slug}
+    finally:
+        conn.close()
+
+
+@app.patch("/api/plans/{slug}")
+def update_plan(slug: str, body: PlanUpdate) -> dict[str, Any]:
+    conn = get_conn()
+    try:
+        updates, vals = [], []
+        if body.name is not None:
+            updates.append("name = ?")
+            vals.append(body.name)
+        if body.description is not None:
+            updates.append("description = ?")
+            vals.append(body.description)
+        if body.color is not None:
+            updates.append("color = ?")
+            vals.append(body.color)
+        if body.is_active is not None:
+            updates.append("is_active = ?")
+            vals.append(1 if body.is_active else 0)
+        if updates:
+            updates.append("updated_at = datetime('now')")
+            conn.execute(f"UPDATE research_plans SET {', '.join(updates)} WHERE slug = ?", [*vals, slug])
+            conn.commit()
+            export_yaml_configs(conn)
+        return {"ok": True, "slug": slug}
+    finally:
+        conn.close()
+
+
+@app.get("/api/collections")
+def list_collections() -> list[dict[str, Any]]:
+    conn = get_conn()
+    try:
+        rows = conn.execute(
+            "SELECT c.*, COUNT(pc.paper_id) AS paper_count FROM collections c LEFT JOIN paper_collections pc ON pc.collection_id = c.id GROUP BY c.id ORDER BY c.id ASC"
+        ).fetchall()
+        return [dict(r) for r in rows]
+    finally:
+        conn.close()
+
+
+@app.post("/api/collections")
+def create_collection(body: CollectionCreate) -> dict[str, Any]:
+    conn = get_conn()
+    try:
+        slug = body.slug or _slugify(body.name)
+        conn.execute(
+            "INSERT INTO collections (slug, name, description, color) VALUES (?, ?, ?, ?)",
+            (slug, body.name, body.description, body.color),
+        )
+        conn.commit()
+        return {"ok": True, "slug": slug}
+    except sqlite3.IntegrityError:
+        raise HTTPException(409, "Collection already exists")
+    finally:
+        conn.close()
+
+
+@app.get("/api/proposals")
+def list_proposals() -> list[dict[str, Any]]:
+    conn = get_conn()
+    try:
+        rows = conn.execute(
+            "SELECT * FROM topic_proposals ORDER BY CASE status WHEN 'pending' THEN 0 WHEN 'watch' THEN 1 WHEN 'approved' THEN 2 ELSE 3 END, proposed_date DESC"
+        ).fetchall()
+        return [
+            {**dict(r), "supporting_paper_slugs": json.loads(r["supporting_paper_slugs_json"] or "[]")}
+            for r in rows
+        ]
+    finally:
+        conn.close()
+
+
+@app.get("/api/proposals/{proposal_id}")
+def get_proposal(proposal_id: int) -> dict[str, Any]:
+    conn = get_conn()
+    try:
+        row = conn.execute("SELECT * FROM topic_proposals WHERE id = ?", (proposal_id,)).fetchone()
+        if not row:
+            raise HTTPException(404, "Proposal not found")
+        d = dict(row)
+        slugs = json.loads(d.get("supporting_paper_slugs_json") or "[]")
+        d["supporting_paper_slugs"] = slugs
+        papers = []
+        if slugs:
+            ph = ",".join("?" for _ in slugs)
+            p_rows = conn.execute(
+                f"SELECT slug, title, authors, venue, pub_date, confidence, key_takeaway, url FROM papers WHERE slug IN ({ph})",
+                slugs,
+            ).fetchall()
+            by_slug = {r["slug"]: dict(r) for r in p_rows}
+            papers = [by_slug[s] for s in slugs if s in by_slug]
+        d["supporting_papers"] = papers
+        return d
+    finally:
+        conn.close()
+
+
+@app.patch("/api/proposals/{proposal_id}")
+def update_proposal(proposal_id: int, body: ProposalUpdate) -> dict[str, Any]:
+    conn = get_conn()
+    try:
+        row = conn.execute("SELECT * FROM topic_proposals WHERE id = ?", (proposal_id,)).fetchone()
+        if not row:
+            raise HTTPException(404, "Proposal not found")
+        conn.execute(
+            "UPDATE topic_proposals SET status = ?, notes = COALESCE(?, notes), updated_at = datetime('now') WHERE id = ?",
+            (body.status, body.notes, proposal_id),
+        )
+        created_topic = None
+        if body.status == "approved" and body.create_topic:
+            tslug = row["slug"]
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO topics (slug, name, tier, description, seed_queries_json, color, is_active)
+                VALUES (?, ?, ?, ?, ?, '#0ea5e9', 1)
+                """,
+                (tslug, row["title"], body.topic_tier, row["summary"][:600], json.dumps([row["title"]])),
+            )
+            tid = conn.execute("SELECT id FROM topics WHERE slug = ?", (tslug,)).fetchone()[0]
+            conn.commit()
+            embed_single_topic(conn, tid)
+            export_yaml_configs(conn)
+            created_topic = tslug
+        conn.commit()
+        return {"ok": True, "status": body.status, "created_topic": created_topic}
+    finally:
+        conn.close()
+
+
+# ---- Surveys ----
+@app.get("/api/surveys")
+def list_surveys() -> list[dict[str, Any]]:
+    conn = get_conn()
+    try:
+        rows = conn.execute(
+            """
+            SELECT s.id, s.slug, s.title, s.date, s.question, s.category, s.survey_method,
+                   COUNT(sp.paper_id) AS linked_papers_count
+            FROM surveys s LEFT JOIN survey_papers sp ON sp.survey_id = s.id
+            GROUP BY s.id ORDER BY s.date DESC, s.title ASC
+            """
+        ).fetchall()
+        return [dict(r) for r in rows]
+    finally:
+        conn.close()
+
+
+@app.get("/api/surveys/{slug}")
+def get_survey(slug: str) -> dict[str, Any]:
+    conn = get_conn()
+    try:
+        r = conn.execute("SELECT * FROM surveys WHERE slug = ?", (slug,)).fetchone()
+        if not r:
+            raise HTTPException(404, "Survey not found")
+        papers = [
+            dict(p)
+            for p in conn.execute(
+                "SELECT p.slug, p.title, p.venue, p.pub_date, p.confidence, p.is_read FROM survey_papers sp JOIN papers p ON p.id = sp.paper_id WHERE sp.survey_id = ? ORDER BY p.pub_date DESC",
+                (r["id"],),
+            ).fetchall()
+        ]
+        return {**dict(r), "papers": papers}
+    finally:
+        conn.close()
+
+
+@app.patch("/api/surveys/{slug}")
+def update_survey(slug: str, body: SurveyUpdate) -> dict[str, Any]:
+    conn = get_conn()
+    try:
+        r = conn.execute("SELECT id FROM surveys WHERE slug = ?", (slug,)).fetchone()
+        if not r:
+            raise HTTPException(404, "Survey not found")
+        updates, vals = [], []
+        if body.user_notes is not None:
+            updates.append("user_notes = ?")
+            vals.append(body.user_notes)
+        if body.body_md is not None:
+            updates.append("body_md = ?")
+            vals.append(body.body_md)
+        if updates:
+            updates.append("updated_at = datetime('now')")
+            conn.execute(f"UPDATE surveys SET {', '.join(updates)} WHERE id = ?", [*vals, r["id"]])
+            conn.commit()
+            sync_survey_fts(conn, r["id"])
+            conn.commit()
+        return {"ok": True}
+    finally:
+        conn.close()
+
+
+# ---- Queue, Inbox, Runs & Backup ----
+@app.get("/api/queue")
+def get_deep_read_queue() -> dict[str, Any]:
+    conn = get_conn()
+    try:
+        pending = [
+            dict(r)
+            for r in conn.execute(
+                """
+                SELECT id, slug, title, authors, venue, pub_date, date_added, confidence,
+                       is_starred, pdf_path, url, doi, arxiv_id, deep_read_status
+                FROM papers
+                WHERE deep_read_status = 'pending'
+                ORDER BY is_starred DESC, (pdf_path != '') DESC,
+                         CASE confidence WHEN 'high' THEN 0 WHEN 'medium' THEN 1 ELSE 2 END,
+                         date_added ASC
+                """
+            ).fetchall()
+        ]
+        deferred = [
+            dict(r)
+            for r in conn.execute(
+                """
+                SELECT id, slug, title, authors, venue, pub_date, date_added, confidence,
+                       is_starred, pdf_path, url, doi, arxiv_id, deferred_reason, deep_read_status
+                FROM papers
+                WHERE deep_read_status = 'deferred'
+                ORDER BY is_starred DESC, date_added DESC
+                """
+            ).fetchall()
+        ]
+        return {"pending": pending, "deferred": deferred}
+    finally:
+        conn.close()
+
+
+@app.get("/api/inbox")
+def list_inbox() -> list[dict[str, Any]]:
+    conn = get_conn()
+    try:
+        rows = conn.execute("SELECT * FROM inbox_items ORDER BY CASE status WHEN 'pending' THEN 0 ELSE 1 END, id DESC LIMIT 100").fetchall()
+        return [dict(r) for r in rows]
+    finally:
+        conn.close()
+
+
+@app.post("/api/inbox")
+def add_inbox_item(body: InboxCreate) -> dict[str, Any]:
+    conn = get_conn()
+    try:
+        cur = conn.execute(
+            "INSERT INTO inbox_items (url, title, notes, source, status) VALUES (?, ?, ?, ?, 'pending')",
+            (body.url.strip(), body.title.strip(), body.notes.strip(), body.source),
+        )
+        conn.commit()
+        return {"ok": True, "id": cur.lastrowid}
+    finally:
+        conn.close()
+
+
+@app.delete("/api/inbox/{item_id}")
+def delete_inbox_item(item_id: int) -> dict[str, Any]:
+    conn = get_conn()
+    try:
+        conn.execute("DELETE FROM inbox_items WHERE id = ?", (item_id,))
+        conn.commit()
+        return {"ok": True}
+    finally:
+        conn.close()
+
+
+@app.get("/api/runs")
+def list_runs(limit: int = 50) -> list[dict[str, Any]]:
+    conn = get_conn()
+    try:
+        rows = conn.execute("SELECT * FROM runs ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
+        return [{**dict(r), "details": json.loads(r["details_json"] or "{}")} for r in rows]
+    finally:
+        conn.close()
+
+
+@app.post("/api/backup")
+def api_backup() -> dict[str, Any]:
+    res = run_safe_backup(sync_pdfs_to_icloud=True)
+    conn = get_conn()
+    try:
+        now = time.strftime("%Y-%m-%dT%H:%M:%S")
+        conn.execute(
+            "INSERT INTO runs (task_name, started_at, finished_at, status, summary, details_json) VALUES ('backup', ?, ?, 'ok', ?, ?)",
+            (now, now, f"SQLite snapshot ({res['size_mb']} MB), iCloud={res['icloud_synced']}", json.dumps(res)),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    return res
+
+
+# ---- Serve Built Frontend (production mode) ----
+DIST_DIR = ROOT_DIR / "frontend" / "dist"
+if DIST_DIR.is_dir():
+    app.mount("/assets", StaticFiles(directory=str(DIST_DIR / "assets")), name="assets")
+
+    @app.get("/{full_path:path}")
+    def serve_spa(full_path: str) -> FileResponse:
+        candidate = DIST_DIR / full_path
+        if full_path and candidate.is_file():
+            return FileResponse(str(candidate))
+        return FileResponse(str(DIST_DIR / "index.html"))

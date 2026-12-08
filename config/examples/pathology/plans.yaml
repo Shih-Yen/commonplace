@@ -1,0 +1,17 @@
+# Example Research Plans — Optional project/manuscript/grant anchors.
+# Copied automatically to `config/plans.yaml` by `./scripts/setup.sh` (and gitignored thereafter).
+# Leave `config/plans.yaml` empty (`[]`) if you prefer a pure general knowledge base.
+
+- slug: plan-pathology-fm-eval
+  name: 'Example Plan 1: Robust Evaluation of Pathology Foundation Models'
+  is_active: true
+  color: '#2563eb'
+  description: Multi-site generalization, site/scanner shortcut auditing, conformal
+    uncertainty calibration, and budgeted inference for whole-slide foundation models.
+
+- slug: plan-spatial-biomarker-translation
+  name: 'Example Plan 2: H&E-to-Spatial Biomarker Translation'
+  is_active: true
+  color: '#059669'
+  description: Validating histology-imputed spatial transcriptomics and tumor
+    microenvironment signatures against paired molecular assays and clinical outcomes.

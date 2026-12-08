@@ -1,0 +1,60 @@
+---
+name: rf-deep-read-sweep
+description: Expand up to 10 pending deep-read papers in Commonplace SQLite with full-text reading, figure extraction, and embedding-gated concept updates.
+---
+
+# Commonplace — Deep-Read Sweep Skill
+
+**Project root:** `<REPO_ROOT>` (the cloned `commonplace` repository)
+**CLI wrapper:** `<REPO_ROOT>/rf` (or `<REPO_ROOT>/.venv/bin/python -m backend.cli`)
+**JSON payload schemas:** See `docs/SCHEMAS.md`.
+
+## Phase 1 — Fetch Prioritized Queue (No Grep!)
+```bash
+<REPO_ROOT>/rf queue --limit 10
+```
+SQLite automatically orders: starred first → local PDF ready → high confidence → oldest `date_added`.
+
+## Phase 2 — Parallel Worker Deep-Reads
+For each queued paper (launch parallel subagents or process cleanly in batches):
+
+### Step A — Obtain Full Text (in order)
+1. **Local PDF:** Check `pdf_path` (`<REPO_ROOT>/pdfs/<slug>.pdf`).
+2. **Paperclip CLI (optional):** If installed, run `paperclip lookup doi <DOI>` or `paperclip search "<title>" -n 3` → read sections (`Methods`, `Results`, `Limitations`).
+3. **Direct OA / Preprint PDF Download:**
+   - arXiv: `curl -fSL -o pdfs/<slug>.pdf "https://arxiv.org/pdf/<arxiv_id>.pdf"`
+   - OpenAlex `oa_pdf_url` (if available)
+   - Verify file begins with `%PDF` and size > 15 KB.
+4. **Defer Rule (research papers only):** If no full text can be obtained by any route, run:
+   ```bash
+   rf defer-paper --slug <slug> --reason "<brief reason, e.g. Paywalled Nature article; drop PDF in GUI Queue tab>"
+   ```
+   and stop. Never fabricate a deep-read from an abstract alone. (Non-paper items like blog posts/policy announcements may proceed from web content.)
+
+### Step B — Extract Figures (optional, if PDF present)
+If a local PDF exists and `figures` is empty, extract up to 2 key figures using PyMuPDF (`backend.api.helpers.extract_pdf_figures`).
+
+### Step C — Concept Resolution (Anti-Synonym Guard!)
+For 2–4 major concepts touched by the paper, call:
+```bash
+rf resolve-concept "<candidate name>" --desc "<1-sentence definition>"
+```
+- If `decision == "reuse"`: use the returned `matched_concept.canonical_name`.
+- If `decision == "review"`: inspect top-3 candidates; prefer reusing an existing hub unless clearly distinct.
+- Never mint trivial single-paper paraphrases of existing hubs.
+
+### Step D — Save Deep-Reads Atomically (Prefix-Matchable Commands Only!)
+Use `write_file` (never `cat << 'EOF'` heredocs) to write `/tmp/rf_dr/dr_<slug>.json` containing:
+- `summary`, `key_claims` (list of 3–6 falsifiable claims with bold numbers), `methods`, `results`, `limitations`, `key_takeaway`, `lemma`, `plan_implication` (optional, only if relevant to an active plan in `config/plans.yaml`), `body_md` (full structured 8-section markdown), `pdf_path`, `figures`, and `concepts` (`[{"name": "...", "note": "1-line contribution", "append_findings": "dated paragraph if adding major result"}]`).
+
+Then save all prepared JSONs in **one single direct CLI command** (never wrap in a bash `for` loop, shell variable assignment, or `&&` chain, which breaks scheduled automation command-prefix allowlists):
+```bash
+<REPO_ROOT>/rf save-deep-reads-dir --dir /tmp/rf_dr
+```
+*(Or for a single paper: `<REPO_ROOT>/rf save-deep-read --slug <slug> --file /tmp/rf_dr/dr_<slug>.json`.)*
+This atomically marks `deep_read_status = 'complete'`, updates FTS5 + local ONNX embeddings, and refreshes concept tiers.
+
+## Phase 3 — Log & Backup
+1. Run `rf log-run --task deep-read-sweep --status ok --updated N --summary "..."`.
+2. Run `rf backup`.
+3. Return a concise table of completed vs. deferred slugs.

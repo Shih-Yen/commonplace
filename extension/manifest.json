@@ -1,0 +1,47 @@
+{
+  "manifest_version": 3,
+  "name": "Commonplace PDF Catcher",
+  "version": "1.0.0",
+  "description": "Catch paywalled institutional PDFs directly into your local Commonplace library — zero Downloads clutter, cross-browser (Edge, Chrome, Safari).",
+  "permissions": [
+    "downloads",
+    "tabs",
+    "storage",
+    "activeTab"
+  ],
+  "host_permissions": [
+    "http://127.0.0.1:8765/*",
+    "http://localhost:8765/*",
+    "https://*/*",
+    "http://*/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "http://127.0.0.1:8765/*",
+        "http://localhost:8765/*"
+      ],
+      "js": [
+        "rf-bridge.js"
+      ],
+      "run_at": "document_start"
+    }
+  ],
+  "action": {
+    "default_title": "Commonplace PDF Catcher",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "48": "icons/icon-48.png",
+      "128": "icons/icon-128.png",
+      "192": "icons/icon-192.png"
+    }
+  },
+  "icons": {
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png",
+    "192": "icons/icon-192.png"
+  }
+}

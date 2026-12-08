@@ -1,0 +1,72 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="bgB2" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="65%" stop-color="#f1f5f9"/>
+      <stop offset="100%" stop-color="#e2e8f0"/>
+    </linearGradient>
+    <linearGradient id="covB2" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#7f1d38"/>
+      <stop offset="55%" stop-color="#581226"/>
+      <stop offset="100%" stop-color="#360916"/>
+    </linearGradient>
+    <linearGradient id="spnB2" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#290611"/>
+      <stop offset="55%" stop-color="#4e1022"/>
+      <stop offset="100%" stop-color="#300814"/>
+    </linearGradient>
+    <linearGradient id="gldB2" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#fef08a"/>
+      <stop offset="50%" stop-color="#f59e0b"/>
+      <stop offset="100%" stop-color="#b45309"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Crisp porcelain-mist light squircle -->
+  <rect x="0" y="0" width="512" height="512" rx="112" fill="url(#bgB2)"/>
+  <rect x="10" y="10" width="492" height="492" rx="104" fill="none" stroke="#cbd5e1" stroke-width="6"/>
+
+  <!-- Upright ultra-clean grimoire (maximum scale legibility at 32px & Dock) -->
+  <g>
+    <!-- Soft shadow -->
+    <rect x="92" y="72" width="342" height="384" rx="34" fill="#0f172a" fill-opacity="0.14"/>
+
+    <!-- Golden silk bookmark ribbon -->
+    <path d="M 284 414 L 338 414 L 338 486 L 311 464 L 284 486 Z" fill="url(#gldB2)"/>
+
+    <!-- Back cover board -->
+    <rect x="96" y="64" width="328" height="372" rx="28" fill="#2b0712"/>
+
+    <!-- Bright cream page edges -->
+    <path d="M 118 396 L 404 396 L 404 422 L 122 422 C 106 422 100 414 100 406 C 100 400 106 396 118 396 Z" fill="#fffdf7"/>
+    <rect x="384" y="78" width="24" height="338" rx="6" fill="#fffdf7"/>
+
+    <!-- Front burgundy cover -->
+    <rect x="86" y="50" width="312" height="354" rx="26" fill="url(#covB2)"/>
+
+    <!-- Rounded spine + 3 bold gold ribs -->
+    <path d="M 112 50 L 146 50 L 146 404 L 112 404 C 96 404 86 394 86 378 L 86 76 C 86 60 96 50 112 50 Z" fill="url(#spnB2)"/>
+    <rect x="88" y="114" width="58" height="14" rx="5" fill="url(#gldB2)"/>
+    <rect x="88" y="220" width="58" height="14" rx="5" fill="url(#gldB2)"/>
+    <rect x="88" y="326" width="58" height="14" rx="5" fill="url(#gldB2)"/>
+
+    <!-- Brass fore-edge clasp -->
+    <rect x="366" y="204" width="54" height="44" rx="10" fill="url(#gldB2)" stroke="#360916" stroke-width="4"/>
+    <circle cx="386" cy="226" r="7" fill="#360916"/>
+
+    <!-- Large, uncluttered Golden Medallion: Bold Crescent-C + 3-Node Constellation -->
+    <g transform="translate(268, 226)">
+      <circle cx="0" cy="0" r="98" fill="#290611" fill-opacity="0.38" stroke="url(#gldB2)" stroke-width="8"/>
+
+      <!-- Bold crescent C -->
+      <path d="M 32 -54 A 60 60 0 1 0 32 54 A 45 45 0 1 1 32 -54 Z" fill="#fde047"/>
+
+      <!-- Bold 3-node constellation -->
+      <line x1="10" y1="0" x2="50" y2="-24" stroke="#fef9c3" stroke-width="7.5" stroke-linecap="round"/>
+      <line x1="10" y1="0" x2="50" y2="24" stroke="#fef9c3" stroke-width="7.5" stroke-linecap="round"/>
+      <circle cx="10" cy="0" r="14" fill="#fde047"/>
+      <circle cx="50" cy="-24" r="11" fill="#ffffff"/>
+      <circle cx="50" cy="24" r="11" fill="#5eead4"/>
+    </g>
+  </g>
+</svg>

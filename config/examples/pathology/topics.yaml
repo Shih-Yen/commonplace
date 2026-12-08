@@ -1,0 +1,76 @@
+# Example Topic Configuration — Computational Pathology & Clinical AI
+# Copied automatically to `config/topics.yaml` by `./scripts/setup.sh` (and gitignored thereafter).
+# Edit `config/topics.yaml` directly (then run `./rf init`) or customize in the Web GUI under "Topics & Plans".
+
+- slug: computational-pathology-fms
+  name: Computational Pathology & Whole-Slide Foundation Models
+  tier: core
+  is_active: true
+  color: '#2563eb'
+  description: Whole-slide image (WSI) foundation models, multiple-instance learning,
+    pathology vision-language models, stain normalization, generative histology synthesis,
+    and pan-cancer morphological biomarkers.
+  scope_guards: Prioritize multi-center validation, external cohorts, and rigorous
+    ablation over single-center retrospective accuracy claims.
+  seed_queries:
+  - computational pathology foundation model whole slide image
+  - pathology vision language model histopathology benchmark
+  - generative diffusion model histopathology H&E synthesis
+
+- slug: spatial-omics-tumor-microenvironment
+  name: Spatial Omics & Tumor Microenvironment
+  tier: core
+  is_active: true
+  color: '#059669'
+  description: Spatial transcriptomics and proteomics (Visium, Xenium, CosMx, CODEX),
+    histology-to-gene expression prediction, virtual staining, cell-cell communication,
+    and multimodal tumor microenvironment modeling.
+  scope_guards: Focus on methodological rigor, spatial confounding, and honest evaluation
+    of image-derived molecular biomarkers.
+  seed_queries:
+  - spatial transcriptomics histopathology tumor microenvironment
+  - virtual spatial transcriptomics H&E gene expression prediction
+  - multiplex immunofluorescence spatial proteomics pathology AI
+
+- slug: trustworthy-multimodal-clinical-ai
+  name: Trustworthy & Multimodal Clinical AI
+  tier: core
+  is_active: true
+  color: '#7c3aed'
+  description: Uncertainty quantification, conformal prediction, out-of-distribution
+    detection, shortcut/confounder auditing, interpretability, and multimodal fusion
+    across pathology, radiology, genomics, and EHR data.
+  scope_guards: Surface generalizable methodology and failure-mode analyses transferable
+    to high-stakes clinical imaging and oncology.
+  seed_queries:
+  - uncertainty quantification conformal prediction medical imaging AI
+  - out-of-distribution detection shortcut fairness computational pathology
+  - multimodal clinical AI pathology radiology genomics fusion
+
+- slug: clinical-ai-deployment-governance
+  name: Clinical AI Deployment, Calibration & Governance
+  tier: active
+  is_active: true
+  color: '#d97706'
+  description: Post-deployment drift monitoring, test-time calibration, prospective
+    and silent clinical trials, regulatory science (FDA PCCP), and clinician-AI
+    human factors in diagnostic workflows.
+  scope_guards: Emphasize real-world clinical validation, decision-level evaluation,
+    and auditable deployment protocols.
+  seed_queries:
+  - clinical AI deployment drift detection recalibration pathology
+  - prospective silent trial medical AI clinical decision support
+  - FDA predetermined change control plan continual learning medical AI
+
+- slug: broader-ai-medicine
+  name: Broader AI Frontier & Precision Medicine
+  tier: broader
+  is_active: true
+  color: '#64748b'
+  description: Major frontier foundation model releases, open biomedical datasets,
+    landmark precision oncology trials, and science/regulatory policy shifts.
+  scope_guards: High bar — surface only landmark releases, benchmarks, or translational
+    shifts with broad impact.
+  seed_queries:
+  - frontier multimodal foundation model biomedical benchmark
+  - precision oncology clinical trial computational biomarker

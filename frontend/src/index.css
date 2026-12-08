@@ -1,0 +1,358 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  body {
+    @apply bg-stone-50 text-stone-900 transition-colors duration-150;
+  }
+}
+
+.prose-academic {
+  @apply text-[15px] leading-relaxed text-stone-800 space-y-3;
+}
+.prose-academic h1 { @apply text-xl font-semibold text-stone-900 mt-5 mb-2; }
+.prose-academic h2 { @apply text-lg font-semibold text-stone-900 mt-5 mb-2 pb-1 border-b border-stone-200; }
+.prose-academic h3 { @apply text-base font-semibold text-stone-900 mt-4 mb-1.5; }
+.prose-academic p { @apply my-2; }
+.prose-academic ul { @apply list-disc pl-5 space-y-1.5 my-2; }
+.prose-academic ol { @apply list-decimal pl-5 space-y-1.5 my-2; }
+.prose-academic blockquote { @apply border-l-4 border-indigo-400 bg-indigo-50/40 pl-4 py-2 pr-3 rounded-r text-stone-700 my-3; }
+.prose-academic code { @apply bg-stone-100 text-stone-800 px-1.5 py-0.5 rounded text-[13px] font-mono; }
+.prose-academic pre { @apply bg-stone-900 text-stone-100 p-3 rounded-lg overflow-x-auto text-xs font-mono my-3; }
+.prose-academic table { @apply w-full border-collapse text-sm my-3; }
+.prose-academic th { @apply text-left bg-stone-100 border border-stone-200 px-2.5 py-1.5 font-medium text-stone-700; }
+.prose-academic td { @apply border border-stone-200 px-2.5 py-1.5 align-top; }
+.prose-academic a { @apply text-indigo-700 hover:underline; }
+.prose-academic strong { @apply font-semibold text-stone-900; }
+
+/* Hide scrollbar on horizontal jump bar while keeping scrollability */
+.no-scrollbar::-webkit-scrollbar { display: none; }
+.no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+
+/* ============================================================
+   WARM PAPER / SEPIA READING THEME (html.theme-sepia)
+   Uses .theme-sepia (not .sepia) to avoid colliding with
+   Tailwind's built-in filter: sepia(100%) utility class.
+   ============================================================ */
+html.theme-sepia {
+  color-scheme: light;
+}
+html.theme-sepia body,
+html.theme-sepia .bg-stone-50,
+html.theme-sepia .bg-stone-50\/50 {
+  background-color: #f5f2eb !important;
+  color: #26211c;
+}
+html.theme-sepia .bg-white {
+  background-color: #fcfaf5 !important;
+}
+html.theme-sepia .bg-white\/95 {
+  background-color: rgba(252, 250, 245, 0.95) !important;
+}
+html.theme-sepia .bg-white\/80,
+html.theme-sepia .bg-white\/70 {
+  background-color: rgba(252, 250, 245, 0.84) !important;
+}
+html.theme-sepia .bg-stone-100,
+html.theme-sepia .bg-stone-100\/70 {
+  background-color: #ede8dc !important;
+}
+html.theme-sepia .bg-stone-200,
+html.theme-sepia .bg-stone-200\/70 {
+  background-color: #e3dccd !important;
+}
+html.theme-sepia .hover\:bg-stone-50:hover,
+html.theme-sepia .hover\:bg-stone-50\/80:hover,
+html.theme-sepia .hover\:bg-stone-100:hover,
+html.theme-sepia .hover\:bg-stone-100\/70:hover {
+  background-color: #efeae0 !important;
+}
+html.theme-sepia .border-stone-200,
+html.theme-sepia .border-stone-200\/90,
+html.theme-sepia .border-stone-200\/80,
+html.theme-sepia .border-stone-200\/70,
+html.theme-sepia .border-stone-300 {
+  border-color: #d8d0c0 !important;
+}
+html.theme-sepia .border-stone-100,
+html.theme-sepia .divide-stone-100 > :not([hidden]) ~ :not([hidden]) {
+  border-color: #e6dfd1 !important;
+}
+html.theme-sepia .text-stone-900 { color: #221e1a !important; }
+html.theme-sepia .text-stone-800 { color: #332d26 !important; }
+html.theme-sepia .text-stone-700 { color: #473f36 !important; }
+html.theme-sepia .text-stone-600 { color: #5e554a !important; }
+html.theme-sepia .text-stone-500 { color: #776d61 !important; }
+html.theme-sepia .text-stone-400 { color: #948a7e !important; }
+html.theme-sepia .prose-academic { color: #332d26; }
+html.theme-sepia .prose-academic h1,
+html.theme-sepia .prose-academic h2,
+html.theme-sepia .prose-academic h3,
+html.theme-sepia .prose-academic strong { color: #221e1a; }
+html.theme-sepia .prose-academic h2 { border-color: #d8d0c0; }
+html.theme-sepia .prose-academic th { background-color: #ede8dc; border-color: #d8d0c0; }
+html.theme-sepia .prose-academic td { border-color: #d8d0c0; }
+html.theme-sepia .prose-academic code { background-color: #ede8dc; color: #332d26; }
+
+/* ============================================================
+   WARM CHARCOAL DARK THEME (html.dark)
+   ============================================================ */
+html.dark {
+  color-scheme: dark;
+}
+html.dark body {
+  background-color: #111113 !important;
+  color: #e4e4e7 !important;
+}
+
+/* Primary canvas & elevated cards */
+html.dark .bg-stone-50,
+html.dark .bg-stone-50\/50 {
+  background-color: #111113 !important;
+}
+html.dark .bg-white {
+  background-color: #18181b !important;
+}
+html.dark .bg-white\/95 {
+  background-color: rgba(24, 24, 27, 0.94) !important;
+}
+html.dark .bg-white\/80,
+html.dark .bg-white\/70 {
+  background-color: rgba(24, 24, 27, 0.82) !important;
+}
+html.dark .bg-stone-100,
+html.dark .bg-stone-100\/70 {
+  background-color: #222226 !important;
+}
+html.dark .bg-stone-200,
+html.dark .bg-stone-200\/70 {
+  background-color: #2e2e34 !important;
+}
+html.dark .hover\:bg-stone-50:hover,
+html.dark .hover\:bg-stone-50\/80:hover,
+html.dark .hover\:bg-stone-100:hover,
+html.dark .hover\:bg-stone-100\/70:hover {
+  background-color: #26262c !important;
+}
+
+/* Active dark pills (e.g. bg-stone-900 text-white) flip cleanly to bright accent */
+html.dark button.bg-stone-900 {
+  background-color: #f4f4f5 !important;
+  color: #111113 !important;
+  border-color: #f4f4f5 !important;
+}
+
+/* Borders & Dividers */
+html.dark .border-stone-200,
+html.dark .border-stone-200\/90,
+html.dark .border-stone-200\/80,
+html.dark .border-stone-200\/70,
+html.dark .border-stone-300 {
+  border-color: #2c2c32 !important;
+}
+html.dark .border-stone-100,
+html.dark .divide-stone-100 > :not([hidden]) ~ :not([hidden]) {
+  border-color: #232329 !important;
+}
+
+/* Neutral Typography Hierarchy */
+html.dark .text-stone-900 { color: #f4f4f5 !important; }
+html.dark .text-stone-800 { color: #e4e4e7 !important; }
+html.dark .text-stone-700 { color: #d4d4d8 !important; }
+html.dark .text-stone-600 { color: #a1a1aa !important; }
+html.dark .text-stone-500 { color: #8c8c96 !important; }
+html.dark .text-stone-400 { color: #71717a !important; }
+html.dark .hover\:text-stone-900:hover { color: #ffffff !important; }
+html.dark .hover\:text-stone-700:hover { color: #e4e4e7 !important; }
+
+/* Inputs & Selects */
+html.dark input,
+html.dark textarea,
+html.dark select {
+  background-color: #141417 !important;
+  color: #f4f4f5 !important;
+  border-color: #32323a !important;
+}
+html.dark input::placeholder,
+html.dark textarea::placeholder {
+  color: #6b6b76 !important;
+}
+
+/* Translucent Semantic Accents (Indigo, Emerald, Amber, Teal, Rose, Violet, Sky) */
+html.dark .bg-indigo-50,
+html.dark .bg-indigo-50\/80,
+html.dark .bg-indigo-50\/50,
+html.dark .bg-indigo-50\/40,
+html.dark .bg-indigo-100 {
+  background-color: rgba(99, 102, 241, 0.16) !important;
+}
+html.dark .border-indigo-100,
+html.dark .border-indigo-200,
+html.dark .border-indigo-200\/70,
+html.dark .border-indigo-300 {
+  border-color: rgba(129, 140, 248, 0.32) !important;
+}
+html.dark .text-indigo-950,
+html.dark .text-indigo-900,
+html.dark .text-indigo-800,
+html.dark .text-indigo-700,
+html.dark .text-indigo-600 {
+  color: #a5b4fc !important;
+}
+html.dark .hover\:text-indigo-700:hover,
+html.dark .hover\:text-indigo-900:hover {
+  color: #c7d2fe !important;
+}
+
+html.dark .bg-emerald-50,
+html.dark .bg-emerald-50\/40,
+html.dark .bg-emerald-50\/15,
+html.dark .bg-emerald-100,
+html.dark .bg-emerald-600\/10 {
+  background-color: rgba(16, 185, 129, 0.14) !important;
+}
+html.dark .hover\:bg-emerald-50\/80:hover,
+html.dark .hover\:bg-emerald-100:hover {
+  background-color: rgba(16, 185, 129, 0.22) !important;
+}
+html.dark .border-emerald-200,
+html.dark .border-emerald-200\/80,
+html.dark .border-emerald-200\/70,
+html.dark .border-emerald-300\/60 {
+  border-color: rgba(52, 211, 153, 0.30) !important;
+}
+html.dark .text-emerald-950,
+html.dark .text-emerald-900,
+html.dark .text-emerald-800,
+html.dark .text-emerald-700 {
+  color: #6ee7b7 !important;
+}
+
+html.dark .bg-amber-50,
+html.dark .bg-amber-50\/70,
+html.dark .bg-amber-50\/60,
+html.dark .bg-amber-50\/50,
+html.dark .bg-amber-50\/45,
+html.dark .bg-amber-500\/15,
+html.dark .bg-amber-500\/10 {
+  background-color: rgba(245, 158, 11, 0.14) !important;
+}
+html.dark .hover\:bg-amber-50:hover,
+html.dark .hover\:bg-amber-50\/85:hover,
+html.dark .hover\:bg-amber-100:hover {
+  background-color: rgba(245, 158, 11, 0.22) !important;
+}
+html.dark .border-amber-200,
+html.dark .border-amber-200\/90,
+html.dark .border-amber-200\/80,
+html.dark .border-amber-300,
+html.dark .border-amber-300\/70 {
+  border-color: rgba(251, 191, 36, 0.30) !important;
+}
+html.dark .text-amber-900,
+html.dark .text-amber-800,
+html.dark .text-amber-700,
+html.dark .text-amber-600 {
+  color: #fcd34d !important;
+}
+
+html.dark .bg-teal-50,
+html.dark .bg-teal-50\/60,
+html.dark .bg-teal-50\/40,
+html.dark .bg-teal-100 {
+  background-color: rgba(20, 184, 166, 0.15) !important;
+}
+html.dark .hover\:bg-teal-100:hover,
+html.dark .hover\:bg-teal-50\/20:hover {
+  background-color: rgba(20, 184, 166, 0.24) !important;
+}
+html.dark .border-teal-200,
+html.dark .border-teal-200\/70,
+html.dark .border-teal-300 {
+  border-color: rgba(45, 212, 191, 0.30) !important;
+}
+html.dark .text-teal-950,
+html.dark .text-teal-900,
+html.dark .text-teal-800,
+html.dark .text-teal-700 {
+  color: #5eead4 !important;
+}
+
+html.dark .bg-rose-50,
+html.dark .bg-rose-600\/10 {
+  background-color: rgba(244, 63, 94, 0.16) !important;
+}
+html.dark .border-rose-200,
+html.dark .border-rose-200\/80,
+html.dark .border-rose-300\/70 {
+  border-color: rgba(251, 113, 133, 0.35) !important;
+}
+html.dark .text-rose-800,
+html.dark .text-rose-700,
+html.dark .text-rose-600 {
+  color: #fda4af !important;
+}
+
+html.dark .bg-violet-50,
+html.dark .bg-violet-100 {
+  background-color: rgba(139, 92, 246, 0.18) !important;
+}
+html.dark .text-violet-800,
+html.dark .text-violet-700 {
+  color: #c4b5fd !important;
+}
+
+html.dark .bg-sky-50 {
+  background-color: rgba(14, 165, 233, 0.16) !important;
+}
+html.dark .border-sky-200 {
+  border-color: rgba(56, 189, 248, 0.32) !important;
+}
+html.dark .text-sky-700 {
+  color: #7dd3fc !important;
+}
+
+/* Academic Markdown & KaTeX in Dark Mode */
+html.dark .prose-academic { color: #d4d4d8; }
+html.dark .prose-academic h1,
+html.dark .prose-academic h2,
+html.dark .prose-academic h3,
+html.dark .prose-academic strong { color: #f4f4f5; }
+html.dark .prose-academic h2 { border-color: #2c2c32; }
+html.dark .prose-academic blockquote {
+  background-color: rgba(99, 102, 241, 0.12);
+  color: #d4d4d8;
+}
+html.dark .prose-academic code {
+  background-color: #27272a;
+  color: #e4e4e7;
+}
+html.dark .prose-academic pre {
+  background-color: #09090b;
+  border: 1px solid #27272a;
+}
+html.dark .prose-academic th {
+  background-color: #222226;
+  border-color: #2e2e36;
+  color: #e4e4e7;
+}
+html.dark .prose-academic td {
+  border-color: #2c2c32;
+}
+html.dark .prose-academic a {
+  color: #818cf8;
+}
+/* Ensure scientific PDF figure PNGs remain crisp on dark canvas */
+html.dark .prose-academic img {
+  background-color: #ffffff;
+  border-color: #3f3f46;
+}
+
+/* Preserve unread left-accent stripes over theme border-color overrides */
+html.theme-sepia .border-l-indigo-500 { border-left-color: #6366f1 !important; }
+html.theme-sepia .border-l-emerald-500 { border-left-color: #10b981 !important; }
+html.theme-sepia .border-l-amber-500 { border-left-color: #f59e0b !important; }
+html.dark .border-l-indigo-500 { border-left-color: #818cf8 !important; }
+html.dark .border-l-emerald-500 { border-left-color: #34d399 !important; }
+html.dark .border-l-amber-500 { border-left-color: #fbbf24 !important; }

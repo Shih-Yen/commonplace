@@ -1,0 +1,32 @@
+# Minimal domain-neutral starter topics.
+# Customize directly in this file (then run `./rf init`) or edit in the Web GUI under "Topics & Plans".
+- slug: core-research-area
+  name: Core Research Area
+  tier: core
+  is_active: true
+  color: '#2563eb'
+  description: Replace with your primary research focus, core methods, key modalities,
+    and evaluation criteria.
+  scope_guards: Specify what to include vs. exclude so the daily agent filters noise.
+  seed_queries:
+  - foundation model representation learning evaluation
+  - causal inference domain shift robustness
+- slug: methods-and-theory
+  name: Methods & Theory
+  tier: active
+  is_active: true
+  color: '#7c3aed'
+  description: Foundational ML/AI methods, interpretability, uncertainty quantification,
+    scaling laws, and algorithmic breakthroughs transferable to your field.
+  scope_guards: Prioritize rigorous ablations, theoretical grounding, and reproducible benchmarks.
+  seed_queries:
+  - uncertainty quantification calibration neural networks
+  - mechanistic interpretability representation geometry
+- slug: broader-frontier
+  name: Broader Frontier & Policy
+  tier: broader
+  is_active: true
+  color: '#64748b'
+  description: Adjacent-field breakthroughs, open benchmarks, datasets, and science/AI policy.
+  scope_guards: High bar — surface only major field-shaping releases or regulatory shifts.
+  seed_queries: []

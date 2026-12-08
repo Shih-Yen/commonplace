@@ -1,0 +1,175 @@
+# Example Sources Configuration — Computational Pathology & Clinical AI
+# Copied automatically to `config/sources.yaml` by `./scripts/setup.sh` (and gitignored thereafter).
+# Add or toggle journals, blogs, and tracked researchers anytime in the Web GUI under "Topics & Plans".
+
+# ---- Core Pathology, Oncology & Medical AI Journals (OpenAlex-indexed) ----
+- name: Nature Medicine
+  kind: journal
+  category: Medical AI & Computational Pathology
+  url: https://www.nature.com/nm
+  openalex_id: S203256638
+  notes: ''
+  is_active: true
+- name: Nature Methods
+  kind: journal
+  category: Medical AI & Computational Pathology
+  url: https://www.nature.com/nmeth
+  openalex_id: S127827428
+  notes: ''
+  is_active: true
+- name: Nature Biotechnology
+  kind: journal
+  category: Medical AI & Computational Pathology
+  url: https://www.nature.com/nbt
+  openalex_id: S106963461
+  notes: ''
+  is_active: true
+- name: Nature Biomedical Engineering
+  kind: journal
+  category: Medical AI & Computational Pathology
+  url: https://www.nature.com/natbiomedeng
+  openalex_id: S2764624792
+  notes: ''
+  is_active: true
+- name: Nature Machine Intelligence
+  kind: journal
+  category: Medical AI & Computational Pathology
+  url: https://www.nature.com/natmachintell
+  openalex_id: S2912241403
+  notes: ''
+  is_active: true
+- name: Nature Communications
+  kind: journal
+  category: Medical AI & Computational Pathology
+  url: https://www.nature.com/ncomms
+  openalex_id: S64187185
+  notes: ''
+  is_active: true
+- name: npj Digital Medicine
+  kind: journal
+  category: Medical AI & Computational Pathology
+  url: https://www.nature.com/npjdigitalmed
+  openalex_id: S4210195431
+  notes: ''
+  is_active: true
+- name: npj Precision Oncology
+  kind: journal
+  category: Medical AI & Computational Pathology
+  url: https://www.nature.com/npjprecisiononcology
+  openalex_id: S4210211538
+  notes: ''
+  is_active: true
+- name: Modern Pathology
+  kind: journal
+  category: Pathology
+  url: https://www.modernpathology.org
+  openalex_id: S33606366
+  notes: ''
+  is_active: true
+- name: Journal of Pathology
+  kind: journal
+  category: Pathology
+  url: https://pathsocjournals.onlinelibrary.wiley.com/journal/10969896
+  openalex_id: S4394736614
+  notes: ''
+  is_active: true
+- name: Medical Image Analysis
+  kind: journal
+  category: Medical Imaging & AI
+  url: https://www.sciencedirect.com/journal/medical-image-analysis
+  openalex_id: S116571295
+  notes: ''
+  is_active: true
+- name: NEJM AI
+  kind: journal
+  category: Clinical AI
+  url: https://ai.nejm.org
+  openalex_id: S4389157821
+  notes: ''
+  is_active: true
+- name: The Lancet Digital Health
+  kind: journal
+  category: Clinical AI
+  url: https://www.thelancet.com/journals/landig
+  openalex_id: ''
+  notes: ''
+  is_active: true
+- name: Cancer Cell
+  kind: journal
+  category: Oncology & Spatial Biology
+  url: https://www.cell.com/cancer-cell/home
+  openalex_id: S25671836
+  notes: ''
+  is_active: true
+- name: Cell Reports Medicine
+  kind: journal
+  category: Translational Medicine
+  url: https://www.cell.com/cell-reports-medicine
+  openalex_id: S4210207453
+  notes: ''
+  is_active: true
+- name: Nature
+  kind: journal
+  category: Flagship General Science
+  url: https://www.nature.com/nature
+  openalex_id: S137773608
+  notes: ''
+  is_active: true
+- name: Science
+  kind: journal
+  category: Flagship General Science
+  url: https://www.science.org/journal/science
+  openalex_id: S3880285
+  notes: ''
+  is_active: true
+- name: Cell
+  kind: journal
+  category: Flagship General Science
+  url: https://www.cell.com/cell/home
+  openalex_id: S110447773
+  notes: ''
+  is_active: true
+
+# ---- Aggregators & Blogs ----
+- name: Hugging Face Papers
+  kind: aggregator
+  category: AI / ML
+  url: https://huggingface.co/papers/trending
+  openalex_id: ''
+  notes: ''
+  is_active: true
+- name: alphaXiv
+  kind: aggregator
+  category: AI / ML
+  url: https://www.alphaxiv.org
+  openalex_id: ''
+  notes: ''
+  is_active: true
+- name: Owkin Blog
+  kind: blog
+  category: Computational Pathology
+  url: https://www.owkin.com/blog
+  openalex_id: ''
+  notes: ''
+  is_active: true
+- name: PathAI Resources
+  kind: blog
+  category: Computational Pathology
+  url: https://www.pathai.com/resources
+  openalex_id: ''
+  notes: ''
+  is_active: true
+- name: 10x Genomics Blog
+  kind: blog
+  category: Spatial Biology
+  url: https://www.10xgenomics.com/blog
+  openalex_id: ''
+  notes: ''
+  is_active: true
+- name: AI Snake Oil
+  kind: blog
+  category: AI Evaluation & Governance
+  url: https://www.aisnakeoil.com
+  openalex_id: ''
+  notes: ''
+  is_active: true

@@ -1,0 +1,24 @@
+# Database, binaries & local secrets
+data/*.db
+data/*.db-wal
+data/*.db-shm
+data/backups/
+data/*.log
+data/*.err
+pdfs/
+extension/safari-build/
+.env
+.venv/
+__pycache__/
+*.pyc
+.DS_Store
+
+# Personal local config (bootstrapped from config/examples/pathology/ or config/templates/)
+config/topics.yaml
+config/plans.yaml
+config/sources.yaml
+
+# Frontend build & deps
+frontend/node_modules/
+frontend/dist/
+frontend/public/pdfjs/
