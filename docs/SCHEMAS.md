@@ -220,7 +220,31 @@ When using `save-deep-reads-dir`, place one JSON file per paper at `/tmp/rf_dr/d
 
 ---
 
-## 4. `rf sweep` Output Shortlist (`/tmp/rf_shortlist.json`)
+## 4. `rf save-survey --file /tmp/rf_survey.json`
+
+Atomically creates or refreshes a Living Survey, links cited papers (`paper_slugs` plus any `[[slug]]` / `[slug]` tokens found in `body_md`), and updates `surveys_fts` + ONNX embeddings. Existing `user_notes` and `is_pinned` are preserved on refresh unless explicitly passed.
+
+```json
+{
+  "slug": "optional-existing-slug-to-refresh",
+  "title": "Test-Time Calibration & Budgeted Escalation in Computational Pathology",
+  "date": "2026-12-08",
+  "question": "Which inference-time calibration and routing methods hold up under multi-site WSI shift?",
+  "category": "Computational Pathology",
+  "survey_method": "hybrid-kb+external",
+  "status": "living",
+  "is_pinned": false,
+  "paper_slugs": [
+    "example-paper-slug-1",
+    "example-paper-slug-2"
+  ],
+  "body_md": "## Executive Verdict\n\nSynthesize with clickable [[example-paper-slug-1]] citations..."
+}
+```
+
+---
+
+## 5. `rf sweep` Output Shortlist (`/tmp/rf_shortlist.json`)
 
 Each candidate in `shortlist[]` includes deterministic provenance fields pre-computed by `backend/ingest/provenance.py` for applying [`config/quality-heuristics.md`](../config/quality-heuristics.md):
 

@@ -168,6 +168,13 @@ def embed_single_topic(conn: sqlite3.Connection, topic_id: int) -> int:
     return _upsert_batch(conn, "topic", "main", [(row["id"], topic_embed_text(row))])
 
 
+def embed_single_survey(conn: sqlite3.Connection, survey_id: int) -> int:
+    row = conn.execute("SELECT * FROM surveys WHERE id = ?", (survey_id,)).fetchone()
+    if not row:
+        return 0
+    return _upsert_batch(conn, "survey", "main", [(row["id"], survey_embed_text(row))])
+
+
 def sync_all_embeddings(conn: sqlite3.Connection, batch_size: int = 64) -> dict[str, int]:
     papers = conn.execute("SELECT * FROM papers").fetchall()
     n_p = _upsert_batch(

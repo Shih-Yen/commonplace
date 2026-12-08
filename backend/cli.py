@@ -24,7 +24,7 @@ from backend.ingest.sources import (
     sweep_openalex_journals,
     sweep_openalex_topics,
 )
-from backend.ingest.writer import save_deep_read, save_digest, upsert_papers_batch
+from backend.ingest.writer import save_deep_read, save_digest, save_survey, upsert_papers_batch
 
 
 def _default_since(conn) -> str:
@@ -381,6 +381,67 @@ def cmd_convergence(args: argparse.Namespace) -> None:
         print(json.dumps(res, indent=2))
 
 
+def cmd_save_survey(args: argparse.Namespace) -> None:
+    conn = init_db()
+    data = json.loads(Path(args.file).read_text(encoding="utf-8"))
+    res = save_survey(conn, data)
+    print(json.dumps(res, indent=2))
+
+
+def cmd_surveys(args: argparse.Namespace) -> None:
+    conn = init_db()
+    if args.slug:
+        row = conn.execute("SELECT * FROM surveys WHERE slug = ?", (args.slug,)).fetchone()
+        if not row:
+            print(json.dumps({"ok": False, "error": "Survey not found"}))
+            return
+        papers = [
+            dict(p)
+            for p in conn.execute(
+                "SELECT p.slug, p.title, p.venue, p.pub_date, p.confidence FROM survey_papers sp JOIN papers p ON p.id = sp.paper_id WHERE sp.survey_id = ? ORDER BY p.pub_date DESC",
+                (row["id"],),
+            ).fetchall()
+        ]
+        out = {**dict(row), "is_pinned": bool(row["is_pinned"]), "papers": papers}
+        print(json.dumps(out, indent=2))
+        return
+
+    if args.q:
+        rows = conn.execute(
+            """
+            SELECT s.slug, s.title, s.date, s.category, s.status, s.is_pinned, s.question,
+                   COUNT(sp.paper_id) AS linked_papers_count
+            FROM surveys_fts f
+            JOIN surveys s ON s.id = f.survey_id
+            LEFT JOIN survey_papers sp ON sp.survey_id = s.id
+            WHERE surveys_fts MATCH ?
+            GROUP BY s.id
+            ORDER BY s.is_pinned DESC, s.date DESC
+            LIMIT 25
+            """,
+            (args.q,),
+        ).fetchall()
+    else:
+        rows = conn.execute(
+            """
+            SELECT s.slug, s.title, s.date, s.category, s.status, s.is_pinned, s.question,
+                   COUNT(sp.paper_id) AS linked_papers_count
+            FROM surveys s
+            LEFT JOIN survey_papers sp ON sp.survey_id = s.id
+            GROUP BY s.id
+            ORDER BY s.is_pinned DESC, s.date DESC, s.title ASC
+            """
+        ).fetchall()
+    items = [{**dict(r), "is_pinned": bool(r["is_pinned"])} for r in rows]
+    if args.json:
+        print(json.dumps({"total": len(items), "items": items}, indent=2))
+        return
+    print(f"Surveys ({len(items)}):\n")
+    for it in items:
+        pin = "[PIN] " if it["is_pinned"] else ""
+        print(f"- {pin}[{it['slug']}] {it['title']} ({it['category']}, {it['date']}, {it['status']}, {it['linked_papers_count']} papers)")
+
+
 def cmd_discover_labs(args: argparse.Namespace) -> None:
     conn = init_db()
     custom_q = [args.query] if args.query else None
@@ -500,6 +561,16 @@ def main() -> None:
     cp.add_argument("--min-groups", type=int, default=3)
     cp.add_argument("--out", default="")
     cp.set_defaults(func=cmd_convergence)
+
+    ss = sub.add_parser("save-survey", help="Upsert a living synthesis survey JSON, link cited papers, and sync FTS/embeddings")
+    ss.add_argument("--file", required=True)
+    ss.set_defaults(func=cmd_save_survey)
+
+    sv = sub.add_parser("surveys", help="List, search, or inspect existing living surveys")
+    sv.add_argument("--q", default="", help="FTS5 keyword search across survey titles, questions, bodies, and notes")
+    sv.add_argument("--slug", default="", help="Return full JSON details + cited papers for one survey")
+    sv.add_argument("--json", action="store_true")
+    sv.set_defaults(func=cmd_surveys)
 
     dl = sub.add_parser("discover-labs", help="Discover and store Hall-of-Fame PIs/Labs for a Topic")
     dl.add_argument("--topic", required=True)

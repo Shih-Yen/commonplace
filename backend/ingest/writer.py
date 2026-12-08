@@ -9,8 +9,8 @@ from typing import Any
 
 from backend.config import CONCEPT_AUTO_REUSE_THRESHOLD
 from backend.db.concepts import refresh_concept_counts_and_tiers, resolve_concept
-from backend.db.embeddings import embed_single_concept, embed_single_paper
-from backend.db.schema import sync_concept_fts, sync_paper_fts
+from backend.db.embeddings import embed_single_concept, embed_single_paper, embed_single_survey
+from backend.db.schema import sync_concept_fts, sync_paper_fts, sync_survey_fts
 from backend.ingest.provenance import format_authors_preserving_last, infer_senior_from_authors_str
 from backend.migrate.import_vault import _detect_datasets, _detect_modality
 
@@ -415,3 +415,115 @@ def save_deep_read(conn: sqlite3.Connection, slug: str, data: dict[str, Any]) ->
     embed_single_paper(conn, pid)
     conn.commit()
     return {"ok": True, "slug": slug, "deep_read_date": today, "concepts_linked": len(touched_concepts)}
+
+
+def _extract_cited_paper_slugs(conn: sqlite3.Connection, body_md: str, explicit_slugs: list[str] | None = None) -> list[int]:
+    """Resolve explicit paper_slugs plus any [[slug]] or [slug] tokens in body_md against papers.slug."""
+    candidates: set[str] = set()
+    for s in explicit_slugs or []:
+        if s and isinstance(s, str):
+            candidates.add(s.strip())
+    for m in re.finditer(r"\[\[([a-z0-9][a-z0-9\-]{4,120})(?:\|[^\]]+)?\]\]", body_md or ""):
+        candidates.add(m.group(1))
+    for m in re.finditer(r"(?<!\[)\[([a-z0-9][a-z0-9\-]{6,120})\](?!\()", body_md or ""):
+        candidates.add(m.group(1))
+    if not candidates:
+        return []
+    ph = ",".join("?" for _ in candidates)
+    rows = conn.execute(f"SELECT id FROM papers WHERE slug IN ({ph})", list(candidates)).fetchall()
+    return [int(r["id"]) for r in rows]
+
+
+def save_survey(conn: sqlite3.Connection, data: dict[str, Any]) -> dict[str, Any]:
+    """Atomically upsert a living synthesis survey, link cited papers, and refresh FTS5 + ONNX embeddings."""
+    title = (data.get("title") or "").strip()
+    if not title:
+        raise ValueError("Survey requires a non-empty 'title'")
+    today = time.strftime("%Y-%m-%d")
+    date_str = (data.get("date") or today).strip()[:10] or today
+    slug = (data.get("slug") or "").strip()
+    if not slug:
+        slug = f"{_slugify(title, max_len=60)}-{date_str}"
+
+    body_md = data.get("body_md") or ""
+    question = (data.get("question") or "").strip()
+    category = (data.get("category") or "Synthesis").strip()
+    survey_method = (data.get("survey_method") or "agent-curated").strip()
+    status = (data.get("status") or "living").strip().lower()
+    if status not in {"living", "draft", "archived"}:
+        status = "living"
+    is_pinned_val = data.get("is_pinned")
+    user_notes_val = data.get("user_notes")
+
+    existing = conn.execute("SELECT id, user_notes, is_pinned, status FROM surveys WHERE slug = ?", (slug,)).fetchone()
+    if existing:
+        sid = int(existing["id"])
+        conn.execute(
+            """
+            UPDATE surveys
+            SET title = ?,
+                date = ?,
+                question = CASE WHEN ? != '' THEN ? ELSE question END,
+                category = CASE WHEN ? != '' THEN ? ELSE category END,
+                survey_method = CASE WHEN ? != '' THEN ? ELSE survey_method END,
+                body_md = ?,
+                user_notes = COALESCE(?, user_notes),
+                is_pinned = COALESCE(?, is_pinned),
+                status = COALESCE(?, status),
+                updated_at = datetime('now')
+            WHERE id = ?
+            """,
+            (
+                title,
+                date_str,
+                question,
+                question,
+                category,
+                category,
+                survey_method,
+                survey_method,
+                body_md,
+                user_notes_val,
+                (1 if is_pinned_val else 0) if is_pinned_val is not None else None,
+                status if data.get("status") is not None else None,
+                sid,
+            ),
+        )
+        updated = True
+    else:
+        cur = conn.execute(
+            """
+            INSERT INTO surveys (slug, title, date, question, category, survey_method, body_md, user_notes, is_pinned, status)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                slug,
+                title,
+                date_str,
+                question,
+                category,
+                survey_method,
+                body_md,
+                user_notes_val or "",
+                1 if is_pinned_val else 0,
+                status,
+            ),
+        )
+        sid = int(cur.lastrowid)
+        updated = False
+
+    paper_ids = _extract_cited_paper_slugs(conn, body_md, data.get("paper_slugs"))
+    if paper_ids or data.get("replace_papers"):
+        if data.get("replace_papers"):
+            conn.execute("DELETE FROM survey_papers WHERE survey_id = ?", (sid,))
+        for pid in paper_ids:
+            conn.execute("INSERT OR IGNORE INTO survey_papers (survey_id, paper_id) VALUES (?, ?)", (sid, pid))
+
+    sync_survey_fts(conn, sid)
+    conn.commit()
+    try:
+        embed_single_survey(conn, sid)
+    except Exception:
+        pass
+    linked_total = conn.execute("SELECT COUNT(*) FROM survey_papers WHERE survey_id = ?", (sid,)).fetchone()[0]
+    return {"ok": True, "id": sid, "slug": slug, "updated": updated, "linked_papers": linked_total}

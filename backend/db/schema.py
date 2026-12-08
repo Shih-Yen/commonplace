@@ -229,6 +229,8 @@ CREATE TABLE IF NOT EXISTS surveys (
     survey_method TEXT DEFAULT '',
     body_md TEXT DEFAULT '',
     user_notes TEXT DEFAULT '',
+    is_pinned INTEGER DEFAULT 0,
+    status TEXT DEFAULT 'living',
     created_at TEXT DEFAULT (datetime('now')),
     updated_at TEXT DEFAULT (datetime('now'))
 );
@@ -448,6 +450,14 @@ def init_db(db_path: Path | str | None = None) -> sqlite3.Connection:
     ]:
         if col not in dicols:
             conn.execute(f"ALTER TABLE digest_items ADD COLUMN {col} {ddl}")
+
+    scols = {r[1] for r in conn.execute("PRAGMA table_info(surveys)").fetchall()}
+    for col, ddl in [
+        ("is_pinned", "INTEGER DEFAULT 0"),
+        ("status", "TEXT DEFAULT 'living'"),
+    ]:
+        if col not in scols:
+            conn.execute(f"ALTER TABLE surveys ADD COLUMN {col} {ddl}")
     # Seed default workflow collections
     defaults = [
         ("cite-in-grant", "Cite in Grant", "Papers flagged for grant proposals", "#f59e0b"),

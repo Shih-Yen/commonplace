@@ -37,7 +37,7 @@ from backend.db.concepts import (
     refresh_concept_counts_and_tiers,
     resolve_concept,
 )
-from backend.db.embeddings import embed_single_concept, embed_single_paper, embed_single_topic
+from backend.db.embeddings import embed_single_concept, embed_single_paper, embed_single_survey, embed_single_topic
 from backend.db.schema import get_conn, init_db, sync_concept_fts, sync_paper_fts, sync_survey_fts
 from backend.db.search import search_concepts, search_papers
 from backend.ingest.external_search import search_external_literature
@@ -48,7 +48,7 @@ from backend.ingest.lab_discovery import (
     fetch_researcher_recent_works,
 )
 from backend.ingest.provenance import assess_paper_confidence, classify_venue_tier
-from backend.ingest.writer import upsert_papers_batch
+from backend.ingest.writer import _extract_cited_paper_slugs, save_survey, upsert_papers_batch
 from backend.migrate.import_vault import export_yaml_configs
 
 load_dotenv(ROOT_DIR / ".env")
@@ -189,9 +189,29 @@ class ProposalUpdate(BaseModel):
     topic_tier: str = "active"
 
 
+class SurveyCreate(BaseModel):
+    slug: str | None = None
+    title: str
+    date: str = ""
+    question: str = ""
+    category: str = "Synthesis"
+    survey_method: str = "manual"
+    body_md: str = ""
+    user_notes: str = ""
+    is_pinned: bool = False
+    status: str = "living"
+    paper_slugs: list[str] = []
+
+
 class SurveyUpdate(BaseModel):
+    title: str | None = None
+    category: str | None = None
+    question: str | None = None
+    status: str | None = None
+    is_pinned: bool | None = None
     user_notes: str | None = None
     body_md: str | None = None
+    paper_slugs: list[str] | None = None
 
 
 class InboxCreate(BaseModel):
@@ -2323,18 +2343,51 @@ def update_proposal(proposal_id: int, body: ProposalUpdate) -> dict[str, Any]:
 
 # ---- Surveys ----
 @app.get("/api/surveys")
-def list_surveys() -> list[dict[str, Any]]:
+def list_surveys(q: str = "") -> list[dict[str, Any]]:
     conn = get_conn()
     try:
-        rows = conn.execute(
-            """
-            SELECT s.id, s.slug, s.title, s.date, s.question, s.category, s.survey_method,
-                   COUNT(sp.paper_id) AS linked_papers_count
-            FROM surveys s LEFT JOIN survey_papers sp ON sp.survey_id = s.id
-            GROUP BY s.id ORDER BY s.date DESC, s.title ASC
-            """
-        ).fetchall()
-        return [dict(r) for r in rows]
+        if q.strip():
+            rows = conn.execute(
+                """
+                SELECT s.id, s.slug, s.title, s.date, s.question, s.category, s.survey_method,
+                       s.is_pinned, s.status, s.updated_at,
+                       COUNT(sp.paper_id) AS linked_papers_count
+                FROM surveys_fts f
+                JOIN surveys s ON s.id = f.survey_id
+                LEFT JOIN survey_papers sp ON sp.survey_id = s.id
+                WHERE surveys_fts MATCH ?
+                GROUP BY s.id
+                ORDER BY s.is_pinned DESC,
+                         CASE s.status WHEN 'living' THEN 0 WHEN 'draft' THEN 1 ELSE 2 END,
+                         s.date DESC, s.title ASC
+                """,
+                (q.strip(),),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                """
+                SELECT s.id, s.slug, s.title, s.date, s.question, s.category, s.survey_method,
+                       s.is_pinned, s.status, s.updated_at,
+                       COUNT(sp.paper_id) AS linked_papers_count
+                FROM surveys s LEFT JOIN survey_papers sp ON sp.survey_id = s.id
+                GROUP BY s.id
+                ORDER BY s.is_pinned DESC,
+                         CASE s.status WHEN 'living' THEN 0 WHEN 'draft' THEN 1 ELSE 2 END,
+                         s.date DESC, s.title ASC
+                """
+            ).fetchall()
+        return [{**dict(r), "is_pinned": bool(r["is_pinned"]), "status": r["status"] or "living"} for r in rows]
+    finally:
+        conn.close()
+
+
+@app.post("/api/surveys")
+def create_survey(body: SurveyCreate) -> dict[str, Any]:
+    conn = get_conn()
+    try:
+        return save_survey(conn, body.model_dump())
+    except ValueError as e:
+        raise HTTPException(400, str(e))
     finally:
         conn.close()
 
@@ -2353,7 +2406,36 @@ def get_survey(slug: str) -> dict[str, Any]:
                 (r["id"],),
             ).fetchall()
         ]
-        return {**dict(r), "papers": papers}
+        return {**dict(r), "is_pinned": bool(r["is_pinned"]), "status": r["status"] or "living", "papers": papers}
+    finally:
+        conn.close()
+
+
+@app.get("/api/surveys/{slug}/markdown")
+def download_survey_markdown(slug: str) -> Response:
+    conn = get_conn()
+    try:
+        r = conn.execute("SELECT * FROM surveys WHERE slug = ?", (slug,)).fetchone()
+        if not r:
+            raise HTTPException(404, "Survey not found")
+        fm = [
+            "---",
+            f'title: "{(r["title"] or "").replace(chr(34), chr(39))}"',
+            f'date: "{r["date"] or ""}"',
+            f'category: "{r["category"] or ""}"',
+            f'status: "{r["status"] or "living"}"',
+            "---",
+            "",
+        ]
+        md = "\n".join(fm) + (r["body_md"] or "")
+        if (r["user_notes"] or "").strip():
+            md += "\n\n## Reader Notes\n\n" + r["user_notes"].strip() + "\n"
+        safe_name = re.sub(r"[^a-zA-Z0-9._-]+", "-", slug).strip("-")[:80] or "survey"
+        return Response(
+            content=md.encode("utf-8"),
+            media_type="text/markdown; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="{safe_name}.md"'},
+        )
     finally:
         conn.close()
 
@@ -2362,10 +2444,29 @@ def get_survey(slug: str) -> dict[str, Any]:
 def update_survey(slug: str, body: SurveyUpdate) -> dict[str, Any]:
     conn = get_conn()
     try:
-        r = conn.execute("SELECT id FROM surveys WHERE slug = ?", (slug,)).fetchone()
+        r = conn.execute("SELECT id, body_md FROM surveys WHERE slug = ?", (slug,)).fetchone()
         if not r:
             raise HTTPException(404, "Survey not found")
+        sid = int(r["id"])
         updates, vals = [], []
+        if body.title is not None and body.title.strip():
+            updates.append("title = ?")
+            vals.append(body.title.strip())
+        if body.category is not None:
+            updates.append("category = ?")
+            vals.append(body.category.strip())
+        if body.question is not None:
+            updates.append("question = ?")
+            vals.append(body.question.strip())
+        if body.status is not None:
+            st = body.status.strip().lower()
+            if st not in {"living", "draft", "archived"}:
+                raise HTTPException(400, "status must be living, draft, or archived")
+            updates.append("status = ?")
+            vals.append(st)
+        if body.is_pinned is not None:
+            updates.append("is_pinned = ?")
+            vals.append(1 if body.is_pinned else 0)
         if body.user_notes is not None:
             updates.append("user_notes = ?")
             vals.append(body.user_notes)
@@ -2374,11 +2475,38 @@ def update_survey(slug: str, body: SurveyUpdate) -> dict[str, Any]:
             vals.append(body.body_md)
         if updates:
             updates.append("updated_at = datetime('now')")
-            conn.execute(f"UPDATE surveys SET {', '.join(updates)} WHERE id = ?", [*vals, r["id"]])
-            conn.commit()
-            sync_survey_fts(conn, r["id"])
-            conn.commit()
-        return {"ok": True}
+            conn.execute(f"UPDATE surveys SET {', '.join(updates)} WHERE id = ?", [*vals, sid])
+        if body.body_md is not None or body.paper_slugs is not None:
+            new_body = body.body_md if body.body_md is not None else (r["body_md"] or "")
+            pids = _extract_cited_paper_slugs(conn, new_body, body.paper_slugs)
+            for pid in pids:
+                conn.execute("INSERT OR IGNORE INTO survey_papers (survey_id, paper_id) VALUES (?, ?)", (sid, pid))
+        conn.commit()
+        sync_survey_fts(conn, sid)
+        conn.commit()
+        if body.title is not None or body.question is not None or body.body_md is not None:
+            try:
+                embed_single_survey(conn, sid)
+            except Exception:
+                pass
+        return {"ok": True, "slug": slug}
+    finally:
+        conn.close()
+
+
+@app.delete("/api/surveys/{slug}")
+def delete_survey(slug: str) -> dict[str, Any]:
+    conn = get_conn()
+    try:
+        r = conn.execute("SELECT id FROM surveys WHERE slug = ?", (slug,)).fetchone()
+        if not r:
+            raise HTTPException(404, "Survey not found")
+        sid = int(r["id"])
+        conn.execute("DELETE FROM surveys_fts WHERE survey_id = ?", (sid,))
+        conn.execute("DELETE FROM embeddings WHERE entity_type = 'survey' AND entity_id = ?", (sid,))
+        conn.execute("DELETE FROM surveys WHERE id = ?", (sid,))
+        conn.commit()
+        return {"ok": True, "slug": slug}
     finally:
         conn.close()
 

@@ -141,6 +141,8 @@ See **[`automations/README.md`](automations/README.md)** and **[`automations/sch
 ./rf queue --limit 10                  # Prioritized pending deep-read queue
 ./rf upsert-papers --file papers.json  # Atomic paper upsert + FTS5 + ONNX embeddings
 ./rf save-digest --file digest.json    # Atomic structured v2 digest save
+./rf save-survey --file survey.json    # Atomic living survey upsert + cited-paper linking + FTS/ONNX
+./rf surveys [--q "query"]             # List, search, or inspect existing living surveys
 ./rf save-deep-reads-dir --dir /tmp/dr # Batch-save dr_<slug>.json deep-reads in one command
 ./rf defer-paper --slug X --reason Y   # Mark paywalled paper deferred (never fabricate from abstract)
 ./rf inbox-list                        # List pending items dropped into GUI Quick Inbox

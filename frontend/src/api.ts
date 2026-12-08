@@ -145,10 +145,21 @@ export const api = {
   updateProposal: (id: number, body: Record<string, any>) =>
     req<any>(`/api/proposals/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
 
-  surveys: () => req<any>('/api/surveys'),
+  surveys: (q?: string) => req<any>(q ? `/api/surveys?q=${encodeURIComponent(q)}` : '/api/surveys'),
+  createSurvey: (body: {
+    title: string
+    category?: string
+    question?: string
+    body_md?: string
+    status?: 'living' | 'draft' | 'archived'
+    is_pinned?: boolean
+    paper_slugs?: string[]
+  }) => req<any>('/api/surveys', { method: 'POST', body: JSON.stringify(body) }),
   survey: (slug: string) => req<any>(`/api/surveys/${encodeURIComponent(slug)}`),
   updateSurvey: (slug: string, body: Record<string, any>) =>
     req<any>(`/api/surveys/${encodeURIComponent(slug)}`, { method: 'PATCH', body: JSON.stringify(body) }),
+  deleteSurvey: (slug: string) =>
+    req<any>(`/api/surveys/${encodeURIComponent(slug)}`, { method: 'DELETE' }),
 
   queue: () => req<any>('/api/queue'),
   inbox: () => req<any>('/api/inbox'),

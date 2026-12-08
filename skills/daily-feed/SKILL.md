@@ -17,8 +17,8 @@ description: Run the Commonplace periodic discovery & digest curation into local
 
 ## Procedure
 
-### 1. Read live configuration
-Read `config/topics.yaml`, `config/plans.yaml`, and **`config/quality-heuristics.md`** to load active Topics, scope guards, optional Research Plans, and the quantitative **3-tier venue & preprint confidence rubric**.
+### 1. Read live configuration & existing living surveys
+Read `config/topics.yaml`, `config/plans.yaml`, and **`config/quality-heuristics.md`** to load active Topics, scope guards, optional Research Plans, and the quantitative **3-tier venue & preprint confidence rubric**. Optionally run `<REPO_ROOT>/rf surveys` so you know which pinned Living Surveys exist and can note in `big_picture` or `key_takeaway` when a new paper directly updates or contradicts an active survey.
 
 ### 2. Run dynamic recall + embedding ranking
 ```bash
