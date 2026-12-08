@@ -160,6 +160,25 @@ class CollectionCreate(BaseModel):
     color: str = "#10b981"
 
 
+class SourceCreate(BaseModel):
+    name: str
+    kind: str = "journal"
+    category: str = ""
+    url: str = ""
+    openalex_id: str = ""
+    notes: str = ""
+    is_active: bool = True
+
+
+class SourceUpdate(BaseModel):
+    name: str | None = None
+    category: str | None = None
+    url: str | None = None
+    openalex_id: str | None = None
+    notes: str | None = None
+    is_active: bool | None = None
+
+
 class ProposalUpdate(BaseModel):
     status: str  # pending | watch | approved | rejected
     notes: str | None = None
@@ -1890,6 +1909,188 @@ def update_plan(slug: str, body: PlanUpdate) -> dict[str, Any]:
             conn.commit()
             export_yaml_configs(conn)
         return {"ok": True, "slug": slug}
+    finally:
+        conn.close()
+
+
+@app.get("/api/sources")
+def list_sources(kind: str | None = None) -> dict[str, Any]:
+    conn = get_conn()
+    try:
+        where = "WHERE kind = ?" if kind else ""
+        params = (kind,) if kind else ()
+        rows = conn.execute(
+            f"SELECT * FROM sources {where} ORDER BY is_active DESC, category ASC, name ASC",
+            params,
+        ).fetchall()
+        items = [{**dict(r), "is_active": bool(r["is_active"])} for r in rows]
+        categories = sorted({x["category"] for x in items if x.get("category")})
+        return {
+            "total": len(items),
+            "active": sum(1 for x in items if x["is_active"]),
+            "with_openalex_id": sum(1 for x in items if x["is_active"] and x.get("openalex_id")),
+            "missing_openalex_id": sum(1 for x in items if x["is_active"] and not x.get("openalex_id")),
+            "categories": categories,
+            "items": items,
+        }
+    finally:
+        conn.close()
+
+
+@app.get("/api/sources/search-openalex")
+def search_openalex_sources(q: str = Query(..., min_length=2)) -> dict[str, Any]:
+    """Search OpenAlex's global Sources index across any discipline to add verified journals."""
+    import urllib.parse
+    from backend.ingest.sources import OA_API_KEY, OA_MAILTO, _http_get_json
+
+    params = {"search": q.strip(), "filter": "type:journal", "per-page": "12"}
+    if OA_MAILTO:
+        params["mailto"] = OA_MAILTO
+    if OA_API_KEY:
+        params["api_key"] = OA_API_KEY
+    data = _http_get_json("https://api.openalex.org/sources?" + urllib.parse.urlencode(params)) or {}
+
+    conn = get_conn()
+    try:
+        existing_ids = {
+            r[0].upper()
+            for r in conn.execute("SELECT openalex_id FROM sources WHERE openalex_id != ''").fetchall()
+        }
+        existing_names = {r[0].lower() for r in conn.execute("SELECT name FROM sources").fetchall()}
+    finally:
+        conn.close()
+
+    results = []
+    for s in data.get("results") or []:
+        sid = (s.get("id") or "").rsplit("/", 1)[-1]
+        dname = (s.get("display_name") or "").strip()
+        if not dname:
+            continue
+        results.append(
+            {
+                "openalex_id": sid,
+                "name": dname,
+                "host_organization": s.get("host_organization_name") or "",
+                "homepage_url": s.get("homepage_url") or "",
+                "works_count": int(s.get("works_count") or 0),
+                "cited_by_count": int(s.get("cited_by_count") or 0),
+                "is_oa": bool(s.get("is_oa")),
+                "already_tracked": (sid.upper() in existing_ids) or (dname.lower() in existing_names),
+            }
+        )
+    return {"query": q, "results": results}
+
+
+@app.post("/api/sources")
+def create_source(body: SourceCreate) -> dict[str, Any]:
+    name = body.name.strip()
+    if not name:
+        raise HTTPException(400, "Source name is required")
+    oa_id = body.openalex_id.strip().rsplit("/", 1)[-1]
+    conn = get_conn()
+    try:
+        existing = None
+        if oa_id:
+            existing = conn.execute(
+                "SELECT id FROM sources WHERE lower(openalex_id) = lower(?) LIMIT 1", (oa_id,)
+            ).fetchone()
+        if not existing:
+            existing = conn.execute(
+                "SELECT id FROM sources WHERE lower(name) = lower(?) LIMIT 1", (name,)
+            ).fetchone()
+        if existing:
+            conn.execute(
+                """
+                UPDATE sources
+                SET is_active = 1,
+                    openalex_id = CASE WHEN ? != '' THEN ? ELSE openalex_id END,
+                    url = CASE WHEN ? != '' THEN ? ELSE url END,
+                    category = CASE WHEN ? != '' THEN ? ELSE category END,
+                    notes = CASE WHEN ? != '' THEN ? ELSE notes END
+                WHERE id = ?
+                """,
+                (
+                    oa_id,
+                    oa_id,
+                    body.url.strip(),
+                    body.url.strip(),
+                    body.category.strip(),
+                    body.category.strip(),
+                    body.notes.strip(),
+                    body.notes.strip(),
+                    existing["id"],
+                ),
+            )
+            sid = existing["id"]
+        else:
+            cur = conn.execute(
+                """
+                INSERT INTO sources (name, kind, category, url, openalex_id, notes, is_active)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    name,
+                    body.kind.strip() or "journal",
+                    body.category.strip() or "General",
+                    body.url.strip(),
+                    oa_id,
+                    body.notes.strip(),
+                    1 if body.is_active else 0,
+                ),
+            )
+            sid = cur.lastrowid
+        conn.commit()
+        export_yaml_configs(conn)
+        return {"ok": True, "id": sid}
+    finally:
+        conn.close()
+
+
+@app.patch("/api/sources/{source_id}")
+def update_source(source_id: int, body: SourceUpdate) -> dict[str, Any]:
+    conn = get_conn()
+    try:
+        row = conn.execute("SELECT id FROM sources WHERE id = ?", (source_id,)).fetchone()
+        if not row:
+            raise HTTPException(404, "Source not found")
+        updates, vals = [], []
+        if body.name is not None and body.name.strip():
+            updates.append("name = ?")
+            vals.append(body.name.strip())
+        if body.category is not None:
+            updates.append("category = ?")
+            vals.append(body.category.strip())
+        if body.url is not None:
+            updates.append("url = ?")
+            vals.append(body.url.strip())
+        if body.openalex_id is not None:
+            updates.append("openalex_id = ?")
+            vals.append(body.openalex_id.strip().rsplit("/", 1)[-1])
+        if body.notes is not None:
+            updates.append("notes = ?")
+            vals.append(body.notes.strip())
+        if body.is_active is not None:
+            updates.append("is_active = ?")
+            vals.append(1 if body.is_active else 0)
+        if updates:
+            conn.execute(f"UPDATE sources SET {', '.join(updates)} WHERE id = ?", [*vals, source_id])
+            conn.commit()
+            export_yaml_configs(conn)
+        return {"ok": True, "id": source_id}
+    finally:
+        conn.close()
+
+
+@app.delete("/api/sources/{source_id}")
+def delete_source(source_id: int) -> dict[str, Any]:
+    conn = get_conn()
+    try:
+        cur = conn.execute("DELETE FROM sources WHERE id = ?", (source_id,))
+        if cur.rowcount == 0:
+            raise HTTPException(404, "Source not found")
+        conn.commit()
+        export_yaml_configs(conn)
+        return {"ok": True, "id": source_id}
     finally:
         conn.close()
 

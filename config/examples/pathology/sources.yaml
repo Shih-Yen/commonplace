@@ -91,7 +91,7 @@
   kind: journal
   category: Clinical AI
   url: https://www.thelancet.com/journals/landig
-  openalex_id: ''
+  openalex_id: S4210237014
   notes: ''
   is_active: true
 - name: Cancer Cell

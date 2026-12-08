@@ -87,7 +87,15 @@ def fetch_tracked_author_pivots(conn: sqlite3.Connection, days: int = 45, max_au
     authors = [
         r[0]
         for r in conn.execute(
-            "SELECT name FROM sources WHERE is_active = 1 AND kind = 'researcher' LIMIT ?", (max_authors,)
+            """
+            SELECT DISTINCT r.name FROM researchers r
+            JOIN topic_researchers tr ON tr.researcher_id = r.id
+            WHERE tr.status = 'pinned' AND r.is_active = 1
+            UNION
+            SELECT name FROM sources WHERE is_active = 1 AND kind = 'researcher'
+            LIMIT ?
+            """,
+            (max_authors,),
         ).fetchall()
     ]
     if not authors:

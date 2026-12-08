@@ -120,7 +120,15 @@ def rank_candidates_dynamically(
     }
     tracked_researchers = [
         r[0].lower()
-        for r in conn.execute("SELECT name FROM sources WHERE is_active = 1 AND kind = 'researcher'").fetchall()
+        for r in conn.execute(
+            """
+            SELECT DISTINCT r.name FROM researchers r
+            JOIN topic_researchers tr ON tr.researcher_id = r.id
+            WHERE tr.status = 'pinned' AND r.is_active = 1
+            UNION
+            SELECT name FROM sources WHERE is_active = 1 AND kind = 'researcher'
+            """
+        ).fetchall()
     ]
 
     # 4. Embed all candidates locally via fastembed

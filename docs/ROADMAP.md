@@ -39,3 +39,17 @@ Recorded design notes for completed and upcoming phases.
 - Standard Manifest V3 WebExtension in [`extension/`](../extension/) (`manifest.json`, `background.js`, `rf-bridge.js`, `popup.html`, `popup.js`, `README.md`) + [`scripts/build-safari-extension.sh`](../scripts/build-safari-extension.sh) for **Microsoft Edge, Google Chrome, and Apple Safari**.
 - **100% backward-compatible:** `useExtensionBridge.ts` stays completely silent when no extension is installed. When installed, **`Open & Catch PDF`** buttons appear progressively in `PaperModal` and `QueueHealthView`.
 - **Fail-safe capture + Auto-Match:** Opens the publisher page with institutional SSO/VPN cookies, intercepts downloaded or inline PDFs directly into `POST /api/papers/{slug}/pdf` (canceling/erasing the redundant `~/Downloads` copy *only after* upload returns `200 OK`), and offers a 1-click toolbar popup with `POST /api/pdfs/auto-attach` (Page-1 DOI / arXiv ID / title fuzzy matching) + Quick Inbox clipping.
+
+### 4. Auditable & Editable Settings / Tracked Sources UI ✅ *Implemented*
+- Retired redundant legacy `sources` rows (migrated legacy researchers into per-topic **Key Labs** with OpenAlex Author IDs; backfilled verified OpenAlex Source IDs across tracked journals).
+- Added a dedicated **Settings & Tracked Sources** view (`SettingsView.tsx` + `/api/sources` CRUD + live `/api/sources/search-openalex`) so users in any academic discipline can search OpenAlex's global journal index, add/pause/edit/delete tracked journals, and keep their gitignored `config/sources.yaml` automatically synchronized.
+
+---
+
+## Mid-Term Roadmap — Cross-Domain Generalization
+
+### 5. Domain-Agnostic Source Discovery & AI-Curated Onboarding *(Planned)*
+Currently, the default worked example (`config/examples/pathology/`) and `TIER1_PATTERNS` in `backend/ingest/provenance.py` are tuned for biomedical/computational-pathology & ML venues. To make Commonplace effortless out of the box for **mathematics, sociology, biology, physics, economics, law, and humanities**:
+- **Embedding-Gated Journal Auto-Discovery (Zero-LLM):** Analogous to Key Labs discovery, add an **Auto-Discover Journals for My Topics** button in Settings that runs OpenAlex `works?search=<topic_query>&group_by=primary_location.source.id` gated by topic embeddings (`>= 0.72`), proposing top field journals with verified OpenAlex IDs, h-index/2yr-mean-citedness, and OA status for 1-click approval.
+- **AI-Curated Domain Setup Wizard (`./rf onboard "<your field>"` or agent skill):** Given a 2-sentence description of a researcher's discipline (e.g., *"algebraic geometry and homotopy type theory"* or *"computational sociology and labor economics"*), an AI agent drafts a tailored `config/topics.yaml`, verifies recommended journals against OpenAlex (`sources.yaml`), and generates a domain-appropriate Tier-1 / Tier-2 / Tier-3 venue credibility table in `config/quality-heuristics.md`.
+- **Data-Driven Venue Tiering:** Move `TIER1_PATTERNS` / `TIER3_CAUTION_PATTERNS` out of hardcoded Python constants in `backend/ingest/provenance.py` into a user-editable YAML/table (`config/venue-tiers.yaml` or `sources.tier`) so every discipline controls its own credibility baseline without touching Python code.

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react'
-import { Activity, BookMarked, BookOpenText, Compass, Layers, Moon, Newspaper, Search, Sun } from 'lucide-react'
+import { Activity, BookMarked, BookOpenText, Compass, Layers, Moon, Newspaper, Search, Settings, Sun } from 'lucide-react'
 import { api } from './api'
 import { Stats } from './types'
 import { DigestView } from './views/DigestView'
@@ -8,9 +8,10 @@ import { ConceptsView } from './views/ConceptsView'
 import { TopicsView } from './views/TopicsView'
 import { SurveysView } from './views/SurveysView'
 import { QueueHealthView } from './views/QueueHealthView'
+import { SettingsView } from './views/SettingsView'
 import { PaperModal } from './components/PaperModal'
 
-type NavTab = 'digests' | 'library' | 'concepts' | 'topics' | 'surveys' | 'queue'
+type NavTab = 'digests' | 'library' | 'concepts' | 'topics' | 'surveys' | 'queue' | 'settings'
 type ThemeMode = 'light' | 'sepia' | 'dark'
 
 export default function App() {
@@ -146,6 +147,20 @@ export default function App() {
             </div>
           )}
 
+          {/* Settings & Tracked Sources */}
+          <button
+            type="button"
+            onClick={() => setTab('settings')}
+            title="Settings & Tracked Journals"
+            className={`p-2 rounded-lg border transition ${
+              tab === 'settings'
+                ? 'bg-indigo-50 text-indigo-700 border-indigo-200'
+                : 'border-stone-200 bg-white text-stone-500 hover:bg-stone-100 hover:text-stone-800'
+            }`}
+          >
+            <Settings className="w-4 h-4" />
+          </button>
+
           {/* 3-Way Reading Theme Switcher: Light / Sepia / Dark */}
           <div
             className="inline-flex items-center rounded-lg border border-stone-200 bg-stone-50 p-0.5"
@@ -220,6 +235,7 @@ export default function App() {
         {tab === 'queue' && (
           <QueueHealthView onOpenPaper={setOpenPaperSlug} onStatsChange={refreshStats} />
         )}
+        {tab === 'settings' && <SettingsView />}
       </div>
 
       {/* Global Paper Detail Slide-over */}

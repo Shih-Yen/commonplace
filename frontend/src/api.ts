@@ -111,6 +111,31 @@ export const api = {
   updatePlan: (slug: string, body: Record<string, any>) =>
     req<any>(`/api/plans/${encodeURIComponent(slug)}`, { method: 'PATCH', body: JSON.stringify(body) }),
 
+  sources: (kind?: string) => req<any>(kind ? `/api/sources?kind=${encodeURIComponent(kind)}` : '/api/sources'),
+  searchOpenAlexSources: (q: string) =>
+    req<any>(`/api/sources/search-openalex?q=${encodeURIComponent(q)}`),
+  createSource: (body: {
+    name: string
+    kind?: string
+    category?: string
+    url?: string
+    openalex_id?: string
+    notes?: string
+    is_active?: boolean
+  }) => req<any>('/api/sources', { method: 'POST', body: JSON.stringify(body) }),
+  updateSource: (
+    id: number,
+    body: {
+      name?: string
+      category?: string
+      url?: string
+      openalex_id?: string
+      notes?: string
+      is_active?: boolean
+    },
+  ) => req<any>(`/api/sources/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
+  deleteSource: (id: number) => req<any>(`/api/sources/${id}`, { method: 'DELETE' }),
+
   collections: () => req<any>('/api/collections'),
   createCollection: (body: Record<string, any>) =>
     req<any>('/api/collections', { method: 'POST', body: JSON.stringify(body) }),
