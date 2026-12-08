@@ -16,26 +16,124 @@ import httpx
 from backend.config import BACKUP_DIR, CONFIG_DIR, DB_PATH, ICLOUD_BACKUP_DIR, IMAGES_DIR, PDF_DIR
 
 
-def format_bibtex(paper: sqlite3.Row | dict[str, Any]) -> str:
-    authors = (paper["authors"] or "Unknown").strip()
-    first_author = re.sub(r"[^a-zA-Z]", "", authors.split(",")[0].split()[-1]) if authors else "paper"
-    year = (paper["pub_date"] or paper["date_added"] or "2026")[:4]
+def _ascii_slug(s: str) -> str:
+    import unicodedata
+
+    norm = unicodedata.normalize("NFKD", s or "").encode("ascii", "ignore").decode("ascii")
+    return re.sub(r"[^a-zA-Z0-9]", "", norm).lower()
+
+
+def _parse_author_list(authors_str: str) -> list[tuple[str, str]]:
+    """Parse stored author string into list of (given, family) tuples, stripping ellipses & 'et al.'."""
+    raw = (authors_str or "").strip()
+    if not raw:
+        return []
+    # Normalize unicode ellipsis and split on commas/semicolons
+    cleaned = raw.replace("…", ",").replace("...", ",")
+    parts = [p.strip() for p in re.split(r"[,;]+", cleaned) if p.strip()]
+    out: list[tuple[str, str]] = []
+    for p in parts:
+        low = p.lower().rstrip(".")
+        if low in {"et al", "etal", "and others", "others", "unknown"}:
+            continue
+        p = re.sub(r"\s+et\s+al\.?$", "", p, flags=re.I).strip()
+        if not p:
+            continue
+        tokens = p.split()
+        if len(tokens) == 1:
+            out.append(("", tokens[0]))
+        else:
+            out.append((" ".join(tokens[:-1]), tokens[-1]))
+    return out
+
+
+def _is_conference_venue(venue: str) -> bool:
+    v = (venue or "").lower()
+    return any(
+        k in v
+        for k in (
+            "neurips",
+            "icml",
+            "iclr",
+            "cvpr",
+            "iccv",
+            "eccv",
+            "miccai",
+            "aaai",
+            "acl",
+            "emnlp",
+            "naacl",
+            "kdd",
+            "sigkdd",
+            "cscw",
+            "chi ",
+            "facct",
+            "aies",
+            "proceedings of",
+            "conference on",
+            "workshop on",
+            "colm",
+        )
+    )
+
+
+def _make_cite_key(paper: sqlite3.Row | dict[str, Any], used: set[str] | None = None) -> str:
+    authors = _parse_author_list(paper["authors"] or "")
+    first_family = _ascii_slug(authors[0][1]) if authors else "paper"
+    if not first_family:
+        first_family = "paper"
+    year = re.sub(r"[^0-9]", "", (paper["pub_date"] or paper["date_added"] or "2026")[:4]) or "2026"
     title_words = re.findall(r"[a-zA-Z0-9]+", (paper["title"] or "").lower())
-    stop = {"a", "an", "the", "of", "for", "in", "on", "to", "with", "and", "by", "from"}
+    stop = {"a", "an", "the", "of", "for", "in", "on", "to", "with", "and", "by", "from", "via", "using"}
     kw = next((w for w in title_words if w not in stop and len(w) > 2), "paper")
-    cite_key = f"{first_author.lower()}{year}{kw}"
+    base = f"{first_family}{year}{kw}"
+    if used is None:
+        return base
+    if base not in used:
+        used.add(base)
+        return base
+    for suffix_idx in range(1, 200):
+        # a -> b -> c ... then numeric fallback
+        suf = chr(ord("a") + suffix_idx) if suffix_idx < 26 else str(suffix_idx)
+        cand = f"{base}{suf}"
+        if cand not in used:
+            used.add(cand)
+            return cand
+    return f"{base}_{len(used)}"
+
+
+def _bib_escape(text: str) -> str:
+    return (text or "").replace("\\", "").replace("{", "\\{").replace("}", "\\}").replace("&", "\\&").replace("%", "\\%")
+
+
+def _is_preprint_venue(paper: sqlite3.Row | dict[str, Any]) -> bool:
+    venue = (paper["venue"] or "").strip().lower()
+    if bool(paper["arxiv_id"]) and (not venue or venue.startswith("arxiv") or venue == "preprint"):
+        return True
+    return any(k in venue for k in ("arxiv", "biorxiv", "medrxiv", "chemrxiv", "preprints.org", "research square"))
+
+
+def format_bibtex(paper: sqlite3.Row | dict[str, Any], cite_key: str | None = None) -> str:
+    ck = cite_key or _make_cite_key(paper)
+    authors = _parse_author_list(paper["authors"] or "")
+    year = re.sub(r"[^0-9]", "", (paper["pub_date"] or paper["date_added"] or "2026")[:4]) or "2026"
 
     venue = (paper["venue"] or "").strip()
-    is_arxiv = bool(paper["arxiv_id"]) and (not venue or venue.lower() == "arxiv")
-    entry_type = "misc" if is_arxiv else "article"
+    is_preprint = _is_preprint_venue(paper)
+    is_conf = (not is_preprint) and _is_conference_venue(venue)
+    entry_type = "misc" if is_preprint else ("inproceedings" if is_conf else "article")
 
-    lines = [f"@{entry_type}{{{cite_key},"]
-    lines.append(f'  title = {{{paper["title"]}}},')
+    lines = [f"@{entry_type}{{{ck},"]
+    lines.append(f'  title = {{{_bib_escape(paper["title"] or "")}}},')
     if authors:
-        lines.append(f'  author = {{{authors.replace(", ", " and ")}}},')
+        formatted_au = " and ".join(f"{fam}, {giv}" if giv else fam for giv, fam in authors)
+        lines.append(f"  author = {{{_bib_escape(formatted_au)}}},")
     lines.append(f"  year = {{{year}}},")
-    if venue and not is_arxiv:
-        lines.append(f"  journal = {{{venue}}},")
+    if venue and not is_preprint:
+        field = "booktitle" if is_conf else "journal"
+        lines.append(f"  {field} = {{{_bib_escape(venue)}}},")
+    elif venue and is_preprint and not paper["arxiv_id"]:
+        lines.append(f"  howpublished = {{{_bib_escape(venue)}}},")
     if paper["arxiv_id"]:
         lines.append(f'  eprint = {{{paper["arxiv_id"]}}},')
         lines.append("  archivePrefix = {arXiv},")
@@ -45,6 +143,94 @@ def format_bibtex(paper: sqlite3.Row | dict[str, Any]) -> str:
         lines.append(f'  url = {{{paper["url"]}}},')
     lines.append("}")
     return "\n".join(lines)
+
+
+def export_bibtex(papers: list[sqlite3.Row | dict[str, Any]]) -> str:
+    used: set[str] = set()
+    entries = [format_bibtex(p, cite_key=_make_cite_key(p, used)) for p in papers]
+    return "\n\n".join(entries) + ("\n" if entries else "")
+
+
+def export_ris(papers: list[sqlite3.Row | dict[str, Any]]) -> str:
+    """Format papers as strict RIS (EndNote, Zotero, Paperpile, Mendeley)."""
+    used: set[str] = set()
+    blocks: list[str] = []
+    for p in papers:
+        ck = _make_cite_key(p, used)
+        venue = (p["venue"] or "").strip()
+        is_preprint = _is_preprint_venue(p)
+        is_conf = (not is_preprint) and _is_conference_venue(venue)
+        ty = "GEN" if is_preprint else ("CONF" if is_conf else "JOUR")
+
+        pub_date = (p["pub_date"] or p["date_added"] or "").strip()
+        year = re.sub(r"[^0-9]", "", pub_date[:4])
+        lines = [f"TY  - {ty}", f"ID  - {ck}", f'TI  - {(p["title"] or "").strip()}']
+        for giv, fam in _parse_author_list(p["authors"] or ""):
+            lines.append(f"AU  - {fam}, {giv}" if giv else f"AU  - {fam}")
+        if year:
+            lines.append(f"PY  - {year}")
+        if len(pub_date) >= 10 and pub_date[4] == "-" and pub_date[7] == "-":
+            lines.append(f"DA  - {pub_date[:10].replace('-', '/')}")
+        if venue:
+            lines.append(f"JO  - {venue}")
+        if p["doi"]:
+            lines.append(f'DO  - {p["doi"]}')
+        if p["url"]:
+            lines.append(f'UR  - {p["url"]}')
+        notes_parts = [f"Citekey: {ck}"]
+        if p["arxiv_id"]:
+            notes_parts.append(f"arXiv:{p['arxiv_id']}")
+        if "pmid" in p.keys() and p["pmid"]:
+            notes_parts.append(f"PMID:{p['pmid']}")
+        lines.append(f"N1  - {' | '.join(notes_parts)}")
+        summary = ((p["summary"] if "summary" in p.keys() else "") or "").strip()
+        if summary:
+            lines.append(f"AB  - {' '.join(summary.split())[:1500]}")
+        lines.append("ER  - ")
+        blocks.append("\r\n".join(lines))
+    return "\r\n\r\n".join(blocks) + ("\r\n" if blocks else "")
+
+
+def export_csl_json(papers: list[sqlite3.Row | dict[str, Any]]) -> str:
+    """Format papers as CSL-JSON (Pandoc, Quarto, Zotero, Obsidian)."""
+    used: set[str] = set()
+    items: list[dict[str, Any]] = []
+    for p in papers:
+        ck = _make_cite_key(p, used)
+        venue = (p["venue"] or "").strip()
+        is_preprint = _is_preprint_venue(p)
+        is_conf = (not is_preprint) and _is_conference_venue(venue)
+        ctype = "article" if is_preprint else ("paper-conference" if is_conf else "article-journal")
+
+        entry: dict[str, Any] = {
+            "id": ck,
+            "type": ctype,
+            "title": (p["title"] or "").strip(),
+        }
+        au_list = _parse_author_list(p["authors"] or "")
+        if au_list:
+            entry["author"] = [
+                ({"family": fam, "given": giv} if giv else {"literal": fam}) for giv, fam in au_list
+            ]
+        pub_date = (p["pub_date"] or p["date_added"] or "").strip()
+        date_parts = [int(x) for x in re.findall(r"\d+", pub_date[:10])[:3]]
+        if date_parts:
+            entry["issued"] = {"date-parts": [date_parts]}
+        if venue:
+            entry["container-title"] = venue
+        if p["doi"]:
+            entry["DOI"] = p["doi"]
+        if p["url"]:
+            entry["URL"] = p["url"]
+        if "pmid" in p.keys() and p["pmid"]:
+            entry["PMID"] = p["pmid"]
+        if p["arxiv_id"]:
+            entry["note"] = f"arXiv:{p['arxiv_id']}"
+        summary = ((p["summary"] if "summary" in p.keys() else "") or "").strip()
+        if summary:
+            entry["abstract"] = " ".join(summary.split())[:1500]
+        items.append(entry)
+    return json.dumps(items, indent=2, ensure_ascii=False) + "\n"
 
 
 def extract_pdf_figures(pdf_path: Path, slug: str, max_figs: int = 2) -> list[str]:

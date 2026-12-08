@@ -18,6 +18,7 @@ import { PaperSummary } from '../types'
 import { MarkdownView } from '../components/MarkdownView'
 import { ExternalSearchPane } from '../components/ExternalSearchPane'
 import { ConfidenceBadge, SourceTypeBadge } from '../components/ConfidenceBadge'
+import { ExportCitationsMenu } from '../components/ExportCitationsMenu'
 
 interface Props {
   onOpenPaper: (slug: string) => void
@@ -455,12 +456,28 @@ export const LibraryView: React.FC<Props> = ({
             </div>
           )}
 
-          {/* Result Count */}
-          <div className="flex items-center justify-between text-xs text-stone-500">
-            <span>
-              {loading ? 'Searching...' : `${results.total.toLocaleString()} papers`}
-              {query && ` · mode: ${results.mode}`}
-            </span>
+          {/* Result Count + Scoped Citation Export */}
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-stone-500">
+            <div className="flex items-center gap-3">
+              <span>
+                {loading ? 'Searching...' : `${results.total.toLocaleString()} papers`}
+                {query && ` · mode: ${results.mode}`}
+              </span>
+              {!loading && results.total > 0 && (
+                <ExportCitationsMenu
+                  params={{
+                    q: query,
+                    mode,
+                    ...filters,
+                    limit: Math.min(results.total, 5000),
+                  }}
+                  label={`Export Citations (${Math.min(results.total, 5000).toLocaleString()})`}
+                  compact
+                  align="left"
+                  title="Export all papers matching your current filter/collection/search as BibTeX, RIS (EndNote/Zotero), or CSL-JSON"
+                />
+              )}
+            </div>
             {results.total > 30 && (
               <div className="flex items-center gap-2">
                 <button

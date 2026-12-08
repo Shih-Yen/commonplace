@@ -24,6 +24,7 @@ import { PaperDetail, PaperPdfAttachment } from '../types'
 import { MarkdownView } from './MarkdownView'
 import { ConfidenceBadge, SourceTypeBadge } from './ConfidenceBadge'
 import { PdfReaderModal } from './PdfReaderModal'
+import { ExportCitationsMenu } from './ExportCitationsMenu'
 import { resolvePaperSourceUrl, useExtensionBridge } from '../hooks/useExtensionBridge'
 
 interface Props {
@@ -376,11 +377,17 @@ export const PaperModal: React.FC<Props> = ({ slug, onClose, onOpenPaper, onOpen
                 </button>
                 <button
                   onClick={copyBibtex}
+                  title="Copy BibTeX to clipboard"
                   className="px-2.5 py-1.5 rounded-md text-xs font-medium flex items-center gap-1.5 border border-stone-200 text-stone-600 hover:bg-stone-50"
                 >
                   {copiedBib ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
                   {copiedBib ? 'Copied' : 'BibTeX'}
                 </button>
+                <ExportCitationsMenu
+                  params={{ slug: paper.slug }}
+                  label="Cite"
+                  title="Download citation as .bib (LaTeX), .ris (EndNote/Zotero), or .json (CSL-JSON)"
+                />
               </>
             )}
             <button onClick={onClose} className="p-1.5 rounded-md hover:bg-stone-100 text-stone-500">

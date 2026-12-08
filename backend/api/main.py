@@ -16,11 +16,14 @@ mimetypes.add_type("text/plain", ".ftl")
 from dotenv import load_dotenv
 from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, PlainTextResponse
+from fastapi.responses import FileResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from backend.api.helpers import (
+    export_bibtex,
+    export_csl_json,
+    export_ris,
     extract_pdf_annotations,
     extract_pdf_figures,
     format_bibtex,
@@ -720,6 +723,128 @@ def get_paper_bibtex(slug: str) -> str:
         return format_bibtex(r)
     finally:
         conn.close()
+
+
+@app.get("/api/export/citations")
+def export_citations(
+    fmt: str = Query("bib", pattern="^(bib|ris|csljson)$"),
+    slug: str | None = None,
+    collection: str | None = None,
+    plan: str | None = None,
+    topic: str | None = None,
+    survey: str | None = None,
+    concept: str | None = None,
+    q: str = "",
+    mode: str = "hybrid",
+    confidence: str | None = None,
+    modality: str | None = None,
+    dataset: str | None = None,
+    venue: str | None = None,
+    source_channel: str | None = None,
+    deep_read_status: str | None = None,
+    is_read: bool | None = None,
+    is_starred: bool | None = None,
+    has_code: bool | None = None,
+    has_pdf: bool | None = None,
+    year_min: str | None = None,
+    year_max: str | None = None,
+    hide_downvoted: bool = True,
+    limit: int = Query(1000, ge=1, le=5000),
+) -> Response:
+    """Export a scoped slice (single paper, collection, plan, topic, survey, or filtered library) as BibTeX, RIS, or CSL-JSON."""
+    cols = "p.id, p.slug, p.title, p.authors, p.venue, p.pub_date, p.date_added, p.doi, p.arxiv_id, p.pmid, p.url, p.summary"
+    conn = get_conn()
+    try:
+        rows: list[Any] = []
+        fname_parts: list[str] = ["commonplace"]
+
+        if slug:
+            r = conn.execute(f"SELECT {cols} FROM papers p WHERE p.slug = ?", (slug,)).fetchone()
+            if not r:
+                raise HTTPException(404, "Paper not found")
+            rows = [r]
+            fname_parts = [slug]
+        elif survey:
+            rows = conn.execute(
+                f"""
+                SELECT {cols}
+                FROM survey_papers sp
+                JOIN surveys s ON s.id = sp.survey_id
+                JOIN papers p ON p.id = sp.paper_id
+                WHERE s.slug = ?
+                ORDER BY p.pub_date ASC, p.slug ASC
+                LIMIT ?
+                """,
+                (survey, limit),
+            ).fetchall()
+            fname_parts.append(f"survey-{survey}")
+        else:
+            filters = {
+                "topic": topic,
+                "plan": plan,
+                "concept": concept,
+                "collection": collection,
+                "confidence": confidence,
+                "modality": modality,
+                "dataset": dataset,
+                "venue": venue,
+                "source_channel": source_channel,
+                "deep_read_status": deep_read_status,
+                "is_read": is_read,
+                "is_starred": is_starred,
+                "has_code": has_code,
+                "has_pdf": has_pdf,
+                "year_min": year_min,
+                "year_max": year_max,
+                "hide_downvoted": hide_downvoted,
+            }
+            res = search_papers(conn, query=q, mode=mode, filters=filters, sort="newest", limit=limit, offset=0)
+            ids = [int(it["id"]) for it in res.get("items", []) if it.get("id")]
+            if ids:
+                ph = ",".join("?" for _ in ids)
+                rows = conn.execute(
+                    f"SELECT {cols} FROM papers p WHERE p.id IN ({ph}) ORDER BY p.pub_date ASC, p.slug ASC",
+                    ids,
+                ).fetchall()
+            if collection:
+                fname_parts.append(collection)
+            elif plan:
+                fname_parts.append(plan)
+            elif topic:
+                fname_parts.append(topic)
+            elif concept:
+                fname_parts.append(concept)
+            elif is_starred:
+                fname_parts.append("starred")
+            elif q.strip():
+                fname_parts.append("search")
+            else:
+                fname_parts.append("library")
+    finally:
+        conn.close()
+
+    if fmt == "ris":
+        body = export_ris(rows)
+        media_type = "application/x-research-info-systems; charset=utf-8"
+        ext = "ris"
+    elif fmt == "csljson":
+        body = export_csl_json(rows)
+        media_type = "application/vnd.citationstyles.csl+json; charset=utf-8"
+        ext = "json"
+    else:
+        body = export_bibtex(rows)
+        media_type = "application/x-bibtex; charset=utf-8"
+        ext = "bib"
+
+    safe_stem = re.sub(r"[^a-zA-Z0-9._-]+", "-", "-".join(fname_parts)).strip("-")[:80] or "commonplace-citations"
+    return Response(
+        content=body.encode("utf-8"),
+        media_type=media_type,
+        headers={
+            "Content-Disposition": f'attachment; filename="{safe_stem}.{ext}"',
+            "X-Export-Count": str(len(rows)),
+        },
+    )
 
 
 @app.patch("/api/papers/{slug}")

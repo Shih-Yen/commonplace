@@ -4,6 +4,7 @@ import { api } from '../api'
 import { PlanItem, ProposalItem, TopicItem } from '../types'
 import { MarkdownView } from '../components/MarkdownView'
 import { TopicLabsModal } from '../components/TopicLabsModal'
+import { ExportCitationsMenu } from '../components/ExportCitationsMenu'
 
 interface Props {
   initialProposalId?: number | null
@@ -405,6 +406,14 @@ export const TopicsView: React.FC<Props> = ({
                     >
                       Backfill Local
                     </button>
+                    {t.paper_count > 0 && (
+                      <ExportCitationsMenu
+                        params={{ topic: t.slug, limit: 2000 }}
+                        label="Export"
+                        compact
+                        title={`Export ${t.paper_count} papers in ${t.name} as BibTeX, RIS, or CSL-JSON`}
+                      />
+                    )}
                     <button
                       onClick={() => (editingSlug === t.slug ? setEditingSlug(null) : startEditTopic(t))}
                       className="px-2 py-1 rounded border border-stone-200 hover:bg-stone-50 text-stone-600"
@@ -521,19 +530,29 @@ export const TopicsView: React.FC<Props> = ({
                   <p className="text-xs text-stone-500 mt-1">{p.description}</p>
                   <div className="text-[11px] text-stone-400 mt-1">{p.paper_count} linked papers</div>
                 </div>
-                <button
-                  onClick={async () => {
-                    await api.updatePlan(p.slug, { is_active: !p.is_active })
-                    await loadAll()
-                  }}
-                  className={`px-2 py-1 rounded text-xs border shrink-0 ${
-                    p.is_active
-                      ? 'bg-violet-50 text-violet-700 border-violet-200'
-                      : 'bg-stone-100 text-stone-500 border-stone-200'
-                  }`}
-                >
-                  {p.is_active ? 'Active' : 'Archived'}
-                </button>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {p.paper_count > 0 && (
+                    <ExportCitationsMenu
+                      params={{ plan: p.slug, limit: 2000 }}
+                      label="Export"
+                      compact
+                      title={`Export ${p.paper_count} papers in ${p.name} as BibTeX, RIS, or CSL-JSON`}
+                    />
+                  )}
+                  <button
+                    onClick={async () => {
+                      await api.updatePlan(p.slug, { is_active: !p.is_active })
+                      await loadAll()
+                    }}
+                    className={`px-2 py-1 rounded text-xs border shrink-0 ${
+                      p.is_active
+                        ? 'bg-violet-50 text-violet-700 border-violet-200'
+                        : 'bg-stone-100 text-stone-500 border-stone-200'
+                    }`}
+                  >
+                    {p.is_active ? 'Active' : 'Archived'}
+                  </button>
+                </div>
               </div>
             ))}
           </div>

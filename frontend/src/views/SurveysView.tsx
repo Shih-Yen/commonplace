@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react'
 import { api } from '../api'
 import { MarkdownView } from '../components/MarkdownView'
+import { ExportCitationsMenu } from '../components/ExportCitationsMenu'
 
 interface Props {
   onOpenPaper: (slug: string) => void
@@ -91,8 +92,16 @@ export const SurveysView: React.FC<Props> = ({ onOpenPaper, onOpenConcept }) => 
 
             {detail.papers?.length > 0 && (
               <div className="bg-white border border-stone-200 rounded-xl p-4">
-                <div className="text-xs font-semibold uppercase tracking-wider text-stone-500 mb-2">
-                  Cited Vault Papers ({detail.papers.length})
+                <div className="flex items-center justify-between gap-2 mb-2">
+                  <div className="text-xs font-semibold uppercase tracking-wider text-stone-500">
+                    Cited Vault Papers ({detail.papers.length})
+                  </div>
+                  <ExportCitationsMenu
+                    params={{ survey: detail.slug }}
+                    label="Export Cited"
+                    compact
+                    title="Export all cited papers in this survey as BibTeX, RIS (EndNote/Zotero), or CSL-JSON"
+                  />
                 </div>
                 <div className="flex flex-wrap gap-1.5">
                   {detail.papers.map((p: any) => (
