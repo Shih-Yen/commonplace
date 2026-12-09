@@ -38,6 +38,8 @@ Each digest is structured for a 6–10 minute high-signal scan rather than an en
 
 ## 2. Search & Library
 
+![Search & Library — Hybrid Local Search, Facet Filters & Scoped Citation Export](assets/screenshots/02-search-library.png)
+
 ### Local Hybrid Search & Facet Filters
 - Combines **SQLite FTS5 (BM25)** and **local 384-dim ONNX vector search** (`BAAI/bge-small-en-v1.5`) across titles, abstracts, deep-read syntheses, personal notes, and synced PDF highlights.
 - Switch search modes (**Hybrid · Semantic · Keyword**) and filter by Status (`Unread`, `Starred`, `Deep-Read`, `Has Code`, `Has PDF`), Confidence, Topic, Research Plan, Collection, Modality, Dataset, Venue, or Year range.
@@ -121,6 +123,9 @@ Surveys turn your curated corpus into long-form synthesis memos, gap analyses, o
 ## 7. Queue & Health + Settings
 
 ### Queue & Health
+
+![Queue & Health — Inbox Capture, Safe Backups, Deferred & Pending Deep-Reads, Run Log](assets/screenshots/08-queue-health.png)
+
 - **Quick Inbox Capture:** Paste any paper, blog, or LinkedIn URL (or clip from the browser extension) for ingestion on the next `rf-inbox-sweep`.
 - **Safe SQLite & Config Backup:** Runs SQLite's online `.backup()` API (safe while live), mirrors your personal gitignored `config/{topics,plans,sources}.yaml`, and syncs snapshots + PDFs to your optional cloud backup directory (`RF_CLOUD_BACKUP_DIR`).
 - **Deferred Deep-Reads:** Papers that the automated sweep couldn't fetch full text for (paywalls / HTTP 403) — never fabricated from abstracts. Unblock any row via **Open & Catch PDF** (with extension) or **drag-and-drop PDF**, or click **`×`** to cancel the deep-read while keeping the paper in your library.
