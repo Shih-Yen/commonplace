@@ -56,6 +56,27 @@ Currently, the default worked example (`config/examples/pathology/`) and `TIER1_
 
 ---
 
+## Wishlist & Future Backlog *(Deferred — Ready When Needed)*
+
+Ideas logged for future iterations, prioritized to preserve Commonplace's calm, local-first design:
+
+### Discovery & Reading Workflow
+- **Citation-Graph Explorer in Paper Detail (`$0` via OpenAlex):** Show **Cited By** (newer follow-ups, replications, critiques) and **Key References** inside `PaperModal`, badged `In Library` vs. 1-click **Import**.
+- **Unfinished Reading / "Stale Gems" & Retraction Audit:** Surface **completed deep-reads that are still unread**, *"Starred >60 days ago, still unread"*, and an optional OpenAlex/CrossRef `is_retracted` check on starred or grant-cited papers.
+- **"Related-Work Brief" Synthesis Export:** Alongside `.bib` / `.ris` / `.json`, add a 1-click **"Copy Synthesis Packet"** on any Collection or Research Plan bundling citekeys, takeaways, lemmas, limitations, and synced PDF highlights into one clean Markdown block for manuscript/grant drafting.
+
+### Search, Organization & Customization
+- **Traditional Fielded Advanced Search (EndNote-style):** Complement Hybrid/Semantic search with structured field queries (`Author`, `Title`, `Venue`, `Year range`, `DOI / arXiv`, `Dataset`, `Notes/Highlights`, boolean `AND / OR / NOT`) in **Search & Library**.
+- **Topic Search Bar:** Quick filter/search input in **Topics & Plans** (and Library's Topics sidebar) to navigate smoothly as the topic list grows.
+- **Archive / Delete Papers & Topics:** Clean archive (soft-hide from active views while preserving history/links) and permanent delete options with confirmation for both papers and topics.
+- **Customizable Workflow Collections / Tags *(Needs Design Check)*:** Replace or generalize hardcoded default workflow collections (like `"Cite in Grant"`, which may not fit every researcher) with user-editable, creatable, renamable, and deletable custom collections/tag sets in the UI.
+
+### Repo Health & Public Adoption
+- **Safe Updater (`scripts/update.sh`) + Smoke Test Suite (`tests/test_smoke.py`):** 1-command safe pull/rebuild/migrate/restart script for external users plus a fast CI smoke test covering schema init, search, citation export, concept bridges, and backup.
+- **AI-Assisted Domain Onboarding (`skills/onboard-field/`):** Generate tailored `topics.yaml`, OpenAlex-verified `sources.yaml`, and starter Key Labs for any discipline (see Mid-Term Roadmap §5 above).
+
+---
+
 ## Maintenance, Branching & Versioning Policy
 
 Now that **Commonplace** is published publicly (`Shih-Yen/commonplace`), all future development follows these rules:
