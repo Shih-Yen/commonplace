@@ -22,6 +22,8 @@ The top bar contains six primary workspaces, a **Settings** gear icon, and a 3-w
 
 ## 1. Digests (Periodic Editorial Briefings)
 
+![Daily Research Digest v2](assets/screenshots/01-digest.png)
+
 Each digest is structured for a 6–10 minute high-signal scan rather than an endless paper dump:
 
 - **The Big Picture:** Cross-cutting synthesis of the issue's dominant themes (never anchored on `low`-confidence preprints).
@@ -60,6 +62,8 @@ Each digest is structured for a 6–10 minute high-signal scan rather than an en
 
 ## 3. Paper Detail, Multi-PDF Reader & Highlights
 
+![Search & Library with Paper Detail Drawer](assets/screenshots/02-library-modal.png)
+
 Click any paper anywhere in the app to open the slide-over **Paper Detail** drawer:
 
 - **Quick Actions:** `Mark Read`, `Star`, `Queue Deep-Read` / `Deferred · Cancel`, `Not Relevant` (feeds negative taste penalty in future sweeps), `BibTeX` (1-click copy), and `Cite ▾` (download `.bib` / `.ris` / `.json`).
@@ -70,19 +74,25 @@ Click any paper anywhere in the app to open the slide-over **Paper Detail** draw
 - **Native App Plan B:** Click **Native App** to open the actual file on disk in macOS Preview (or your OS default PDF app). After saving in Preview, click **Sync Notes** to extract highlights via PyMuPDF and optionally append them to **Personal Notes**.
 - **Optional Browser PDF Catcher:** If the [`extension/`](../extension/README.md) plugin is installed, **`Open & Catch PDF`** buttons appear automatically — opening the publisher page in a focused side-by-side companion window using your institutional SSO/VPN session, uploading the PDF straight into Commonplace, erasing the redundant `~/Downloads` copy *only after upload succeeds*, and snapping focus back to Commonplace.
 
+![In-App Mozilla PDF.js Reader with Highlight Sync](assets/screenshots/03-pdf-reader.png)
+
 ---
 
 ## 4. Concepts & Hygiene
 
+![Cross-Topic Bridges & Static 1-Hop Local Graph](assets/screenshots/05-concepts-graph.png)
+
 Commonplace automatically links papers to canonical concepts using an **embedding gate** (`cosine >= 0.85` reuses an existing concept instead of spawning synonyms):
 
-- **Tiers:** Concepts are organized into **Hubs** (high-connectivity core ideas), **Minor**, and **Archive**.
-- **Connected Concepts & Bridges:** Inspect co-occurring concepts (ranked by shared papers) and cross-topic **Bridge Concepts** to discover methodological links across subfields.
+- **Tiers & Cross-Topic Bridges:** Concepts are organized into **Hubs** (high-connectivity core ideas), **Cross-Topic Bridges** (concepts spanning `≥ 2` active topics), **Minor**, and **Archive**.
+- **Connected Concepts & Static 1-Hop Local Graph:** Every concept page lists its **Topics Spanned** and top co-occurring concepts ranked by shared papers. Toggle **Local Graph** for an opt-in static SVG 1-hop ego-graph (zero idle CPU, hover highlighting, click any neighbor node to jump).
 - **Merge Hygiene:** Review near-duplicate concept pairs suggested by local ONNX similarity, merge them in one click (preserving all paper links and aliases), or dismiss false positives.
 
 ---
 
 ## 5. Topics, Key Labs (Hall of Fame) & Emerging Signals
+
+![Topics & Key Labs Hall of Fame](assets/screenshots/04-topics-labs.png)
 
 - **Active Topics:** Each topic carries a natural-language description (embedded into ONNX vectors to score daily candidates), explicit `scope_guards`, and OpenAlex/arXiv `seed_queries`. Edit any topic inline to re-embed immediately.
 - **Backfill Local:** Click **Backfill Local** on a new or edited topic to semantically rank your existing library with an interactive similarity slider and bulk-assign matching papers.
@@ -97,6 +107,8 @@ Commonplace automatically links papers to canonical concepts using an **embeddin
 ---
 
 ## 6. Living Surveys (On-Demand Synthesis)
+
+![Living Surveys with Cited Library Papers and Export](assets/screenshots/06-surveys.png)
 
 Surveys turn your curated corpus into long-form synthesis memos, gap analyses, or grant background reviews:
 
@@ -115,6 +127,9 @@ Surveys turn your curated corpus into long-form synthesis memos, gap analyses, o
 - **Pending Deep-Read Queue & Run Health Log:** Inspect upcoming deep-read priority order and recent automation run status/summaries.
 
 ### Settings & Tracked Journals (⚙)
+
+![Settings & Domain-Agnostic OpenAlex Journal Search](assets/screenshots/07-settings-sources.png)
+
 - **Tracked Journals:** Polled without keyword filters via OpenAlex (`--sources journals`) and ranked semantically against your topics — catching flagship papers whose wording doesn't match seed keywords.
 - **Domain-Agnostic OpenAlex Search:** Search OpenAlex's global journal index across **any discipline** (medicine, biology, mathematics, sociology, physics, economics, CS) and add verified OpenAlex IDs in one click.
 - **Audit Controls:** Filter by category or `No ID` status, pause/resume individual journals, inline-edit OpenAlex IDs/notes, or remove journals. Every change syncs automatically to your local gitignored `config/sources.yaml`.
