@@ -60,6 +60,11 @@ Currently, the default worked example (`config/examples/pathology/`) and `TIER1_
 
 Ideas logged for future iterations, prioritized to preserve Commonplace's calm, local-first design:
 
+### Major Initiative — AI-Powered PDF Reader Overhaul (`boyden/PaperDesk`)
+- **Audit & Adopt Capabilities from [`boyden/PaperDesk`](https://github.com/boyden/PaperDesk):** Review architecture, license compatibility, and UX of `boyden/PaperDesk` (a colleague's overlapping research tool with a much more refined, AI-powered PDF viewer).
+  - **Primary Goal:** Replace Commonplace's current `PdfReaderModal` / PDF.js wrapper with PaperDesk's refined AI-powered PDF viewer (preserving Commonplace's in-place PDF save, `paper_pdfs` multi-PDF attachments, FTS5 annotation sync, and Native App Plan B).
+  - **Secondary Goal:** Identify additional complementary workflows from PaperDesk worth borrowing (e.g., in-PDF Q&A, citation/figure interactions, reading ergonomics).
+
 ### Discovery & Reading Workflow
 - **Paper & Topic Q&A Reading Assist (Hybrid In-App + `$0` Agent Handoff):** Add a lightweight **"Ask This Paper"** Q&A panel inside `PaperModal` / `PdfReaderModal` grounded in the paper's structured notes + locally extracted full PDF text (via PyMuPDF), plus a 1-click **"Ask This Topic"** shortcut on Topic cards (reusing existing topic-filtered `/api/ask`). Always paired with a `$0` **"Copy Paper/Topic Context for Agent"** button so quick 1–2 turn clarifications run inline via optional API/Ollama while deep multi-turn or repo/equation dives stay in desktop agent chat.
 - **Topic Primers (Source-Grounded Synthesis + Curated Explainers):** Optional gentle onboarding card per Topic (`primer_md`, kept separate from the ONNX topic-matching centroid). Combines a **concise 2-minute written primer grounded in 2–3 vetted sources** (distilling mental models, core trade-offs, and *"why it matters to your work"* from authoritative author/lab blogs, lecture transcripts, and landmark papers — never ungrounded LLM boilerplate) with **3–5 direct links to the best external explainers/videos** for visual depth and **3–5 foundational `[[slug]]` papers in your library**. Carries over automatically when promoting an Emerging Signal Primer.
