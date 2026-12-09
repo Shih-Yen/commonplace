@@ -12,6 +12,12 @@ Powered by **SQLite WAL + FTS5 + local ONNX embeddings (`fastembed` / `BAAI/bge-
 
 Designed for researchers who want high-signal daily literature briefings, full-text deep-reads, semantic + hybrid library search, rigorous anti-slop credibility screening, and a clean reading UI — running 100% locally at **$0 recurring API cost** (using your existing AI coding agent for scheduled curation, with optional LLM keys only if you want in-browser synthesis).
 
+<p align="center">
+  <img src="docs/assets/screenshots/01-digest.png" alt="Commonplace Daily Research Digest" width="900" />
+</p>
+
+> 📖 **See all screens & workflows:** Browse the illustrated tab-by-tab **[User Guide (`docs/USER_GUIDE.md`)](docs/USER_GUIDE.md)** (Library, In-App PDF Reader, Key Labs, Cross-Topic Concept Bridges & Local Graph, Living Surveys, and OpenAlex Journal Settings).
+
 ---
 
 ## Key Features
