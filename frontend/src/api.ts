@@ -65,6 +65,8 @@ export const api = {
 
   concepts: (q = '', tier = 'hub', limit = 80, offset = 0) =>
     req<any>(`/api/concepts?q=${encodeURIComponent(q)}&tier=${tier}&limit=${limit}&offset=${offset}`),
+  bridgeConcepts: (q = '', limit = 80) =>
+    req<any>(`/api/concepts/bridges?q=${encodeURIComponent(q)}&limit=${limit}`),
   concept: (slug: string) => req<any>(`/api/concepts/${encodeURIComponent(slug)}`),
   updateConcept: (slug: string, body: Record<string, any>) =>
     req<any>(`/api/concepts/${encodeURIComponent(slug)}`, { method: 'PATCH', body: JSON.stringify(body) }),

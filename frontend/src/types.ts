@@ -216,6 +216,24 @@ export interface DigestDetail extends DigestSummary {
   items: DigestItem[]
 }
 
+export interface ConceptTopicTag {
+  slug: string
+  name: string
+  color: string
+  count: number
+}
+
+export interface RelatedConcept {
+  id: number
+  slug: string
+  canonical_name: string
+  tier: string
+  paper_count: number
+  shared_papers: number
+  primary_topic_name: string
+  primary_topic_color: string
+}
+
 export interface ConceptSummary {
   id: number
   slug: string
@@ -224,8 +242,10 @@ export interface ConceptSummary {
   tier: 'hub' | 'minor' | 'archive'
   overview: string
   paper_count: number
-  has_notes: boolean
+  has_notes?: boolean
   similarity?: number
+  topic_count?: number
+  topics?: ConceptTopicTag[]
 }
 
 export interface ConceptDetail extends ConceptSummary {
@@ -234,6 +254,9 @@ export interface ConceptDetail extends ConceptSummary {
   connections_md: string
   body_md: string
   user_notes: string
+  topics?: ConceptTopicTag[]
+  related_concepts?: RelatedConcept[]
+  neighbor_edges?: { source: string; target: string; weight: number }[]
   papers: {
     id: number
     slug: string
