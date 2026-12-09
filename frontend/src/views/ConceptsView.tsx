@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react'
-import { ArrowRightLeft, GitMerge, RefreshCw, Search, ShieldCheck, X } from 'lucide-react'
+import { ArrowRightLeft, GitMerge, Network, RefreshCw, Search, ShieldCheck, X } from 'lucide-react'
 import { api } from '../api'
 import { ConceptDetail, ConceptSummary, MergeSuggestion } from '../types'
 import { MarkdownView } from '../components/MarkdownView'
+import { ConceptEgoGraph } from '../components/ConceptEgoGraph'
 
 interface Props {
   initialSlug?: string | null
@@ -13,12 +14,13 @@ interface Props {
 
 export const ConceptsView: React.FC<Props> = ({ initialSlug, onClearInitialSlug, onOpenPaper, onStatsChange }) => {
   const [tab, setTab] = useState<'index' | 'hygiene'>('index')
-  const [tier, setTier] = useState<'hub' | 'minor' | 'archive' | 'all'>('hub')
+  const [tier, setTier] = useState<'hub' | 'bridges' | 'minor' | 'archive' | 'all'>('hub')
   const [query, setQuery] = useState('')
   const [concepts, setConcepts] = useState<{ total: number; items: ConceptSummary[] }>({ total: 0, items: [] })
   const [selectedSlug, setSelectedSlug] = useState<string | null>(null)
   const [detail, setDetail] = useState<ConceptDetail | null>(null)
   const [notes, setNotes] = useState('')
+  const [showEgoGraph, setShowEgoGraph] = useState(false)
 
   // Hygiene state
   const [suggestions, setSuggestions] = useState<MergeSuggestion[]>([])
@@ -27,7 +29,7 @@ export const ConceptsView: React.FC<Props> = ({ initialSlug, onClearInitialSlug,
   const [resolveOut, setResolveOut] = useState<any>(null)
 
   const loadConcepts = async () => {
-    const res = await api.concepts(query, tier, 100, 0)
+    const res = tier === 'bridges' ? await api.bridgeConcepts(query, 100) : await api.concepts(query, tier, 100, 0)
     setConcepts(res)
   }
 
@@ -130,7 +132,7 @@ export const ConceptsView: React.FC<Props> = ({ initialSlug, onClearInitialSlug,
         </div>
         {tab === 'index' && (
           <div className="flex items-center gap-2">
-            {(['hub', 'minor', 'archive', 'all'] as const).map((t) => (
+            {(['hub', 'bridges', 'minor', 'archive', 'all'] as const).map((t) => (
               <button
                 key={t}
                 onClick={() => setTier(t)}
@@ -138,7 +140,13 @@ export const ConceptsView: React.FC<Props> = ({ initialSlug, onClearInitialSlug,
                   tier === t ? 'bg-emerald-600 text-white' : 'bg-stone-100 text-stone-600 hover:bg-stone-200'
                 }`}
               >
-                {t === 'hub' ? 'Active Hubs (≥3)' : t === 'minor' ? 'Minor (1–2)' : t}
+                {t === 'hub'
+                  ? 'Active Hubs (≥3)'
+                  : t === 'bridges'
+                    ? 'Cross-Topic Bridges'
+                    : t === 'minor'
+                      ? 'Minor (1–2)'
+                      : t}
               </button>
             ))}
           </div>
@@ -180,6 +188,22 @@ export const ConceptsView: React.FC<Props> = ({ initialSlug, onClearInitialSlug,
                       aka: {c.aliases.join(', ')}
                     </div>
                   )}
+                  {c.topics && c.topics.length > 0 && (
+                    <div className="flex flex-wrap gap-1 mt-1">
+                      {c.topics.slice(0, 4).map((t) => (
+                        <span
+                          key={t.slug}
+                          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-stone-100 text-stone-600 text-[10px]"
+                        >
+                          <span
+                            className="w-1.5 h-1.5 rounded-full shrink-0"
+                            style={{ backgroundColor: t.color || '#6366f1' }}
+                          />
+                          <span className="truncate max-w-[125px]">{t.name}</span>
+                        </span>
+                      ))}
+                    </div>
+                  )}
                   <p className="text-xs text-stone-500 line-clamp-2 mt-1">{c.overview}</p>
                 </button>
               ))}
@@ -204,7 +228,71 @@ export const ConceptsView: React.FC<Props> = ({ initialSlug, onClearInitialSlug,
                   {detail.aliases.length > 0 && (
                     <div className="text-xs text-stone-500 mt-1">Aliases: {detail.aliases.join(' · ')}</div>
                   )}
+                  {detail.topics && detail.topics.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1.5 mt-2">
+                      {detail.topics.map((t) => (
+                        <span
+                          key={t.slug}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium text-white"
+                          style={{ backgroundColor: t.color || '#4f46e5' }}
+                        >
+                          {t.name} ({t.count})
+                        </span>
+                      ))}
+                    </div>
+                  )}
                 </div>
+
+                {/* Connected Concepts (Co-occurrence Pills + Opt-In Zero-CPU Local Ego-Graph) */}
+                {detail.related_concepts && detail.related_concepts.length > 0 && (
+                  <div className="bg-white border border-stone-200 rounded-xl p-4 space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <h2 className="text-xs font-semibold uppercase tracking-wider text-stone-500 flex items-center gap-1.5">
+                        <Network className="w-3.5 h-3.5 text-indigo-600" />
+                        Connected Concepts ({detail.related_concepts.length} by shared papers)
+                      </h2>
+                      <button
+                        onClick={() => setShowEgoGraph((v) => !v)}
+                        className={`text-xs px-2.5 py-1 rounded-md border font-medium inline-flex items-center gap-1 transition ${
+                          showEgoGraph
+                            ? 'bg-indigo-600 text-white border-indigo-600'
+                            : 'border-stone-200 bg-white hover:bg-stone-50 text-stone-600'
+                        }`}
+                        title="Toggle static 1-hop neighborhood SVG graph (zero continuous CPU)"
+                      >
+                        <Network className="w-3 h-3" /> {showEgoGraph ? 'Hide Graph' : 'Local Graph'}
+                      </button>
+                    </div>
+
+                    {showEgoGraph ? (
+                      <ConceptEgoGraph
+                        centerName={detail.canonical_name}
+                        centerPaperCount={detail.paper_count}
+                        related={detail.related_concepts}
+                        edges={detail.neighbor_edges || []}
+                        onSelectConcept={(s) => setSelectedSlug(s)}
+                      />
+                    ) : (
+                      <div className="flex flex-wrap gap-1.5">
+                        {detail.related_concepts.map((rc) => (
+                          <button
+                            key={rc.slug}
+                            onClick={() => setSelectedSlug(rc.slug)}
+                            title={`${rc.shared_papers} shared papers (${rc.paper_count} total)${rc.primary_topic_name ? ` · ${rc.primary_topic_name}` : ''}`}
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-stone-200 bg-stone-50 hover:bg-indigo-50 hover:border-indigo-200 text-xs text-stone-700 hover:text-indigo-800 transition"
+                          >
+                            <span
+                              className="w-2 h-2 rounded-full shrink-0"
+                              style={{ backgroundColor: rc.primary_topic_color || '#6366f1' }}
+                            />
+                            <span>{rc.canonical_name}</span>
+                            <span className="font-mono text-[10px] text-stone-400">{rc.shared_papers}</span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 {/* Personal notes */}
                 <div className="bg-amber-50/40 border border-amber-200/70 rounded-xl p-4">

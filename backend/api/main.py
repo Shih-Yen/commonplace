@@ -1571,6 +1571,78 @@ def api_recompute_hygiene() -> dict[str, Any]:
         conn.close()
 
 
+@app.get("/api/concepts/bridges")
+def list_bridge_concepts(q: str = "", limit: int = Query(80, ge=1, le=200)) -> dict[str, Any]:
+    """Return concepts whose linked papers bridge >=2 distinct active core/active topics."""
+    conn = get_conn()
+    try:
+        rows = conn.execute(
+            """
+            SELECT c.id, c.slug, c.canonical_name, c.aliases_json, c.tier, c.overview, c.paper_count,
+                   COUNT(DISTINCT t.id) AS topic_count
+            FROM concepts c
+            JOIN paper_concepts pc ON pc.concept_id = c.id
+            JOIN paper_topics pt ON pt.paper_id = pc.paper_id
+            JOIN topics t ON t.id = pt.topic_id AND t.is_active = 1 AND t.tier IN ('core', 'active')
+            WHERE c.tier != 'archive' AND c.paper_count >= 2
+            GROUP BY c.id
+            HAVING COUNT(DISTINCT t.id) >= 2
+            ORDER BY topic_count DESC, c.paper_count DESC, c.canonical_name ASC
+            """
+        ).fetchall()
+
+        qlow = q.strip().lower()
+        filtered = []
+        for r in rows:
+            aliases = json.loads(r["aliases_json"] or "[]")
+            if qlow:
+                hay = f"{r['canonical_name']} {r['overview']} {' '.join(aliases)}".lower()
+                if qlow not in hay:
+                    continue
+            filtered.append((r, aliases))
+
+        total = len(filtered)
+        page = filtered[:limit]
+        cids = [int(r["id"]) for r, _ in page]
+        topic_map: dict[int, list[dict[str, Any]]] = {cid: [] for cid in cids}
+        if cids:
+            ph = ",".join("?" for _ in cids)
+            trows = conn.execute(
+                f"""
+                SELECT pc.concept_id, t.slug, t.name, t.color, COUNT(DISTINCT pc.paper_id) AS cnt
+                FROM paper_concepts pc
+                JOIN paper_topics pt ON pt.paper_id = pc.paper_id
+                JOIN topics t ON t.id = pt.topic_id AND t.is_active = 1 AND t.tier IN ('core', 'active')
+                WHERE pc.concept_id IN ({ph})
+                GROUP BY pc.concept_id, t.id
+                ORDER BY cnt DESC, t.name ASC
+                """,
+                cids,
+            ).fetchall()
+            for tr in trows:
+                topic_map[int(tr["concept_id"])].append(
+                    {"slug": tr["slug"], "name": tr["name"], "color": tr["color"], "count": int(tr["cnt"])}
+                )
+
+        items = [
+            {
+                "id": int(r["id"]),
+                "slug": r["slug"],
+                "canonical_name": r["canonical_name"],
+                "aliases": aliases,
+                "tier": r["tier"],
+                "overview": r["overview"],
+                "paper_count": int(r["paper_count"]),
+                "topic_count": int(r["topic_count"]),
+                "topics": topic_map.get(int(r["id"]), []),
+            }
+            for r, aliases in page
+        ]
+        return {"total": total, "items": items}
+    finally:
+        conn.close()
+
+
 @app.get("/api/concepts/{slug}")
 def get_concept(slug: str) -> dict[str, Any]:
     conn = get_conn()
@@ -1578,6 +1650,7 @@ def get_concept(slug: str) -> dict[str, Any]:
         r = conn.execute("SELECT * FROM concepts WHERE slug = ?", (slug,)).fetchone()
         if not r:
             raise HTTPException(404, "Concept not found")
+        cid = int(r["id"])
         papers = [
             dict(p)
             for p in conn.execute(
@@ -1588,11 +1661,101 @@ def get_concept(slug: str) -> dict[str, Any]:
                 WHERE pc.concept_id = ?
                 ORDER BY p.pub_date DESC, p.id DESC
                 """,
-                (r["id"],),
+                (cid,),
             ).fetchall()
         ]
+
+        # Active topics spanned by this concept's papers
+        concept_topics = [
+            {"slug": tr["slug"], "name": tr["name"], "color": tr["color"], "count": int(tr["cnt"])}
+            for tr in conn.execute(
+                """
+                SELECT t.slug, t.name, t.color, COUNT(DISTINCT pc.paper_id) AS cnt
+                FROM paper_concepts pc
+                JOIN paper_topics pt ON pt.paper_id = pc.paper_id
+                JOIN topics t ON t.id = pt.topic_id AND t.is_active = 1
+                WHERE pc.concept_id = ?
+                GROUP BY t.id
+                ORDER BY cnt DESC, t.name ASC
+                """,
+                (cid,),
+            ).fetchall()
+        ]
+
+        # Top 14 co-occurring concepts ranked by shared papers (zero-CPU local ego neighborhood)
+        rel_rows = conn.execute(
+            """
+            SELECT c2.id, c2.slug, c2.canonical_name, c2.tier, c2.paper_count,
+                   COUNT(DISTINCT pc2.paper_id) AS shared_papers
+            FROM paper_concepts pc1
+            JOIN paper_concepts pc2 ON pc2.paper_id = pc1.paper_id AND pc2.concept_id != pc1.concept_id
+            JOIN concepts c2 ON c2.id = pc2.concept_id AND c2.tier != 'archive'
+            WHERE pc1.concept_id = ?
+            GROUP BY c2.id
+            ORDER BY shared_papers DESC, c2.paper_count DESC, c2.canonical_name ASC
+            LIMIT 14
+            """,
+            (cid,),
+        ).fetchall()
+
+        rel_ids = [int(x["id"]) for x in rel_rows]
+        rel_primary_topic: dict[int, tuple[str, str]] = {}
+        neighbor_edges: list[dict[str, Any]] = []
+        if rel_ids:
+            ph = ",".join("?" for _ in rel_ids)
+            pt_rows = conn.execute(
+                f"""
+                SELECT pc.concept_id, t.name, t.color, COUNT(DISTINCT pc.paper_id) AS cnt
+                FROM paper_concepts pc
+                JOIN paper_topics pt ON pt.paper_id = pc.paper_id
+                JOIN topics t ON t.id = pt.topic_id AND t.is_active = 1 AND t.tier IN ('core', 'active')
+                WHERE pc.concept_id IN ({ph})
+                GROUP BY pc.concept_id, t.id
+                ORDER BY pc.concept_id, cnt DESC
+                """,
+                rel_ids,
+            ).fetchall()
+            for ptr in pt_rows:
+                rcid = int(ptr["concept_id"])
+                if rcid not in rel_primary_topic:
+                    rel_primary_topic[rcid] = (ptr["name"], ptr["color"] or "#4f46e5")
+
+            # Inter-neighbor co-occurrence links (weight >= 2 shared papers) for clean cluster edges
+            id_to_slug = {int(x["id"]): x["slug"] for x in rel_rows}
+            edge_rows = conn.execute(
+                f"""
+                SELECT pc1.concept_id AS a, pc2.concept_id AS b, COUNT(DISTINCT pc1.paper_id) AS w
+                FROM paper_concepts pc1
+                JOIN paper_concepts pc2 ON pc2.paper_id = pc1.paper_id AND pc2.concept_id > pc1.concept_id
+                WHERE pc1.concept_id IN ({ph}) AND pc2.concept_id IN ({ph})
+                GROUP BY pc1.concept_id, pc2.concept_id
+                HAVING COUNT(DISTINCT pc1.paper_id) >= 2
+                ORDER BY w DESC
+                LIMIT 28
+                """,
+                [*rel_ids, *rel_ids],
+            ).fetchall()
+            for er in edge_rows:
+                neighbor_edges.append(
+                    {"source": id_to_slug[int(er["a"])], "target": id_to_slug[int(er["b"])], "weight": int(er["w"])}
+                )
+
+        related_concepts = [
+            {
+                "id": int(x["id"]),
+                "slug": x["slug"],
+                "canonical_name": x["canonical_name"],
+                "tier": x["tier"],
+                "paper_count": int(x["paper_count"]),
+                "shared_papers": int(x["shared_papers"]),
+                "primary_topic_name": rel_primary_topic.get(int(x["id"]), ("", "#6366f1"))[0],
+                "primary_topic_color": rel_primary_topic.get(int(x["id"]), ("", "#6366f1"))[1],
+            }
+            for x in rel_rows
+        ]
+
         return {
-            "id": r["id"],
+            "id": cid,
             "slug": r["slug"],
             "canonical_name": r["canonical_name"],
             "aliases": json.loads(r["aliases_json"] or "[]"),
@@ -1604,6 +1767,9 @@ def get_concept(slug: str) -> dict[str, Any]:
             "body_md": r["body_md"],
             "user_notes": r["user_notes"],
             "paper_count": r["paper_count"],
+            "topics": concept_topics,
+            "related_concepts": related_concepts,
+            "neighbor_edges": neighbor_edges,
             "papers": papers,
         }
     finally:
