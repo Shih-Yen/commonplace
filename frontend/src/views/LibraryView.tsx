@@ -433,11 +433,19 @@ export const LibraryView: React.FC<Props> = ({
                   />
                 </div>
               ) : (
-                <div className="text-xs text-stone-600 bg-white/80 rounded-lg p-3 border border-indigo-100">
-                  Hybrid retrieval finished locally (<strong>$0 API cost</strong>). Click{' '}
-                  <strong>Copy Context for Antigravity</strong> to paste this curated 14-paper evidence packet into
-                  Antigravity chat for deep synthesis—or add an optional API key / Ollama URL in <code>.env</code> for
-                  in-browser synthesis.
+                <div className="space-y-2">
+                  {askResult.error && (
+                    <div className="text-xs text-amber-900 bg-amber-50 rounded-lg p-3 border border-amber-200">
+                      <strong>In-browser synthesis failed</strong> — fell back to $0 local handoff:{' '}
+                      <span className="font-mono text-[11px]">{askResult.error}</span>
+                    </div>
+                  )}
+                  <div className="text-xs text-stone-600 bg-white/80 rounded-lg p-3 border border-indigo-100">
+                    Hybrid retrieval finished locally (<strong>$0 API cost</strong>). Click{' '}
+                    <strong>Copy Context for Antigravity</strong> to paste this curated 14-paper evidence packet into
+                    Antigravity chat for deep synthesis—or add an optional API key / Ollama URL in <code>.env</code> for
+                    in-browser synthesis.
+                  </div>
                 </div>
               )}
               {askResult.concepts.length > 0 && (

@@ -401,19 +401,32 @@ async def synthesize_answer_optional(question: str, context_md: str, provider: s
     anthropic_key = os.environ.get("ANTHROPIC_API_KEY", "").strip()
     openai_key = os.environ.get("OPENAI_API_KEY", "").strip()
     ollama_url = os.environ.get("OLLAMA_URL", "").strip()
+    env_pref = os.environ.get("RF_ASK_PROVIDER", "").strip().lower()
 
-    chosen = provider
-    if chosen == "auto":
-        if anthropic_key:
-            chosen = "anthropic"
-        elif openai_key:
-            chosen = "openai"
-        elif gemini_key:
-            chosen = "gemini"
-        elif ollama_url:
-            chosen = "ollama"
-        else:
-            return {"mode": "handoff", "answer": None, "provider": None}
+    available: list[str] = []
+    if anthropic_key:
+        available.append("anthropic")
+    if openai_key:
+        available.append("openai")
+    if gemini_key:
+        available.append("gemini")
+    if ollama_url:
+        available.append("ollama")
+
+    if not available:
+        return {"mode": "handoff", "answer": None, "provider": None}
+
+    req_prov = (provider or "auto").strip().lower()
+    if req_prov != "auto":
+        order = [req_prov] if req_prov in available else []
+    else:
+        order = list(available)
+        if env_pref in order:
+            order.remove(env_pref)
+            order.insert(0, env_pref)
+
+    if not order:
+        return {"mode": "handoff", "answer": None, "provider": req_prov, "error": f"Provider '{req_prov}' is not configured in .env."}
 
     system_prompt = (
         "You are a technical medical-AI research librarian. Answer the user's question strictly using the provided "
@@ -422,81 +435,112 @@ async def synthesize_answer_optional(question: str, context_md: str, provider: s
     )
     user_prompt = f"Question: {question}\n\nRetrieved Library Context:\n{context_md}"
 
-    try:
-        async with httpx.AsyncClient(timeout=60.0) as client:
-            if chosen == "anthropic" and anthropic_key:
-                r = await client.post(
-                    "https://api.anthropic.com/v1/messages",
-                    headers={
-                        "x-api-key": anthropic_key,
-                        "anthropic-version": "2023-06-01",
-                        "content-type": "application/json",
-                    },
-                    json={
-                        "model": os.environ.get("RF_ANTHROPIC_MODEL", "claude-sonnet-4-20250514"),
-                        "max_tokens": 1400,
-                        "system": system_prompt,
-                        "messages": [{"role": "user", "content": user_prompt}],
-                    },
-                )
-                r.raise_for_status()
-                text = r.json()["content"][0]["text"]
-                return {"mode": "synthesized", "answer": text, "provider": "anthropic"}
+    def _err_msg(resp: httpx.Response) -> str:
+        try:
+            body = resp.json()
+            if isinstance(body, dict):
+                err = body.get("error")
+                if isinstance(err, dict) and err.get("message"):
+                    return f"HTTP {resp.status_code}: {str(err['message'])[:200]}"
+                if isinstance(err, str):
+                    return f"HTTP {resp.status_code}: {err[:200]}"
+        except Exception:
+            pass
+        return f"HTTP {resp.status_code}"
 
-            if chosen == "openai" and openai_key:
-                r = await client.post(
-                    "https://api.openai.com/v1/chat/completions",
-                    headers={"Authorization": f"Bearer {openai_key}"},
-                    json={
-                        "model": os.environ.get("RF_OPENAI_MODEL", "gpt-4o-mini"),
-                        "messages": [
-                            {"role": "system", "content": system_prompt},
-                            {"role": "user", "content": user_prompt},
-                        ],
-                    },
-                )
-                r.raise_for_status()
-                text = r.json()["choices"][0]["message"]["content"]
-                return {"mode": "synthesized", "answer": text, "provider": "openai"}
-
-            if chosen == "gemini" and gemini_key:
-                primary = os.environ.get("RF_GEMINI_MODEL", "gemini-4-hydrogen")
-                candidates = [primary] + (["gemini-3.8-flash"] if primary != "gemini-3.8-flash" else [])
-                last_resp = None
-                for model in candidates:
+    errors: list[str] = []
+    async with httpx.AsyncClient(timeout=60.0) as client:
+        for chosen in order:
+            try:
+                if chosen == "anthropic" and anthropic_key:
+                    model = os.environ.get("RF_ANTHROPIC_MODEL", "claude-sonnet-5-5").strip() or "claude-sonnet-5-5"
                     r = await client.post(
-                        f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
-                        headers={"x-goog-api-key": gemini_key, "Content-Type": "application/json"},
+                        "https://api.anthropic.com/v1/messages",
+                        headers={
+                            "x-api-key": anthropic_key,
+                            "anthropic-version": "2023-06-01",
+                            "content-type": "application/json",
+                        },
                         json={
-                            "systemInstruction": {"parts": [{"text": system_prompt}]},
-                            "contents": [{"parts": [{"text": user_prompt}]}],
+                            "model": model,
+                            "max_tokens": 1400,
+                            "system": system_prompt,
+                            "messages": [{"role": "user", "content": user_prompt}],
                         },
                     )
-                    last_resp = r
-                    if r.status_code == 429 and model != candidates[-1]:
+                    if r.status_code >= 400:
+                        errors.append(f"anthropic ({model}): {_err_msg(r)}")
                         continue
-                    r.raise_for_status()
-                    text = r.json()["candidates"][0]["content"]["parts"][0]["text"]
-                    return {"mode": "synthesized", "answer": text, "provider": f"gemini ({model})"}
-                if last_resp is not None:
-                    last_resp.raise_for_status()
+                    text = r.json()["content"][0]["text"]
+                    return {"mode": "synthesized", "answer": text, "provider": f"anthropic ({model})"}
 
-            if chosen == "ollama" and ollama_url:
-                r = await client.post(
-                    f"{ollama_url.rstrip('/')}/api/chat",
-                    json={
-                        "model": os.environ.get("RF_OLLAMA_MODEL", "llama3.1"),
-                        "stream": False,
-                        "messages": [
-                            {"role": "system", "content": system_prompt},
-                            {"role": "user", "content": user_prompt},
-                        ],
-                    },
-                )
-                r.raise_for_status()
-                text = r.json()["message"]["content"]
-                return {"mode": "synthesized", "answer": text, "provider": "ollama"}
-    except Exception as e:
-        return {"mode": "handoff", "answer": None, "provider": chosen, "error": str(e)}
+                if chosen == "openai" and openai_key:
+                    model = os.environ.get("RF_OPENAI_MODEL", "gpt-6-luna").strip() or "gpt-6-luna"
+                    r = await client.post(
+                        "https://api.openai.com/v1/chat/completions",
+                        headers={"Authorization": f"Bearer {openai_key}"},
+                        json={
+                            "model": model,
+                            "messages": [
+                                {"role": "system", "content": system_prompt},
+                                {"role": "user", "content": user_prompt},
+                            ],
+                        },
+                    )
+                    if r.status_code >= 400:
+                        errors.append(f"openai ({model}): {_err_msg(r)}")
+                        continue
+                    text = r.json()["choices"][0]["message"]["content"]
+                    return {"mode": "synthesized", "answer": text, "provider": f"openai ({model})"}
 
-    return {"mode": "handoff", "answer": None, "provider": None}
+                if chosen == "gemini" and gemini_key:
+                    primary = os.environ.get("RF_GEMINI_MODEL", "gemini-4-hydrogen").strip() or "gemini-4-hydrogen"
+                    candidates = [primary] + (["gemini-3.8-flash"] if primary != "gemini-3.8-flash" else [])
+                    last_err = ""
+                    for model in candidates:
+                        r = await client.post(
+                            f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+                            headers={"x-goog-api-key": gemini_key, "Content-Type": "application/json"},
+                            json={
+                                "systemInstruction": {"parts": [{"text": system_prompt}]},
+                                "contents": [{"parts": [{"text": user_prompt}]}],
+                            },
+                        )
+                        if r.status_code >= 400:
+                            last_err = f"gemini ({model}): {_err_msg(r)}"
+                            if r.status_code in (429, 404) and model != candidates[-1]:
+                                continue
+                            break
+                        text = r.json()["candidates"][0]["content"]["parts"][0]["text"]
+                        return {"mode": "synthesized", "answer": text, "provider": f"gemini ({model})"}
+                    if last_err:
+                        errors.append(last_err)
+                        continue
+
+                if chosen == "ollama" and ollama_url:
+                    model = os.environ.get("RF_OLLAMA_MODEL", "llama3.1").strip() or "llama3.1"
+                    r = await client.post(
+                        f"{ollama_url.rstrip('/')}/api/chat",
+                        json={
+                            "model": model,
+                            "stream": False,
+                            "messages": [
+                                {"role": "system", "content": system_prompt},
+                                {"role": "user", "content": user_prompt},
+                            ],
+                        },
+                    )
+                    if r.status_code >= 400:
+                        errors.append(f"ollama ({model}): {_err_msg(r)}")
+                        continue
+                    text = r.json()["message"]["content"]
+                    return {"mode": "synthesized", "answer": text, "provider": f"ollama ({model})"}
+            except Exception as e:
+                errors.append(f"{chosen}: {str(e)[:200]}")
+
+    return {
+        "mode": "handoff",
+        "answer": None,
+        "provider": order[0] if order else None,
+        "error": " | ".join(errors) if errors else None,
+    }
