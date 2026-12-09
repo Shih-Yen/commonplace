@@ -61,6 +61,7 @@ Currently, the default worked example (`config/examples/pathology/`) and `TIER1_
 Ideas logged for future iterations, prioritized to preserve Commonplace's calm, local-first design:
 
 ### Discovery & Reading Workflow
+- **Fix Automated PDF Figure Capture *(Known Bug)*:** Current `extract_pdf_figures()` extracts raw embedded raster XObjects, which frequently grabs tiny sub-panels/tiles from composite scientific figures. Replace with caption-anchored composite region rendering (`Figure N` / `Fig. N` + bounding-box clustering rendered cleanly via PyMuPDF) or an opt-in snip/select tool inside the PDF reader.
 - **Citation-Graph Explorer in Paper Detail (`$0` via OpenAlex):** Show **Cited By** (newer follow-ups, replications, critiques) and **Key References** inside `PaperModal`, badged `In Library` vs. 1-click **Import**.
 - **Unfinished Reading / "Stale Gems" & Retraction Audit:** Surface **completed deep-reads that are still unread**, *"Starred >60 days ago, still unread"*, and an optional OpenAlex/CrossRef `is_retracted` check on starred or grant-cited papers.
 - **"Related-Work Brief" Synthesis Export:** Alongside `.bib` / `.ris` / `.json`, add a 1-click **"Copy Synthesis Packet"** on any Collection or Research Plan bundling citekeys, takeaways, lemmas, limitations, and synced PDF highlights into one clean Markdown block for manuscript/grant drafting.
