@@ -1,0 +1,120 @@
+# Commonplace — User Guide
+
+A tab-by-tab handbook for every feature in the **Commonplace** Web GUI (`http://127.0.0.1:8765`), CLI (`./rf`), and optional browser extension.
+
+---
+
+## Navigation & Reading Themes
+
+The top bar contains six primary workspaces, a **Settings** gear icon, and a 3-way reading theme switcher (**Light · Warm Paper (Sepia) · Dark**) that persists locally without flash on reload:
+
+| Tab | What It Is For |
+| :--- | :--- |
+| **Digests** | Calm 3-tier periodic literature briefings (*The Big Picture*, Two-Track Top Picks, Lead / Notable / Radar, Broader Landscape) |
+| **Search & Library** | Hybrid local search (BM25 + ONNX vectors), *Ask My Library*, External Search split-view, and scoped citation export |
+| **Concepts** | Embedding-gated concept wiki (Hubs, Bridges, Minor, Archive) + Merge Hygiene suggestions |
+| **Topics & Plans** | Manage active topics, semantic backfill, **Key Labs (Hall of Fame)**, Lab Pivot Radar, optional Research Plans, and Emerging Signals |
+| **Surveys** | On-demand Living Surveys synthesized from your library + external literature, with full edit/pin/export controls |
+| **Queue & Health** | Quick Inbox capture, Deferred paywalled PDF unblocking, Pending deep-read queue, Run Health log, and 1-click backups |
+| **Settings (⚙)** | Audit, pause, edit, and add **Tracked Journals** across any academic discipline via live OpenAlex search |
+
+---
+
+## 1. Digests (Periodic Editorial Briefings)
+
+Each digest is structured for a 6–10 minute high-signal scan rather than an endless paper dump:
+
+- **The Big Picture:** Cross-cutting synthesis of the issue's dominant themes (never anchored on `low`-confidence preprints).
+- **Two-Track Top Picks:** Separates **Peer-Reviewed** breakthroughs (Tier-1/Tier-2 `high`-confidence venues only) from verified **Preprints**.
+- **3-Tier Coverage (`Lead` · `Notable` · `Radar`):** Sticky section jump bar at the top lets you jump directly to any tier or to *Broader Landscape* news.
+- **Density Toggle (`Editorial` / `Skim`):** Switch between full takeaways + lemmas + plan connections (`Editorial`) and ultra-compact one-liners (`Skim`).
+- **Read / Unread Sync:** Unread papers display an indigo indicator and left stripe; marking read (`✓ Read`) syncs live between cards and the Paper Detail modal. **Commonplace never sets `is_read = true` automatically** — read state belongs strictly to you.
+- **PI & Lab Bylines:** Displays corresponding/senior author and affiliation concisely on cards, subtly highlighting researchers tracked in your **Key Labs**.
+- **Confidence Badges (`High` / `Medium` / `Low`):** Hover or click any confidence pill to inspect the deterministic screening basis (venue tier, OpenAlex provenance, GitHub repo code check).
+
+---
+
+## 2. Search & Library
+
+### Local Hybrid Search & Facet Filters
+- Combines **SQLite FTS5 (BM25)** and **local 384-dim ONNX vector search** (`BAAI/bge-small-en-v1.5`) across titles, abstracts, deep-read syntheses, personal notes, and synced PDF highlights.
+- Switch search modes (**Hybrid · Semantic · Keyword**) and filter by Status (`Unread`, `Starred`, `Deep-Read`, `Has Code`, `Has PDF`), Confidence, Topic, Research Plan, Collection, Modality, Dataset, Venue, or Year range.
+
+### Ask My Library (`$0` Local Handoff or Optional LLM)
+- Enter a research question and click **Ask My Library**.
+- Retrieves the top matching papers and concept hubs locally.
+- With no API key configured (`$0`), click **Copy Context for Antigravity / Agent** to paste a grounded 14-paper evidence packet into your coding agent. If you configure an optional key in `.env` (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, or local `OLLAMA_URL`), it synthesizes inline.
+
+### External Literature Split-View
+- Click **External Search** to open a side-by-side pane querying **OpenAlex**, **arXiv**, and **PubMed** simultaneously.
+- Every external result runs through **4-way duplicate detection** (DOI, arXiv ID, normalized title, and ONNX semantic near-duplicate) and **deterministic credibility screening** before 1-click import into your library (optionally assigning a Topic and queueing for Deep-Read).
+
+### Scoped Citation Export (`.bib` · `.ris` · `.json`)
+- Click **`Export Citations (N) ▾`** in the results bar to export **only the papers matching your active filter** (e.g., one Collection, Starred papers, a Topic, a Research Plan, a Search query, or the full library):
+  - **BibTeX (`.bib`)** — LaTeX, Overleaf, Typst, Zotero (deterministic collision-free citekeys like `huh2024platonic`, `@article` / `@inproceedings` / `@misc` typing).
+  - **RIS (`.ris`)** — EndNote (double-click imports directly on macOS), Zotero, Paperpile, Mendeley.
+  - **CSL-JSON (`.json`)** — Pandoc, Quarto, Zotero, Obsidian.
+- Export buttons are also available on every **Topic**, **Research Plan**, **Living Survey**, and individual **Paper Detail** modal.
+
+---
+
+## 3. Paper Detail, Multi-PDF Reader & Highlights
+
+Click any paper anywhere in the app to open the slide-over **Paper Detail** drawer:
+
+- **Quick Actions:** `Mark Read`, `Star`, `Queue Deep-Read` / `Deferred · Cancel`, `Not Relevant` (feeds negative taste penalty in future sweeps), `BibTeX` (1-click copy), and `Cite ▾` (download `.bib` / `.ris` / `.json`).
+- **Inline Confidence Editing:** Click the pencil icon beside the Confidence badge to adjust `High / Medium / Low` and your rationale anytime.
+- **Pin PI to Key Labs:** Click **Pin to Key Labs** beside the senior/corresponding author to pin (or unpin) that PI across one or more active topics in one multi-select picker.
+- **Multi-PDF Management:** Attach a primary PDF (`Main Paper`) plus any number of labeled supplemental PDFs (`Supplement`, `Rebuttal`, `Appendix`). Inline-rename labels, replace files in-place, promote any attachment to primary, or delete from disk.
+- **In-App Mozilla PDF.js Reader (Primary):** Click **Read PDF** to open Mozilla's full PDF.js viewer right inside Commonplace (highlights, FreeText notes, drawing, outline, thumbnails, and a **Night Page** invert toggle). Pressing **`Cmd+S`** (or clicking **Save to Library**) writes your annotated PDF directly back in-place and automatically indexes all embedded highlights and sticky notes into FTS5 search.
+- **Native App Plan B:** Click **Native App** to open the actual file on disk in macOS Preview (or your OS default PDF app). After saving in Preview, click **Sync Notes** to extract highlights via PyMuPDF and optionally append them to **Personal Notes**.
+- **Optional Browser PDF Catcher:** If the [`extension/`](../extension/README.md) plugin is installed, **`Open & Catch PDF`** buttons appear automatically — opening the publisher page in a focused side-by-side companion window using your institutional SSO/VPN session, uploading the PDF straight into Commonplace, erasing the redundant `~/Downloads` copy *only after upload succeeds*, and snapping focus back to Commonplace.
+
+---
+
+## 4. Concepts & Hygiene
+
+Commonplace automatically links papers to canonical concepts using an **embedding gate** (`cosine >= 0.85` reuses an existing concept instead of spawning synonyms):
+
+- **Tiers:** Concepts are organized into **Hubs** (high-connectivity core ideas), **Minor**, and **Archive**.
+- **Connected Concepts & Bridges:** Inspect co-occurring concepts (ranked by shared papers) and cross-topic **Bridge Concepts** to discover methodological links across subfields.
+- **Merge Hygiene:** Review near-duplicate concept pairs suggested by local ONNX similarity, merge them in one click (preserving all paper links and aliases), or dismiss false positives.
+
+---
+
+## 5. Topics, Key Labs (Hall of Fame) & Emerging Signals
+
+- **Active Topics:** Each topic carries a natural-language description (embedded into ONNX vectors to score daily candidates), explicit `scope_guards`, and OpenAlex/arXiv `seed_queries`. Edit any topic inline to re-embed immediately.
+- **Backfill Local:** Click **Backfill Local** on a new or edited topic to semantically rank your existing library with an interactive similarity slider and bulk-assign matching papers.
+- **Key Labs (Hall of Fame):** Click **Key Labs** on any topic to:
+  - Run **Auto-Discover Labs** (embedding-gated OpenAlex discovery separating Senior Lab PIs from Rising First Authors).
+  - **Pin**, **Unpin**, **Mute** (with collapsible **Muted (N)** restore), or **Add by Name / OpenAlex ID**.
+  - Inspect **In Our Library (N)** papers by each PI and pull their **180-day Recent Papers** from OpenAlex with 1-click import.
+  - Pinned PIs are polled directly via `--sources authors` (buzzword-proof recall) and tracked by **Lab Pivot Radar** when a lab shifts into a new direction.
+- **Research Plans (Optional Overlay):** Tie papers to active manuscripts, grants, or thesis aims without cluttering your general knowledge base. Leave empty if you only want topic-based tracking.
+- **Emerging Signals & Primers:** Surfaces **Convergence** clusters (multi-group momentum inside your scope) and **Horizon** signals (breakout trends outside your scope) with readable blog-style Primer pages you can **Promote to Active Topic**, **Watch**, or **Dismiss**.
+
+---
+
+## 6. Living Surveys (On-Demand Synthesis)
+
+Surveys turn your curated corpus into long-form synthesis memos, gap analyses, or grant background reviews:
+
+- **Consistent Agent Skill (`skills/write-survey/SKILL.md`):** Ask your AI agent to synthesize a Living Survey on any question — it mines your local library (`./rf search`, deep-reads, notes, PDF highlights) first, supplements with external search using `config/quality-heuristics.md`, upserts key new papers, and saves atomically via `./rf save-survey`.
+- **Daily-Feed Integration:** The `daily-feed` agent can check `./rf surveys` so daily briefings note when a new paper directly updates or challenges a pinned Living Survey.
+- **Full Management Controls:** **Pin** key surveys to the top, set lifecycle status (**Living · Draft · Archived**), **Edit / Rename** title/category/question/Markdown inline, copy a **`$0` Refresh Prompt** for your agent, download as **`.md`**, **`Export Cited ▾`** (`.bib`/`.ris`/`.json`), create blank surveys (`+ New`), or delete (leaving cited library papers untouched).
+
+---
+
+## 7. Queue & Health + Settings
+
+### Queue & Health
+- **Quick Inbox Capture:** Paste any paper, blog, or LinkedIn URL (or clip from the browser extension) for ingestion on the next `rf-inbox-sweep`.
+- **Safe SQLite & Config Backup:** Runs SQLite's online `.backup()` API (safe while live), mirrors your personal gitignored `config/{topics,plans,sources}.yaml`, and syncs snapshots + PDFs to your optional cloud backup directory (`RF_CLOUD_BACKUP_DIR`).
+- **Deferred Deep-Reads:** Papers that the automated sweep couldn't fetch full text for (paywalls / HTTP 403) — never fabricated from abstracts. Unblock any row via **Open & Catch PDF** (with extension) or **drag-and-drop PDF**, or click **`×`** to cancel the deep-read while keeping the paper in your library.
+- **Pending Deep-Read Queue & Run Health Log:** Inspect upcoming deep-read priority order and recent automation run status/summaries.
+
+### Settings & Tracked Journals (⚙)
+- **Tracked Journals:** Polled without keyword filters via OpenAlex (`--sources journals`) and ranked semantically against your topics — catching flagship papers whose wording doesn't match seed keywords.
+- **Domain-Agnostic OpenAlex Search:** Search OpenAlex's global journal index across **any discipline** (medicine, biology, mathematics, sociology, physics, economics, CS) and add verified OpenAlex IDs in one click.
+- **Audit Controls:** Filter by category or `No ID` status, pause/resume individual journals, inline-edit OpenAlex IDs/notes, or remove journals. Every change syncs automatically to your local gitignored `config/sources.yaml`.

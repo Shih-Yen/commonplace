@@ -53,7 +53,7 @@ from backend.migrate.import_vault import export_yaml_configs
 
 load_dotenv(ROOT_DIR / ".env")
 
-app = FastAPI(title="Commonplace", version="2.0.0")
+app = FastAPI(title="Commonplace", version="1.0.0")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost:5173", "http://127.0.0.1:5173", "http://localhost:8765", "http://127.0.0.1:8765"],

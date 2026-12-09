@@ -25,7 +25,11 @@ Designed for researchers who want high-signal daily literature briefings, full-t
 - **In-App PDF Reader & Multi-PDF Library:** Pre-built Mozilla PDF.js viewer (`scripts/install-pdfjs.sh`) with highlights, sticky notes, Night Page mode, and `Cmd+S` in-place save that auto-indexes embedded annotations into FTS5 search — plus 1-click **Native App** Plan B and multi-PDF attachment management (Main Paper, Supplements, Rebuttals).
 - **Optional Cross-Browser PDF Catcher Extension ([`extension/`](extension/README.md)):** Standard Manifest V3 extension for **Edge, Chrome, and Safari** (`scripts/build-safari-extension.sh`) that catches paywalled institutional PDFs directly into your library with zero `~/Downloads` clutter and 1-click Page-1 DOI/arXiv auto-matching. 100% optional and backward-compatible when uninstalled.
 - **PI & Lab Intelligence:** Corresponding/senior author & affiliation tracking, per-topic **Key Labs** Hall of Fame with embedding-gated discovery and multi-topic pinning, buzzword-proof author polling, and **Lab Pivot Radar**.
+- **Living Surveys & Scoped Citation Export:** On-demand synthesis memos (`skills/write-survey/SKILL.md` + `./rf save-survey`) tapping into your curated library + external search, plus 1-click scoped **BibTeX (`.bib`) · RIS (`.ris` for EndNote/Zotero) · CSL-JSON (`.json`)** exports on any Collection, Plan, Topic, Survey, or Search filter.
+- **Settings & Tracked Journals:** Domain-agnostic live OpenAlex journal search, pause/resume/edit controls, and gitignored personal `config/*.yaml` mirrored automatically on every `./rf backup`.
 - **Installable Standalone Desktop PWA:** Install `http://127.0.0.1:8765` from Edge, Chrome, or Safari as a Dock/desktop app with custom icons.
+
+> 📖 **New to Commonplace?** Read the full tab-by-tab **[User Guide (`docs/USER_GUIDE.md`)](docs/USER_GUIDE.md)** for a walkthrough of every feature.
 
 ---
 
@@ -174,7 +178,10 @@ commonplace/
 │   └── templates/                 # Minimal domain-neutral starter configs (`--template`)
 ├── skills/                        # Agent skill procedures for all 4 workflows
 ├── automations/                   # Machine-readable schedules.yaml + platform setup guide
-├── docs/SCHEMAS.md                # Exact JSON contracts for agent/script integration
+├── docs/
+│   ├── USER_GUIDE.md              # Tab-by-tab feature handbook for human readers
+│   ├── SCHEMAS.md                 # Exact JSON contracts for agent/script integration
+│   └── ROADMAP.md                 # Implemented milestones, mid-term plans & versioning policy
 └── scripts/                       # setup.sh, install-service.sh, backup.sh, launchd/systemd templates
 ```
 
