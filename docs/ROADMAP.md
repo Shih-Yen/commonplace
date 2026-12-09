@@ -60,10 +60,11 @@ Currently, the default worked example (`config/examples/pathology/`) and `TIER1_
 
 Ideas logged for future iterations, prioritized to preserve Commonplace's calm, local-first design:
 
-### Major Initiative — AI-Powered PDF Reader Overhaul (`boyden/PaperDesk`)
-- **Audit & Adopt Capabilities from [`boyden/PaperDesk`](https://github.com/boyden/PaperDesk):** Review architecture, license compatibility, and UX of `boyden/PaperDesk` (a colleague's overlapping research tool with a much more refined, AI-powered PDF viewer).
-  - **Primary Goal:** Replace Commonplace's current `PdfReaderModal` / PDF.js wrapper with PaperDesk's refined AI-powered PDF viewer (preserving Commonplace's in-place PDF save, `paper_pdfs` multi-PDF attachments, FTS5 annotation sync, and Native App Plan B).
-  - **Secondary Goal:** Identify additional complementary workflows from PaperDesk worth borrowing (e.g., in-PDF Q&A, citation/figure interactions, reading ergonomics).
+### Major Initiative — AI-Powered PDF Reader & Browser Clipper Overhaul (`boyden/PaperDesk`)
+- **Audit & Adopt Capabilities from [`boyden/PaperDesk`](https://github.com/boyden/PaperDesk):** Review architecture, license/attribution, and UX of `boyden/PaperDesk` (a colleague's overlapping research tool with a much more refined, AI-powered PDF viewer and direct browser import).
+  - **Primary Goal 1 — Replace PDF Viewer:** Replace Commonplace's current basic `PdfReaderModal` / PDF.js wrapper with PaperDesk's full-featured, AI-powered PDF viewer (preserving Commonplace's in-place PDF save, `paper_pdfs` multi-PDF attachments, FTS5 annotation sync, and Native App Plan B).
+  - **Primary Goal 2 — Direct Browser Paper Import:** Upgrade our `extension/` plugin so users can **import a paper directly into the library from any browser tab** (resolving DOI / arXiv / PubMed / page metadata + attaching the PDF in one click, without routing through Inbox or switching to External Search in the app).
+  - **Secondary Goal:** Identify any additional complementary workflows from PaperDesk worth borrowing once we inspect the repo in detail.
 
 ### Discovery & Reading Workflow
 - **Paper & Topic Q&A Reading Assist (Hybrid In-App + `$0` Agent Handoff):** Add a lightweight **"Ask This Paper"** Q&A panel inside `PaperModal` / `PdfReaderModal` grounded in the paper's structured notes + locally extracted full PDF text (via PyMuPDF), plus a 1-click **"Ask This Topic"** shortcut on Topic cards (reusing existing topic-filtered `/api/ask`). Always paired with a `$0` **"Copy Paper/Topic Context for Agent"** button so quick 1–2 turn clarifications run inline via optional API/Ollama while deep multi-turn or repo/equation dives stay in desktop agent chat.
