@@ -8,13 +8,14 @@ interface Props {
   bounds: { width: number; height: number }
   onCopy: () => void
   onAddToNotes?: () => void
+  onAsk?: () => void
   onDismiss: () => void
 }
 
 const POPOVER_W = 300
 const POPOVER_H = 36
 
-export const SelectionPopover: React.FC<Props> = ({ selection, bounds, onCopy, onAddToNotes, onDismiss }) => {
+export const SelectionPopover: React.FC<Props> = ({ selection, bounds, onCopy, onAddToNotes, onAsk, onDismiss }) => {
   const { rect } = selection
   // Prefer above the selection (PDF.js puts its own Highlight button below/after it).
   let top = rect.y - POPOVER_H - 10
@@ -45,9 +46,12 @@ export const SelectionPopover: React.FC<Props> = ({ selection, bounds, onCopy, o
         </button>
       )}
       <button
-        disabled
-        className="px-2 py-1 rounded inline-flex items-center gap-1 text-stone-500 cursor-not-allowed"
-        title="Ask about this passage — coming with “Ask this paper”"
+        onClick={onAsk}
+        disabled={!onAsk}
+        className={`px-2 py-1 rounded inline-flex items-center gap-1 ${
+          onAsk ? 'hover:bg-stone-800 text-indigo-300 hover:text-indigo-200' : 'text-stone-500 cursor-not-allowed'
+        }`}
+        title="Open Ask this paper with this passage attached"
       >
         <Sparkles className="w-3 h-3" /> Ask
       </button>

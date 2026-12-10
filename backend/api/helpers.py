@@ -281,15 +281,35 @@ def export_csl_json(papers: list[sqlite3.Row | dict[str, Any]]) -> str:
 
 
 def extract_pdf_figures(pdf_path: Path, slug: str, max_figs: int = 2) -> list[str]:
-    """Extract up to max_figs meaningful raster figures from a PDF via PyMuPDF."""
+    """Extract up to max_figs composite figures (caption-anchored first, XObject raster fallback)."""
+    out_dir = IMAGES_DIR / slug
+    out_dir.mkdir(parents=True, exist_ok=True)
+    saved: list[str] = []
+
+    try:
+        from backend.pdf.figures import detect_figures_isolated
+
+        cat_dir = out_dir / "_detected"
+        detected = detect_figures_isolated(str(pdf_path), str(cat_dir))
+        if detected:
+            for idx, item in enumerate(detected[:max_figs], start=1):
+                src = cat_dir / item["image_filename"]
+                if src.is_file():
+                    dst = out_dir / f"fig{idx}.png"
+                    shutil.copy2(src, dst)
+                    saved.append(f"pdfs/images/{slug}/fig{idx}.png")
+            shutil.rmtree(cat_dir, ignore_errors=True)
+            if saved:
+                return saved
+        shutil.rmtree(cat_dir, ignore_errors=True)
+    except Exception:
+        pass
+
     try:
         import fitz  # PyMuPDF
     except ImportError:
         return []
 
-    out_dir = IMAGES_DIR / slug
-    out_dir.mkdir(parents=True, exist_ok=True)
-    saved: list[str] = []
     try:
         doc = fitz.open(str(pdf_path))
         candidates: list[tuple[int, int, bytes, str]] = []
@@ -477,32 +497,32 @@ def run_safe_backup(sync_pdfs_to_icloud: bool = True, keep_snapshots: int = 14) 
     return result
 
 
-async def synthesize_answer_optional(question: str, context_md: str, provider: str = "auto") -> dict[str, Any]:
-    """Optional LLM synthesis if the user configured an API key or Ollama; otherwise returns handoff mode."""
+def _resolve_ask_order(provider: str = "auto") -> tuple[list[str], dict[str, dict[str, str]]]:
     from dotenv import load_dotenv
     from backend.config import ROOT_DIR
 
     load_dotenv(ROOT_DIR / ".env", override=True)
-    gemini_key = os.environ.get("GEMINI_API_KEY", "").strip()
-    anthropic_key = os.environ.get("ANTHROPIC_API_KEY", "").strip()
-    openai_key = os.environ.get("OPENAI_API_KEY", "").strip()
-    ollama_url = os.environ.get("OLLAMA_URL", "").strip()
-    env_pref = os.environ.get("RF_ASK_PROVIDER", "").strip().lower()
-
-    available: list[str] = []
-    if anthropic_key:
-        available.append("anthropic")
-    if openai_key:
-        available.append("openai")
-    if gemini_key:
-        available.append("gemini")
-    if ollama_url:
-        available.append("ollama")
-
-    if not available:
-        return {"mode": "handoff", "answer": None, "provider": None}
-
+    cfg = {
+        "anthropic": {
+            "key": os.environ.get("ANTHROPIC_API_KEY", "").strip(),
+            "model": os.environ.get("RF_ANTHROPIC_MODEL", "claude-sonnet-5-5").strip() or "claude-sonnet-5-5",
+        },
+        "openai": {
+            "key": os.environ.get("OPENAI_API_KEY", "").strip(),
+            "model": os.environ.get("RF_OPENAI_MODEL", "gpt-6-luna").strip() or "gpt-6-luna",
+        },
+        "gemini": {
+            "key": os.environ.get("GEMINI_API_KEY", "").strip(),
+            "model": os.environ.get("RF_GEMINI_MODEL", "gemini-4-hydrogen").strip() or "gemini-4-hydrogen",
+        },
+        "ollama": {
+            "key": os.environ.get("OLLAMA_URL", "").strip(),
+            "model": os.environ.get("RF_OLLAMA_MODEL", "llama3.1").strip() or "llama3.1",
+        },
+    }
+    available = [name for name in ("anthropic", "openai", "gemini", "ollama") if cfg[name]["key"]]
     req_prov = (provider or "auto").strip().lower()
+    env_pref = os.environ.get("RF_ASK_PROVIDER", "").strip().lower()
     if req_prov != "auto":
         order = [req_prov] if req_prov in available else []
     else:
@@ -510,16 +530,44 @@ async def synthesize_answer_optional(question: str, context_md: str, provider: s
         if env_pref in order:
             order.remove(env_pref)
             order.insert(0, env_pref)
+    return order, cfg
 
+
+def get_ask_provider_status(provider: str = "auto") -> dict[str, Any]:
+    """Report which optional LLM provider would run (without exposing secrets)."""
+    order, cfg = _resolve_ask_order(provider)
     if not order:
-        return {"mode": "handoff", "answer": None, "provider": req_prov, "error": f"Provider '{req_prov}' is not configured in .env."}
+        return {"has_provider": False, "provider": None, "model": None}
+    top = order[0]
+    return {"has_provider": True, "provider": top, "model": cfg[top]["model"]}
 
-    system_prompt = (
+
+async def synthesize_answer_optional(
+    question: str,
+    context_md: str,
+    provider: str = "auto",
+    *,
+    system_prompt: str | None = None,
+    max_tokens: int = 1400,
+    cacheable_context: bool = False,
+) -> dict[str, Any]:
+    """Optional LLM synthesis if the user configured an API key or Ollama; otherwise returns handoff mode."""
+    order, cfg = _resolve_ask_order(provider)
+    req_prov = (provider or "auto").strip().lower()
+    if not order:
+        if req_prov != "auto" and any(cfg[n]["key"] for n in cfg):
+            return {"mode": "handoff", "answer": None, "provider": req_prov, "error": f"Provider '{req_prov}' is not configured in .env."}
+        return {"mode": "handoff", "answer": None, "provider": None}
+
+    sys_prompt = system_prompt or (
         "You are a technical medical-AI research librarian. Answer the user's question strictly using the provided "
         "retrieved papers and concepts from their personal library. Cite papers by their exact `[slug]` and bold key "
         "numbers. State gaps or contradictions honestly. Keep it concise and dense (NeurIPS/MICCAI level)."
     )
-    user_prompt = f"Question: {question}\n\nRetrieved Library Context:\n{context_md}"
+    if cacheable_context:
+        user_prompt = f"Context:\n{context_md}\n\nQuestion: {question}"
+    else:
+        user_prompt = f"Question: {question}\n\nRetrieved Library Context:\n{context_md}"
 
     def _err_msg(resp: httpx.Response) -> str:
         try:
@@ -538,8 +586,21 @@ async def synthesize_answer_optional(question: str, context_md: str, provider: s
     async with httpx.AsyncClient(timeout=60.0) as client:
         for chosen in order:
             try:
-                if chosen == "anthropic" and anthropic_key:
-                    model = os.environ.get("RF_ANTHROPIC_MODEL", "claude-sonnet-5-5").strip() or "claude-sonnet-5-5"
+                if chosen == "anthropic" and cfg["anthropic"]["key"]:
+                    anthropic_key = cfg["anthropic"]["key"]
+                    model = cfg["anthropic"]["model"]
+                    if cacheable_context:
+                        anth_messages = [
+                            {
+                                "role": "user",
+                                "content": [
+                                    {"type": "text", "text": context_md, "cache_control": {"type": "ephemeral"}},
+                                    {"type": "text", "text": f"Question: {question}"},
+                                ],
+                            }
+                        ]
+                    else:
+                        anth_messages = [{"role": "user", "content": user_prompt}]
                     r = await client.post(
                         "https://api.anthropic.com/v1/messages",
                         headers={
@@ -549,9 +610,9 @@ async def synthesize_answer_optional(question: str, context_md: str, provider: s
                         },
                         json={
                             "model": model,
-                            "max_tokens": 1400,
-                            "system": system_prompt,
-                            "messages": [{"role": "user", "content": user_prompt}],
+                            "max_tokens": max_tokens,
+                            "system": sys_prompt,
+                            "messages": anth_messages,
                         },
                     )
                     if r.status_code >= 400:
@@ -560,15 +621,17 @@ async def synthesize_answer_optional(question: str, context_md: str, provider: s
                     text = r.json()["content"][0]["text"]
                     return {"mode": "synthesized", "answer": text, "provider": f"anthropic ({model})"}
 
-                if chosen == "openai" and openai_key:
-                    model = os.environ.get("RF_OPENAI_MODEL", "gpt-6-luna").strip() or "gpt-6-luna"
+                if chosen == "openai" and cfg["openai"]["key"]:
+                    openai_key = cfg["openai"]["key"]
+                    model = cfg["openai"]["model"]
                     r = await client.post(
                         "https://api.openai.com/v1/chat/completions",
                         headers={"Authorization": f"Bearer {openai_key}"},
                         json={
                             "model": model,
+                            "max_completion_tokens": max_tokens,
                             "messages": [
-                                {"role": "system", "content": system_prompt},
+                                {"role": "system", "content": sys_prompt},
                                 {"role": "user", "content": user_prompt},
                             ],
                         },
@@ -579,8 +642,9 @@ async def synthesize_answer_optional(question: str, context_md: str, provider: s
                     text = r.json()["choices"][0]["message"]["content"]
                     return {"mode": "synthesized", "answer": text, "provider": f"openai ({model})"}
 
-                if chosen == "gemini" and gemini_key:
-                    primary = os.environ.get("RF_GEMINI_MODEL", "gemini-4-hydrogen").strip() or "gemini-4-hydrogen"
+                if chosen == "gemini" and cfg["gemini"]["key"]:
+                    gemini_key = cfg["gemini"]["key"]
+                    primary = cfg["gemini"]["model"]
                     candidates = [primary] + (["gemini-3.8-flash"] if primary != "gemini-3.8-flash" else [])
                     last_err = ""
                     for model in candidates:
@@ -588,8 +652,9 @@ async def synthesize_answer_optional(question: str, context_md: str, provider: s
                             f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
                             headers={"x-goog-api-key": gemini_key, "Content-Type": "application/json"},
                             json={
-                                "systemInstruction": {"parts": [{"text": system_prompt}]},
+                                "systemInstruction": {"parts": [{"text": sys_prompt}]},
                                 "contents": [{"parts": [{"text": user_prompt}]}],
+                                "generationConfig": {"maxOutputTokens": max_tokens},
                             },
                         )
                         if r.status_code >= 400:
@@ -603,19 +668,21 @@ async def synthesize_answer_optional(question: str, context_md: str, provider: s
                         errors.append(last_err)
                         continue
 
-                if chosen == "ollama" and ollama_url:
-                    model = os.environ.get("RF_OLLAMA_MODEL", "llama3.1").strip() or "llama3.1"
-                    r = await client.post(
-                        f"{ollama_url.rstrip('/')}/api/chat",
-                        json={
-                            "model": model,
-                            "stream": False,
-                            "messages": [
-                                {"role": "system", "content": system_prompt},
-                                {"role": "user", "content": user_prompt},
-                            ],
-                        },
-                    )
+                if chosen == "ollama" and cfg["ollama"]["key"]:
+                    ollama_url = cfg["ollama"]["key"]
+                    model = cfg["ollama"]["model"]
+                    payload: dict[str, Any] = {
+                        "model": model,
+                        "stream": False,
+                        "messages": [
+                            {"role": "system", "content": sys_prompt},
+                            {"role": "user", "content": user_prompt},
+                        ],
+                    }
+                    num_ctx_raw = os.environ.get("RF_OLLAMA_NUM_CTX", "").strip()
+                    if num_ctx_raw.isdigit() and int(num_ctx_raw) > 0:
+                        payload["options"] = {"num_ctx": int(num_ctx_raw)}
+                    r = await client.post(f"{ollama_url.rstrip('/')}/api/chat", json=payload)
                     if r.status_code >= 400:
                         errors.append(f"ollama ({model}): {_err_msg(r)}")
                         continue

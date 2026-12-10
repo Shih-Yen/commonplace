@@ -455,6 +455,48 @@ def cmd_lab_pivots(args: argparse.Namespace) -> None:
     print(json.dumps({"days": args.days, "total": len(pivots), "pivots": pivots}, indent=2))
 
 
+def cmd_refigure(args: argparse.Namespace) -> None:
+    """Re-run caption-anchored figure detection on existing library PDFs."""
+    from backend.api.helpers import extract_pdf_figures
+    from backend.config import ROOT_DIR
+    from backend.pdf.catalog import sync_pdf_figures
+
+    conn = init_db()
+    try:
+        if args.slug:
+            papers = conn.execute("SELECT id, slug FROM papers WHERE slug = ?", (args.slug,)).fetchall()
+        elif args.all:
+            papers = conn.execute(
+                "SELECT DISTINCT p.id, p.slug FROM papers p JOIN paper_pdfs pp ON pp.paper_id = p.id ORDER BY p.id ASC"
+            ).fetchall()
+        else:
+            print("Pass --slug <slug> or --all", file=sys.stderr)
+            sys.exit(2)
+
+        updated = 0
+        for p in papers:
+            prows = conn.execute(
+                "SELECT id, file_path, is_primary FROM paper_pdfs WHERE paper_id = ? ORDER BY is_primary DESC, id ASC",
+                (p["id"],),
+            ).fetchall()
+            for pr in prows:
+                fpath = ROOT_DIR / pr["file_path"]
+                if not fpath.is_file():
+                    continue
+                sync_pdf_figures(conn, pdf_id=pr["id"], slug=p["slug"], pdf_path=fpath, refresh=True)
+                if pr["is_primary"]:
+                    figs = extract_pdf_figures(fpath, p["slug"], max_figs=2)
+                    conn.execute(
+                        "UPDATE papers SET figures_json = ?, updated_at = datetime('now') WHERE id = ?",
+                        (json.dumps(figs), p["id"]),
+                    )
+                    conn.commit()
+                updated += 1
+        print(json.dumps({"ok": True, "pdfs_processed": updated}))
+    finally:
+        conn.close()
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(prog="rf", description="Commonplace CLI")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -580,6 +622,11 @@ def main() -> None:
     lpv = sub.add_parser("lab-pivots", help="Detect strategic topic pivots among pinned PIs/Labs")
     lpv.add_argument("--days", type=int, default=90)
     lpv.set_defaults(func=cmd_lab_pivots)
+
+    rfg = sub.add_parser("refigure", help="Re-run caption-anchored figure detection on existing library PDFs")
+    rfg.add_argument("--slug", default="", help="Target a single paper slug")
+    rfg.add_argument("--all", action="store_true", help="Re-analyze all library PDFs")
+    rfg.set_defaults(func=cmd_refigure)
 
     args = ap.parse_args()
     args.func(args)

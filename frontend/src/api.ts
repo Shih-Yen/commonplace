@@ -64,6 +64,34 @@ export const api = {
     `/api/papers/${encodeURIComponent(slug)}/pdfs/${pdfId}/download`,
   syncPaperPdfAnnotations: (slug: string, pdfId: number) =>
     req<any>(`/api/papers/${encodeURIComponent(slug)}/pdfs/${pdfId}/sync-annotations`, { method: 'POST' }),
+  paperPdfFigures: (slug: string, pdfId: number, refresh = false) =>
+    req<any>(`/api/papers/${encodeURIComponent(slug)}/pdfs/${pdfId}/figures${refresh ? '?refresh=1' : ''}`),
+  paperPdfReferences: (slug: string, pdfId: number, refresh = false) =>
+    req<any>(`/api/papers/${encodeURIComponent(slug)}/pdfs/${pdfId}/references${refresh ? '?refresh=1' : ''}`),
+  askStatus: () => req<any>('/api/ask/status'),
+  askPaper: (
+    slug: string,
+    body: {
+      question: string
+      pdf_id?: number
+      pages?: [number, number] | null
+      selection?: { page: number; text: string } | null
+      figure?: { label: string; caption?: string; page?: number } | null
+      notes_only?: boolean
+      provider?: string
+      mode?: 'auto' | 'handoff'
+    },
+  ) => req<any>(`/api/papers/${encodeURIComponent(slug)}/ask`, { method: 'POST', body: JSON.stringify(body) }),
+  extResolve: (body: { page: any; ids: any; pdf_candidates?: string[] }) =>
+    req<any>('/api/ext/v1/resolve', { method: 'POST', body: JSON.stringify(body) }),
+  extImport: (body: {
+    request_id: string
+    metadata: any
+    topic_slugs?: string[]
+    queue_deep_read?: boolean
+    source_url?: string
+    source_channel?: string
+  }) => req<any>('/api/ext/v1/import', { method: 'POST', body: JSON.stringify(body) }),
 
   ask: (question: string, filters: Record<string, any> = {}, top_k = 12) =>
     req<any>('/api/ask', { method: 'POST', body: JSON.stringify({ question, filters, top_k }) }),

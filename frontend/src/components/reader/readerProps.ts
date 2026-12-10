@@ -13,6 +13,8 @@ export interface ReaderProps {
    * Optional: without it, the reader hides its "Add to Notes" actions.
    */
   onAppendNotes?: (block: string) => Promise<void>
+  /** Open another library paper from References / CitationCard (optional). */
+  onOpenPaper?: (slug: string) => void
 }
 
 export interface ReaderSwitchProps {

@@ -1140,6 +1140,10 @@ export const PaperModal: React.FC<Props> = ({ slug, onClose, onOpenPaper, onOpen
             onUpdated?.()
           }}
           onAppendNotes={appendBlockToNotes}
+          onOpenPaper={(citedSlug) => {
+            setReaderPdfId(null)
+            onOpenPaper(citedSlug)
+          }}
         />
       )}
     </div>
