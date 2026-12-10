@@ -1,6 +1,7 @@
 /**
  * Commonplace — Lightweight Bridge Content Script.
- * Runs ONLY on http://127.0.0.1:8765/* and http://localhost:8765/*.
+ * Runs ONLY on the local Commonplace server: http://127.0.0.1:8765/* and http://localhost:8765/*
+ * (plus :8766 for the isolated test server, see scripts/test-server.sh).
  * Announces extension presence to the React app and relays arm/capture messages.
  */
 (function () {

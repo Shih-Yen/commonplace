@@ -111,6 +111,20 @@
       }
       .status.ok { background: #ecfdf5; border: 1px solid #a7f3d0; color: #065f46; }
       .status.err { background: #fff1f2; border: 1px solid #fecdd3; color: #9f1239; }
+      .srv summary {
+        cursor: pointer;
+        font-size: 11px;
+        color: #78716c;
+      }
+      .srv input {
+        flex: 1;
+        min-width: 0;
+        padding: 5px 7px;
+        border: 1px solid #d6d3d1;
+        border-radius: 6px;
+        font-size: 11px;
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      }
       .cand-btn {
         text-align: left;
         font-weight: 500;
@@ -163,6 +177,15 @@
         <input id="autoCloseChk" type="checkbox" checked style="margin: 0;" />
         <span>Auto-close side window &amp; refocus Commonplace after catch</span>
       </label>
+
+      <details class="srv">
+        <summary>Server: <span id="srvBaseLabel">127.0.0.1:8765</span></summary>
+        <div class="row" style="margin-top: 6px;">
+          <input id="srvInput" type="text" spellcheck="false" autocomplete="off" placeholder="http://127.0.0.1:8765" />
+          <button id="srvSaveBtn" class="subtle">Save</button>
+        </div>
+        <div class="muted">Loopback only. Use :8766 for the isolated test server.</div>
+      </details>
     </div>
 
     <script src="popup.js"></script>

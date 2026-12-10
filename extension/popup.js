@@ -1,5 +1,12 @@
 const ext = globalThis.browser || globalThis.chrome;
-const API_BASE = 'http://127.0.0.1:8765';
+const DEFAULT_API_BASE = 'http://127.0.0.1:8765';
+// Loopback-only, same rule as background.js: PDFs and requests never leave this machine.
+const API_BASE_RE = /^http:\/\/(127\.0\.0\.1|localhost):\d{1,5}$/;
+let API_BASE = DEFAULT_API_BASE;
+
+function cleanApiBase(value) {
+  return typeof value === 'string' ? value.trim().replace(/\/+$/, '') : '';
+}
 
 const srvDot = document.getElementById('srvDot');
 const srvText = document.getElementById('srvText');
@@ -14,6 +21,9 @@ const statusBox = document.getElementById('statusBox');
 const candBox = document.getElementById('candBox');
 const candList = document.getElementById('candList');
 const autoCloseChk = document.getElementById('autoCloseChk');
+const srvInput = document.getElementById('srvInput');
+const srvSaveBtn = document.getElementById('srvSaveBtn');
+const srvBaseLabel = document.getElementById('srvBaseLabel');
 
 let activeTab = null;
 let currentArm = null;
@@ -29,8 +39,21 @@ function hideCandidates() {
   candList.innerHTML = '';
 }
 
-async function init() {
-  // Check local server health
+async function loadApiBase() {
+  try {
+    const res = await ext.storage.local.get('rfApiBase');
+    const v = cleanApiBase(res && res.rfApiBase);
+    API_BASE = API_BASE_RE.test(v) ? v : DEFAULT_API_BASE;
+  } catch {
+    API_BASE = DEFAULT_API_BASE;
+  }
+  srvInput.value = API_BASE;
+  srvBaseLabel.textContent = API_BASE.replace(/^http:\/\//, '');
+}
+
+async function checkServer() {
+  srvDot.className = 'dot';
+  srvText.textContent = 'Checking...';
   try {
     const r = await fetch(`${API_BASE}/api/stats`);
     if (r.ok) {
@@ -44,6 +67,11 @@ async function init() {
     srvDot.className = 'dot err';
     srvText.textContent = 'Server offline';
   }
+}
+
+async function init() {
+  await loadApiBase();
+  await checkServer();
 
   // Current active tab
   const tabs = await ext.tabs.query({ active: true, currentWindow: true });
@@ -65,6 +93,20 @@ async function init() {
     autoCloseChk.checked = true;
   }
 }
+
+srvSaveBtn.addEventListener('click', async () => {
+  const v = cleanApiBase(srvInput.value) || DEFAULT_API_BASE;
+  if (!API_BASE_RE.test(v)) {
+    showStatus('Server must be http://127.0.0.1:<port> or http://localhost:<port>.', true);
+    return;
+  }
+  try {
+    await ext.storage.local.set({ rfApiBase: v });
+  } catch {}
+  await loadApiBase();
+  await checkServer();
+  showStatus(`Using Commonplace server ${API_BASE}.`);
+});
 
 autoCloseChk.addEventListener('change', async () => {
   try {

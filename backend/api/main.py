@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import mimetypes
+import os
 import re
 import time
 from pathlib import Path
@@ -30,6 +31,7 @@ from backend.api.helpers import (
     run_safe_backup,
     synthesize_answer_optional,
 )
+from backend.api.security import LocalOnlyMiddleware
 from backend.config import DB_PATH, IMAGES_DIR, PDF_DIR, ROOT_DIR
 from backend.db.concepts import (
     compute_merge_suggestions,
@@ -54,6 +56,10 @@ from backend.migrate.import_vault import export_yaml_configs
 load_dotenv(ROOT_DIR / ".env")
 
 app = FastAPI(title="Commonplace", version="1.0.0")
+# Order matters: Starlette wraps each added middleware around the previous ones, so
+# LocalOnlyMiddleware (Host/Origin guard, backend/api/security.py) is added first and
+# CORSMiddleware stays outermost; 403s from the guard still carry CORS headers.
+app.add_middleware(LocalOnlyMiddleware)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost:5173", "http://127.0.0.1:5173", "http://localhost:8765", "http://127.0.0.1:8765"],
@@ -71,6 +77,18 @@ app.mount("/pdfs", StaticFiles(directory=str(PDF_DIR)), name="pdfs")
 def _startup() -> None:
     conn = init_db()
     conn.close()
+
+
+@app.get("/api/health")
+def health() -> dict[str, Any]:
+    """Identify which checkout and database this server instance is using."""
+    return {
+        "app": app.title,
+        "version": app.version,
+        "db_path": str(Path(DB_PATH).resolve()),
+        "root_dir": str(Path(ROOT_DIR).resolve()),
+        "pid": os.getpid(),
+    }
 
 
 # ---- Request Schemas ----

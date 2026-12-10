@@ -12,6 +12,8 @@
   "host_permissions": [
     "http://127.0.0.1:8765/*",
     "http://localhost:8765/*",
+    "http://127.0.0.1:8766/*",
+    "http://localhost:8766/*",
     "https://*/*",
     "http://*/*"
   ],
@@ -22,7 +24,9 @@
     {
       "matches": [
         "http://127.0.0.1:8765/*",
-        "http://localhost:8765/*"
+        "http://localhost:8765/*",
+        "http://127.0.0.1:8766/*",
+        "http://localhost:8766/*"
       ],
       "js": [
         "rf-bridge.js"

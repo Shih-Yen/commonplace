@@ -1,0 +1,4 @@
+# Development / test-only dependencies (not needed to run Commonplace).
+# Install on top of requirements.txt:
+#   .venv/bin/python -m pip install -r backend/requirements-dev.txt
+pytest>=8,<9

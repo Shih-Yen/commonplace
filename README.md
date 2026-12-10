@@ -188,8 +188,31 @@ commonplace/
 │   ├── USER_GUIDE.md              # Tab-by-tab feature handbook for human readers
 │   ├── SCHEMAS.md                 # Exact JSON contracts for agent/script integration
 │   └── ROADMAP.md                 # Implemented milestones, mid-term plans & versioning policy
-└── scripts/                       # setup.sh, install-service.sh, backup.sh, launchd/systemd templates
+├── tests/                         # Offline pytest suite (temp data dir, no network, no model download)
+└── scripts/                       # setup.sh, install-service.sh, backup.sh, test-server.sh, launchd/systemd templates
 ```
+
+### Development & Tests
+
+The local API only accepts requests addressed to `127.0.0.1`/`localhost`, and only accepts writes from its own page, the Vite dev server or a browser-extension origin. Other websites get `403`. Requests without an `Origin` header (curl, `./rf`, agent automations) are unaffected.
+
+Run the tests (offline, against a throwaway temp directory):
+
+```bash
+.venv/bin/python -m pip install -r backend/requirements-dev.txt
+```
+
+```bash
+.venv/bin/python -m pytest
+```
+
+To try risky changes without touching your live library, work in a separate git worktree and start an isolated server on port 8766. It snapshots your database, clones `pdfs/` copy-on-write and refuses to run from the main checkout or on port 8765:
+
+```bash
+scripts/test-server.sh
+```
+
+Details: [`docs/plans/paperdesk-overhaul.md`](docs/plans/paperdesk-overhaul.md) §6.
 
 ---
 
