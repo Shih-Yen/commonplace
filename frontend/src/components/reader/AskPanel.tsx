@@ -18,6 +18,14 @@ interface Props {
   onAppendNotes?: (block: string) => Promise<void>
 }
 
+const PROVIDER_LS_KEY = 'rf-ask-provider'
+const PROVIDER_NAMES: Record<string, string> = {
+  openai: 'OpenAI',
+  anthropic: 'Anthropic',
+  gemini: 'Gemini',
+  ollama: 'Ollama',
+}
+
 export const AskPanel: React.FC<Props> = ({
   paperSlug,
   pdfId,
@@ -31,14 +39,51 @@ export const AskPanel: React.FC<Props> = ({
   const [pageStart, setPageStart] = useState(Math.max(1, currentPage - 2))
   const [pageEnd, setPageEnd] = useState(Math.max(1, currentPage + 2))
   const [askStatus, setAskStatus] = useState<AskStatus | null>(null)
+  const [providerChoice, setProviderChoice] = useState<string>(() => {
+    try {
+      return localStorage.getItem(PROVIDER_LS_KEY) || 'auto'
+    } catch {
+      return 'auto'
+    }
+  })
   const [loading, setLoading] = useState(false)
   const [result, setResult] = useState<PaperAskResponse | null>(null)
   const [copiedPrompt, setCopiedPrompt] = useState(false)
   const [savedNote, setSavedNote] = useState(false)
 
   useEffect(() => {
-    api.askStatus().then(setAskStatus).catch(() => {})
+    api
+      .askStatus()
+      .then((st: AskStatus) => {
+        setAskStatus(st)
+        setProviderChoice((curr) => {
+          if (curr === 'auto' || curr === 'handoff') return curr
+          const ok = st.providers?.some((p) => p.id === curr && p.configured)
+          return ok ? curr : 'auto'
+        })
+      })
+      .catch(() => {})
   }, [])
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(PROVIDER_LS_KEY, providerChoice)
+    } catch {}
+  }, [providerChoice])
+
+  const configuredProviders = (askStatus?.providers || []).filter((p) => p.configured)
+  const unconfiguredProviders = (askStatus?.providers || []).filter((p) => !p.configured)
+
+  const effectiveProvider = (() => {
+    if (providerChoice === 'handoff') return null
+    if (providerChoice === 'auto') {
+      return askStatus?.has_provider && askStatus.provider
+        ? { id: askStatus.provider, model: askStatus.model || '' }
+        : null
+    }
+    const found = configuredProviders.find((p) => p.id === providerChoice)
+    return found ? { id: found.id, model: found.model } : null
+  })()
 
   useEffect(() => {
     setResult(null)
@@ -78,7 +123,8 @@ export const AskPanel: React.FC<Props> = ({
         pages: activeScope === 'range' ? range : null,
         selection: focusContext?.selection ?? null,
         figure: focusContext?.figure ?? null,
-        mode: opts?.handoffOnly ? 'handoff' : 'auto',
+        provider: providerChoice === 'handoff' ? 'auto' : providerChoice,
+        mode: opts?.handoffOnly || providerChoice === 'handoff' ? 'handoff' : 'auto',
       })
       setResult(res)
     } finally {
@@ -191,19 +237,51 @@ export const AskPanel: React.FC<Props> = ({
         className="w-full rounded-lg bg-stone-900 border border-stone-800 p-2 text-xs text-stone-100 placeholder:text-stone-500 focus:outline-none focus:border-indigo-500 resize-y"
       />
 
-      {/* Privacy / provider disclosure */}
-      <div className="text-[10px] text-stone-400">
-        {askStatus?.has_provider ? (
-          <span>
-            Sends {scope === 'notes' ? 'paper notes' : scope === 'range' ? `pages ${pageStart}–${pageEnd}` : 'full PDF'} to{' '}
-            <strong className="text-stone-300">
-              {askStatus.provider} ({askStatus.model})
-            </strong>{' '}
-            on click.
-          </span>
-        ) : (
-          <span>$0 local handoff mode (no remote API key configured in .env).</span>
-        )}
+      {/* LLM provider selector + privacy disclosure */}
+      <div className="space-y-1">
+        <div className="flex items-center gap-2">
+          <label htmlFor="rf-ask-provider" className="text-[11px] text-stone-400 shrink-0">
+            Model
+          </label>
+          <select
+            id="rf-ask-provider"
+            aria-label="LLM provider"
+            value={providerChoice}
+            onChange={(e) => setProviderChoice(e.target.value)}
+            className="flex-1 min-w-0 rounded-md bg-stone-900 border border-stone-800 px-2 py-1 text-[11px] text-stone-200 focus:outline-none focus:border-indigo-500"
+          >
+            <option value="auto">
+              {askStatus?.has_provider && askStatus.provider
+                ? `Auto — ${PROVIDER_NAMES[askStatus.provider] || askStatus.provider} (${askStatus.model})`
+                : 'Auto — $0 Local Handoff'}
+            </option>
+            {configuredProviders.map((p) => (
+              <option key={p.id} value={p.id}>
+                {PROVIDER_NAMES[p.id] || p.id} ({p.model})
+              </option>
+            ))}
+            <option value="handoff">$0 Local Handoff (no API call)</option>
+            {unconfiguredProviders.map((p) => (
+              <option key={p.id} value={p.id} disabled>
+                {PROVIDER_NAMES[p.id] || p.id} — add key in .env
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div className="text-[10px] text-stone-400">
+          {effectiveProvider ? (
+            <span>
+              Sends {scope === 'notes' ? 'paper notes' : scope === 'range' ? `pages ${pageStart}–${pageEnd}` : 'full PDF'} to{' '}
+              <strong className="text-stone-300">
+                {effectiveProvider.id} ({effectiveProvider.model})
+              </strong>{' '}
+              on click.
+            </span>
+          ) : (
+            <span>$0 local handoff mode — no remote API call.</span>
+          )}
+        </div>
       </div>
 
       {/* Action buttons */}
@@ -214,7 +292,7 @@ export const AskPanel: React.FC<Props> = ({
           className="flex-1 py-1.5 px-3 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 text-white font-medium inline-flex items-center justify-center gap-1.5"
         >
           {loading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
-          {askStatus?.has_provider ? 'Ask' : 'Prepare $0 Prompt'}
+          {effectiveProvider ? 'Ask' : 'Prepare $0 Prompt'}
         </button>
         <button
           onClick={() => copyHandoff()}

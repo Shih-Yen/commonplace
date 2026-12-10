@@ -534,12 +534,25 @@ def _resolve_ask_order(provider: str = "auto") -> tuple[list[str], dict[str, dic
 
 
 def get_ask_provider_status(provider: str = "auto") -> dict[str, Any]:
-    """Report which optional LLM provider would run (without exposing secrets)."""
+    """Report which optional LLM provider would run and all provider options (without exposing secrets)."""
     order, cfg = _resolve_ask_order(provider)
+    auto_order, _ = _resolve_ask_order("auto")
+    all_names: list[str] = list(auto_order)
+    for name in ("openai", "anthropic", "gemini", "ollama"):
+        if name not in all_names:
+            all_names.append(name)
+    providers = [
+        {
+            "id": name,
+            "model": cfg[name]["model"],
+            "configured": bool(cfg[name]["key"]),
+        }
+        for name in all_names
+    ]
     if not order:
-        return {"has_provider": False, "provider": None, "model": None}
+        return {"has_provider": False, "provider": None, "model": None, "providers": providers}
     top = order[0]
-    return {"has_provider": True, "provider": top, "model": cfg[top]["model"]}
+    return {"has_provider": True, "provider": top, "model": cfg[top]["model"], "providers": providers}
 
 
 async def synthesize_answer_optional(

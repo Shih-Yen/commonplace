@@ -96,10 +96,17 @@ export interface PdfReferenceItem {
   paper_title?: string | null
 }
 
+export interface AskProviderOption {
+  id: string
+  model: string
+  configured: boolean
+}
+
 export interface AskStatus {
   has_provider: boolean
   provider: string | null
   model: string | null
+  providers?: AskProviderOption[]
 }
 
 export interface PaperAskResponse {
