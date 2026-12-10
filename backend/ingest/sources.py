@@ -319,6 +319,35 @@ def lookup_metadata(identifier: str) -> dict[str, Any] | None:
         if data and data.get("display_name"):
             return _oa_work_to_candidate(data, route="lookup-doi")
 
+    # Extract PMCID / PMID via OpenAlex external ID lookup
+    pmc_m = re.search(r"(?:pmc/articles/|pmcid[:\s]*)?(PMC\d{4,10})\b", s, re.I)
+    if pmc_m:
+        pmcid = pmc_m.group(1).upper()
+        q = {}
+        if OA_MAILTO:
+            q["mailto"] = OA_MAILTO
+        if OA_API_KEY:
+            q["api_key"] = OA_API_KEY
+        qs = ("?" + urllib.parse.urlencode(q)) if q else ""
+        data = _http_get_json(f"https://api.openalex.org/works/pmcid:{pmcid}{qs}")
+        if data and data.get("display_name"):
+            return _oa_work_to_candidate(data, route="lookup-pmcid")
+
+    pmid_m = re.search(r"(?:pubmed\.ncbi\.nlm\.nih\.gov/|pmid[:\s]*)(\d{4,10})\b", s, re.I)
+    if not pmid_m and s.isdigit() and 4 <= len(s) <= 10:
+        pmid_m = re.match(r"^(\d{4,10})$", s)
+    if pmid_m:
+        pmid = pmid_m.group(1)
+        q = {}
+        if OA_MAILTO:
+            q["mailto"] = OA_MAILTO
+        if OA_API_KEY:
+            q["api_key"] = OA_API_KEY
+        qs = ("?" + urllib.parse.urlencode(q)) if q else ""
+        data = _http_get_json(f"https://api.openalex.org/works/pmid:{pmid}{qs}")
+        if data and data.get("display_name"):
+            return _oa_work_to_candidate(data, route="lookup-pmid")
+
     # Fallback: OpenAlex title search
     q = {"search": s[:200], "per-page": "3", "select": OA_SELECT}
     if OA_MAILTO:

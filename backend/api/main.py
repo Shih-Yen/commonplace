@@ -35,6 +35,7 @@ from backend.api.helpers import (
     synthesize_answer_optional,
 )
 from backend.api.security import LocalOnlyMiddleware
+from backend.api.routes_ext import router as ext_router
 from backend.config import DB_PATH, IMAGES_DIR, PDF_DIR, ROOT_DIR
 from backend.db.concepts import (
     compute_merge_suggestions,
@@ -46,13 +47,16 @@ from backend.db.embeddings import embed_single_concept, embed_single_paper, embe
 from backend.db.schema import get_conn, init_db, sync_concept_fts, sync_paper_fts, sync_survey_fts
 from backend.db.search import search_concepts, search_papers
 from backend.ingest.external_search import search_external_literature
+from backend.ingest.import_prep import load_tracked_researchers, prepare_import_item
 from backend.ingest.lab_discovery import (
     add_researcher_by_name,
     detect_lab_pivots,
     discover_and_store_topic_labs,
     fetch_researcher_recent_works,
 )
-from backend.ingest.provenance import assess_paper_confidence, classify_venue_tier
+from backend.ingest.page_meta import sanitize_source_url
+from backend.ingest.pdf_identify import identify_pdf
+from backend.ingest.provenance import classify_venue_tier
 from backend.ingest.writer import _extract_cited_paper_slugs, save_survey, upsert_papers_batch
 from backend.migrate.import_vault import export_yaml_configs
 
@@ -1018,8 +1022,15 @@ async def upload_paper_pdf(
     replace_pdf_id: int | None = Form(default=None),
     skip_figures: bool = Form(default=False),
     expected_sha256: str = Form(default=""),
+    source_url: str = Form(default=""),
 ) -> Any:
     """Upload or replace a PDF for a paper (primary stays at pdfs/<slug>.pdf; supplements under pdfs/attachments/<slug>/)."""
+    try:
+        max_mb = max(1, int(os.environ.get("RF_MAX_PDF_MB", "200")))
+    except ValueError:
+        max_mb = 200
+    max_bytes = max_mb * 1024 * 1024
+
     conn = get_conn()
     try:
         row = conn.execute("SELECT id, pdf_path, deep_read_status FROM papers WHERE slug = ?", (slug,)).fetchone()
@@ -1027,16 +1038,19 @@ async def upload_paper_pdf(
             raise HTTPException(404, "Paper not found")
         pid = row["id"]
         content = await file.read()
+        if len(content) > max_bytes:
+            raise HTTPException(413, f"Uploaded PDF exceeds RF_MAX_PDF_MB ({max_mb} MB)")
         if not content.startswith(b"%PDF"):
             raise HTTPException(400, "Uploaded file is not a valid PDF")
 
+        clean_source_url = sanitize_source_url(source_url)
         PDF_DIR.mkdir(parents=True, exist_ok=True)
         orig_name = file.filename or f"{slug}.pdf"
 
         # Case 1: Replacing an existing PDF row by ID (also used by in-app PDF.js Save to Library)
         if replace_pdf_id is not None:
             erow = conn.execute(
-                "SELECT id, file_path, is_primary, label FROM paper_pdfs WHERE id = ? AND paper_id = ?",
+                "SELECT id, file_path, is_primary, label, source_url FROM paper_pdfs WHERE id = ? AND paper_id = ?",
                 (replace_pdf_id, pid),
             ).fetchone()
             if not erow:
@@ -1062,14 +1076,15 @@ async def upload_paper_pdf(
             anns = extract_pdf_annotations(dest)
             ann_text = "\n".join(f"{a['quote']} {a['note']}".strip() for a in anns)
             new_label = label.strip() or erow["label"]
+            kept_source_url = clean_source_url or (erow["source_url"] or "")
             conn.execute(
                 """
                 UPDATE paper_pdfs
                 SET label = ?, orig_filename = ?, size_bytes = ?, annotations_json = ?, annotations_text = ?,
-                    content_sha256 = ?
+                    content_sha256 = ?, source_url = ?
                 WHERE id = ?
                 """,
-                (new_label, orig_name, len(content), json.dumps(anns), ann_text, new_sha, replace_pdf_id),
+                (new_label, orig_name, len(content), json.dumps(anns), ann_text, new_sha, kept_source_url, replace_pdf_id),
             )
             figs: list[str] = []
             if erow["is_primary"] and not skip_figures:
@@ -1131,10 +1146,21 @@ async def upload_paper_pdf(
         cur = conn.execute(
             """
             INSERT INTO paper_pdfs (paper_id, label, file_path, orig_filename, size_bytes, is_primary, annotations_json,
-                                    annotations_text, content_sha256)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                    annotations_text, content_sha256, source_url)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
-            (pid, chosen_label, rel_path, orig_name, len(content), is_primary, json.dumps(anns), ann_text, new_sha),
+            (
+                pid,
+                chosen_label,
+                rel_path,
+                orig_name,
+                len(content),
+                is_primary,
+                json.dumps(anns),
+                ann_text,
+                new_sha,
+                clean_source_url,
+            ),
         )
         new_id = cur.lastrowid
 
@@ -1382,28 +1408,14 @@ async def auto_attach_pdf(
     if not content.startswith(b"%PDF"):
         raise HTTPException(400, "Uploaded file is not a valid PDF")
 
-    page1_text = ""
-    meta_title = ""
-    try:
-        import fitz
-
-        doc = fitz.open(stream=content, filetype="pdf")
-        if len(doc) > 0:
-            page1_text = doc[0].get_text("text")[:4000]
-            meta_title = ((doc.metadata or {}).get("title") or "").strip()
-        doc.close()
-    except Exception:
-        pass
-
-    blob = f"{source_url}\n{page1_text}"
+    ident = identify_pdf(content, source_url=source_url)
     conn = get_conn()
     try:
         matched_row = None
         match_method = ""
 
         # 1. Exact DOI match
-        for m in re.finditer(r"\b(10\.\d{4,9}/[^\s\"'<>)\]]+)", blob):
-            doi = m.group(1).rstrip(".,;:")
+        for doi in ident["dois"]:
             r = conn.execute(
                 "SELECT id, slug, title FROM papers WHERE lower(doi) = lower(?) AND doi != '' LIMIT 1",
                 (doi,),
@@ -1415,8 +1427,7 @@ async def auto_attach_pdf(
 
         # 2. Exact arXiv ID match
         if not matched_row:
-            for m in re.finditer(r"(?:arxiv[:\s/]+|abs/|pdf/)(\d{4}\.\d{4,5})", blob, re.I):
-                aid = m.group(1)
+            for aid in ident["arxiv_ids"]:
                 r = conn.execute(
                     "SELECT id, slug, title FROM papers WHERE lower(arxiv_id) LIKE ? AND arxiv_id != '' LIMIT 1",
                     (f"{aid.lower()}%",),
@@ -1429,10 +1440,7 @@ async def auto_attach_pdf(
         # 3. Title fuzzy match from PDF metadata or Page 1 opening lines
         candidates: list[dict[str, Any]] = []
         if not matched_row:
-            first_lines = " ".join(
-                ln.strip() for ln in page1_text.splitlines()[:8] if len(ln.strip()) >= 8
-            )[:220]
-            probe = meta_title if len(meta_title) >= 18 else first_lines
+            probe = ident["title_probe"]
             if probe:
                 res = search_papers(conn, query=probe[:160], mode="hybrid", limit=5)
                 candidates = [
@@ -1465,7 +1473,14 @@ async def auto_attach_pdf(
 
     # Delegate save cleanly to upload_paper_pdf using an in-memory UploadFile
     re_file = UploadFile(filename=file.filename or f"{slug}.pdf", file=io.BytesIO(content))
-    saved = await upload_paper_pdf(slug=slug, file=re_file, label=label, replace_pdf_id=None, skip_figures=False)
+    saved = await upload_paper_pdf(
+        slug=slug,
+        file=re_file,
+        label=label,
+        replace_pdf_id=None,
+        skip_figures=False,
+        source_url=source_url,
+    )
     return {
         "ok": True,
         "matched": True,
@@ -1539,24 +1554,9 @@ async def external_search(req: ExternalSearchReq) -> dict[str, Any]:
 def external_import(req: ExternalImportReq) -> dict[str, Any]:
     conn = get_conn()
     try:
-        tracked_researchers = {
-            r[0]
-            for r in conn.execute(
-                """
-                SELECT name FROM sources WHERE is_active = 1 AND kind = 'researcher'
-                UNION
-                SELECT r.name FROM researchers r
-                JOIN topic_researchers tr ON tr.researcher_id = r.id
-                WHERE tr.status = 'pinned' AND r.is_active = 1
-                """
-            ).fetchall()
-            if r[0]
-        }
+        tracked_researchers = load_tracked_researchers(conn)
         prepared: list[dict[str, Any]] = []
         for raw in req.items:
-            title = (raw.get("title") or "").strip()
-            if not title:
-                continue
             topics: list[str] = []
             if req.topic_slug:
                 topics.append(req.topic_slug)
@@ -1564,55 +1564,15 @@ def external_import(req: ExternalImportReq) -> dict[str, Any]:
                 tslug = st["slug"] if isinstance(st, dict) else str(st)
                 if tslug and tslug not in topics:
                     topics.append(tslug)
-            abstract = (raw.get("abstract") or "").strip()
-            venue = (raw.get("venue") or "").strip()
-            pub_date = (raw.get("pub_date") or "").strip()
-            authors = (raw.get("authors") or "").strip()
-            url = (raw.get("url") or "").strip()
-            doi = (raw.get("doi") or "").strip()
-            arxiv_id = (raw.get("arxiv_id") or "").strip()
-            biorxiv_id = (raw.get("biorxiv_id") or "").strip()
-            assessed = assess_paper_confidence(
-                venue=venue,
-                authors=authors,
-                abstract=abstract,
-                doi=doi,
-                arxiv_id=arxiv_id,
-                biorxiv_id=biorxiv_id,
-                cited_by_count=int(raw.get("cited_by_count") or 0),
+            item = prepare_import_item(
+                raw,
+                topics=topics,
+                queue_deep_read=req.queue_deep_read,
+                source_channel="external-search",
                 tracked_researchers=tracked_researchers,
             )
-            body_lines = [f"# {title}"]
-            meta_bits = [b for b in [authors, venue, pub_date] if b]
-            if meta_bits:
-                body_lines.append("*" + " · ".join(meta_bits) + "*")
-            if abstract:
-                body_lines.append(f"\n## Abstract\n{abstract}")
-            prepared.append(
-                {
-                    "title": title,
-                    "authors": assessed.get("authors_full") or authors,
-                    "senior_author": (raw.get("senior_author") or assessed.get("senior_author") or "").strip(),
-                    "senior_author_role": (raw.get("senior_author_role") or assessed.get("senior_author_role") or "").strip(),
-                    "affiliation": (raw.get("affiliation") or assessed.get("affiliation") or "").strip(),
-                    "venue": venue,
-                    "pub_date": pub_date,
-                    "doi": doi,
-                    "arxiv_id": arxiv_id,
-                    "biorxiv_id": biorxiv_id,
-                    "pmid": (raw.get("pmid") or "").strip(),
-                    "pmcid": (raw.get("pmcid") or "").strip(),
-                    "url": url,
-                    "abstract": abstract,
-                    "summary": abstract[:700] if abstract else "",
-                    "body_md": "\n".join(body_lines),
-                    "confidence": assessed["confidence"],
-                    "confidence_reason": assessed["confidence_reason"],
-                    "deep_read_status": "pending" if req.queue_deep_read else "none",
-                    "source_channel": "external-search",
-                    "topics": topics,
-                }
-            )
+            if item:
+                prepared.append(item)
         if not prepared:
             return {"ok": True, "added": 0, "updated": 0, "slugs": []}
         res = upsert_papers_batch(conn, prepared)
@@ -2907,6 +2867,8 @@ def api_backup() -> dict[str, Any]:
         conn.close()
     return res
 
+
+app.include_router(ext_router)
 
 # ---- Serve Built Frontend (production mode) ----
 DIST_DIR = ROOT_DIR / "frontend" / "dist"

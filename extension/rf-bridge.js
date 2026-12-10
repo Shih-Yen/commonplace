@@ -11,9 +11,9 @@
   function announce() {
     if (document.documentElement) {
       document.documentElement.dataset.rfExtension = '1';
-      document.documentElement.dataset.rfExtensionVersion = '1.0.0';
+      document.documentElement.dataset.rfExtensionVersion = '1.1.0';
     }
-    window.dispatchEvent(new CustomEvent('rf-extension-ready', { detail: { version: '1.0.0' } }));
+    window.dispatchEvent(new CustomEvent('rf-extension-ready', { detail: { version: '1.1.0' } }));
   }
 
   announce();
@@ -51,7 +51,8 @@
     if (
       msg.type === 'RF_CAPTURE_DONE' ||
       msg.type === 'RF_CAPTURE_ERROR' ||
-      msg.type === 'RF_ARM_STATE'
+      msg.type === 'RF_ARM_STATE' ||
+      msg.type === 'RF_IMPORT_DONE'
     ) {
       window.postMessage(msg, window.location.origin);
     }

@@ -50,6 +50,13 @@ export default function App() {
 
   useEffect(() => {
     refreshStats()
+    try {
+      const slug = new URLSearchParams(window.location.search).get('paper')
+      if (slug && slug.trim()) {
+        setOpenPaperSlug(slug.trim())
+        window.history.replaceState({}, '', window.location.pathname)
+      }
+    } catch {}
   }, [])
 
   const handleOpenConcept = (slug: string) => {

@@ -2,6 +2,7 @@
  * Commonplace PDF Catcher — Cross-Browser Manifest V3 Background Service Worker.
  * Compatible with Microsoft Edge, Google Chrome, and Apple Safari (via WebExtension converter).
  */
+importScripts('lib/fetch-pdf.js');
 const ext = globalThis.browser || globalThis.chrome;
 const DEFAULT_API_BASE = 'http://127.0.0.1:8765';
 // The Commonplace server must be loopback-only: PDF bytes fetched with the user's
@@ -10,6 +11,8 @@ const API_BASE_RE = /^http:\/\/(127\.0\.0\.1|localhost):\d{1,5}$/;
 const LOOPBACK_URL_RE = /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?\//i;
 const ARM_TTL_MS = 10 * 60 * 1000; // 10 minutes
 const RECENT_URLS = new Map(); // url -> timestamp (prevent duplicate uploads within 30s)
+const RESOLVED_PDF_CACHE = new Map(); // `${tabId}:${url}` -> { buf, filename, finalUrl, ts }
+const PDF_CACHE_TTL_MS = 5 * 60 * 1000;
 
 function getStorage() {
   return ext.storage.session || ext.storage.local;
@@ -122,26 +125,35 @@ function extractFilenameFromUrl(url, fallback = 'paper.pdf') {
   return fallback;
 }
 
-function isPdfBytes(buf) {
-  if (!buf || buf.byteLength < 8192) return false;
-  const b = new Uint8Array(buf, 0, 5);
-  return b[0] === 0x25 && b[1] === 0x50 && b[2] === 0x44 && b[3] === 0x46; // %PDF
-}
-
-async function fetchPdfBytesWithSession(url) {
-  const res = await fetch(url, { credentials: 'include', redirect: 'follow' });
-  if (!res.ok) throw new Error(`Publisher returned HTTP ${res.status}`);
-  const buf = await res.arrayBuffer();
-  if (!isPdfBytes(buf)) {
-    throw new Error('URL did not return a valid PDF document (may require login or a direct PDF link)');
+function cacheResolvedPdf(key, entry) {
+  RESOLVED_PDF_CACHE.set(key, { ...entry, ts: Date.now() });
+  const now = Date.now();
+  for (const [k, v] of RESOLVED_PDF_CACHE.entries()) {
+    if (now - v.ts > PDF_CACHE_TTL_MS) RESOLVED_PDF_CACHE.delete(k);
   }
-  return { buf, finalUrl: res.url || url };
+  while (RESOLVED_PDF_CACHE.size > 5) {
+    const oldest = RESOLVED_PDF_CACHE.keys().next().value;
+    RESOLVED_PDF_CACHE.delete(oldest);
+  }
 }
 
-async function uploadPdfToPaper(slug, buf, filename) {
+function getCachedResolvedPdf(key) {
+  const hit = RESOLVED_PDF_CACHE.get(key);
+  if (!hit) return null;
+  if (Date.now() - hit.ts > PDF_CACHE_TTL_MS) {
+    RESOLVED_PDF_CACHE.delete(key);
+    return null;
+  }
+  return hit;
+}
+
+async function uploadPdfToPaper(slug, buf, filename, sourceUrl = '') {
   const base = await getApiBase();
   const fd = new FormData();
   fd.append('file', new Blob([buf], { type: 'application/pdf' }), filename || `${slug}.pdf`);
+  if (sourceUrl && !LOOPBACK_URL_RE.test(sourceUrl)) {
+    fd.append('source_url', sourceUrl);
+  }
   const res = await fetch(`${base}/api/papers/${encodeURIComponent(slug)}/pdf`, {
     method: 'POST',
     body: fd,
@@ -151,6 +163,31 @@ async function uploadPdfToPaper(slug, buf, filename) {
     throw new Error(txt || `Commonplace HTTP ${res.status}`);
   }
   return res.json();
+}
+
+async function readTabMetadata(tabId, fallbackUrl, fallbackTitle) {
+  const fallback = {
+    page: {
+      url: fallbackUrl || '',
+      title: fallbackTitle || '',
+      tab_is_pdf: /\.pdf(\?|#|$)/i.test(fallbackUrl || ''),
+      meta: {},
+    },
+    ids: { doi: '', arxiv_id: '', pmid: '', pmcid: '', biorxiv_id: '' },
+    pdf_candidates: [],
+  };
+  if (!tabId || !ext.scripting || !ext.scripting.executeScript) {
+    return fallback;
+  }
+  try {
+    const results = await ext.scripting.executeScript({
+      target: { tabId },
+      files: ['lib/page-reader.js'],
+    });
+    const payload = results && results[0] && results[0].result;
+    if (payload && payload.page) return payload;
+  } catch {}
+  return fallback;
 }
 
 async function autoAttachPdf(buf, filename, sourceUrl) {
@@ -301,7 +338,7 @@ if (ext.tabs && ext.tabs.onUpdated) {
     try {
       const { buf, finalUrl } = await fetchPdfBytesWithSession(url);
       const fname = extractFilenameFromUrl(finalUrl, `${arm.slug}.pdf`);
-      const saved = await uploadPdfToPaper(arm.slug, buf, fname);
+      const saved = await uploadPdfToPaper(arm.slug, buf, fname, finalUrl || arm.sourceUrl);
       await finishArmedCapture(arm, saved, fname);
     } catch (err) {
       // Quietly ignore if URL turned out to be HTML landing page; user can still click toolbar button
@@ -338,7 +375,7 @@ if (ext.downloads && ext.downloads.onCreated) {
       const fname =
         (item.filename && item.filename.split(/[/\\]/).pop()) ||
         extractFilenameFromUrl(finalUrl, `${arm.slug}.pdf`);
-      const saved = await uploadPdfToPaper(arm.slug, buf, fname);
+      const saved = await uploadPdfToPaper(arm.slug, buf, fname, finalUrl || arm.sourceUrl);
 
       // Only cancel & erase the ~/Downloads copy AFTER upload to Commonplace succeeded!
       try {
@@ -408,7 +445,7 @@ ext.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       if (msg.type === 'POPUP_ATTACH_TO_SLUG') {
         const { buf, finalUrl } = await fetchPdfBytesWithSession(msg.url);
         const fname = extractFilenameFromUrl(finalUrl, `${msg.slug}.pdf`);
-        const saved = await uploadPdfToPaper(msg.slug, buf, fname);
+        const saved = await uploadPdfToPaper(msg.slug, buf, fname, finalUrl || msg.url);
         await flashSuccessBadge();
         await notifyRfTabs({
           type: 'RF_CAPTURE_DONE',
@@ -419,6 +456,161 @@ ext.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           filename: fname,
         });
         sendResponse({ ok: true, saved, filename: fname });
+        return;
+      }
+
+      if (msg.type === 'POPUP_RESOLVE_PAGE') {
+        const base = await getApiBase();
+        const extracted = await readTabMetadata(msg.tabId, msg.url, msg.title);
+        const ids = extracted.ids || {};
+        const hasAnyId = Boolean(ids.doi || ids.arxiv_id || ids.pmid || ids.pmcid || ids.biorxiv_id);
+        const tabUrl = (extracted.page && extracted.page.url) || msg.url || '';
+        const isPdfTab = Boolean((extracted.page && extracted.page.tab_is_pdf) || /\.pdf(\?|#|$)/i.test(tabUrl));
+
+        if (isPdfTab && !hasAnyId) {
+          if (/^blob:/i.test(tabUrl)) {
+            sendResponse({
+              ok: true,
+              resolved: {
+                status: 'unresolved',
+                blob_pdf: true,
+                reason: 'Blob PDFs cannot be fetched directly — save locally or use Auto-Match & Attach.',
+                page: extracted.page,
+                ids,
+                pdf_candidates: [],
+              },
+            });
+            return;
+          }
+          try {
+            const { buf, finalUrl } = await fetchPdfBytesWithSession(tabUrl);
+            const fname = extractFilenameFromUrl(finalUrl, 'paper.pdf');
+            cacheResolvedPdf(`${msg.tabId || 0}:${tabUrl}`, { buf, filename: fname, finalUrl });
+            const fd = new FormData();
+            fd.append('file', new Blob([buf], { type: 'application/pdf' }), fname);
+            fd.append('page', JSON.stringify(extracted.page));
+            const r = await fetch(`${base}/api/ext/v1/resolve-pdf`, { method: 'POST', body: fd });
+            if (!r.ok) throw new Error(`Commonplace HTTP ${r.status}`);
+            const resolved = await r.json();
+            sendResponse({ ok: true, resolved, page: extracted.page });
+            return;
+          } catch (err) {
+            sendResponse({
+              ok: true,
+              resolved: {
+                status: 'unresolved',
+                fetch_error: err?.message || 'Could not inspect PDF tab',
+                page: extracted.page,
+                ids,
+                pdf_candidates: [],
+              },
+            });
+            return;
+          }
+        }
+
+        const r = await fetch(`${base}/api/ext/v1/resolve`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(extracted),
+        });
+        if (!r.ok) {
+          const txt = await r.text();
+          throw new Error(txt || `Commonplace HTTP ${r.status}`);
+        }
+        const resolved = await r.json();
+        sendResponse({ ok: true, resolved, page: extracted.page });
+        return;
+      }
+
+      if (msg.type === 'POPUP_IMPORT_PAPER') {
+        const base = await getApiBase();
+        let imported;
+        if (msg.existing_slug) {
+          imported = {
+            status: 'existing',
+            slug: msg.existing_slug,
+            title: msg.existing_title || (msg.metadata && msg.metadata.title) || msg.existing_slug,
+          };
+        } else {
+          const r = await fetch(`${base}/api/ext/v1/import`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              request_id: msg.request_id,
+              metadata: msg.metadata || {},
+              topic_slugs: msg.topic_slugs || [],
+              queue_deep_read: Boolean(msg.queue_deep_read),
+              source_url: msg.source_url || '',
+            }),
+          });
+          if (!r.ok) {
+            const txt = await r.text();
+            throw new Error(txt || `Commonplace HTTP ${r.status}`);
+          }
+          imported = await r.json();
+        }
+
+        let pdfAttached = false;
+        let pdfLabel = '';
+        let pdfError = '';
+        let attachedFilename = '';
+
+        if (msg.attach_pdf && imported.slug) {
+          const cached = getCachedResolvedPdf(`${msg.tab_id || 0}:${msg.tab_url || ''}`);
+          if (cached) {
+            try {
+              const saved = await uploadPdfToPaper(
+                imported.slug,
+                cached.buf,
+                cached.filename,
+                cached.finalUrl || msg.source_url || '',
+              );
+              pdfAttached = true;
+              pdfLabel = saved.label || 'Main Paper';
+              attachedFilename = cached.filename;
+            } catch (err) {
+              pdfError = err?.message || 'Could not upload cached PDF';
+            }
+          } else {
+            const candidates = Array.isArray(msg.pdf_candidates) ? msg.pdf_candidates : [];
+            for (const candUrl of candidates) {
+              try {
+                const { buf, finalUrl } = await fetchPdfBytesWithSession(candUrl);
+                const fname = extractFilenameFromUrl(finalUrl, `${imported.slug}.pdf`);
+                const saved = await uploadPdfToPaper(
+                  imported.slug,
+                  buf,
+                  fname,
+                  finalUrl || msg.source_url || '',
+                );
+                pdfAttached = true;
+                pdfLabel = saved.label || 'Main Paper';
+                attachedFilename = fname;
+                pdfError = '';
+                break;
+              } catch (err) {
+                pdfError = err?.message || 'PDF download blocked';
+              }
+            }
+          }
+        }
+
+        await flashSuccessBadge();
+        await notifyRfTabs({
+          type: 'RF_IMPORT_DONE',
+          slug: imported.slug,
+          title: imported.title,
+          pdf_attached: pdfAttached,
+        });
+        sendResponse({
+          ok: true,
+          imported,
+          pdf_attached: pdfAttached,
+          pdf_label: pdfLabel,
+          pdf_error: pdfError,
+          filename: attachedFilename,
+        });
         return;
       }
 

@@ -20,6 +20,12 @@ export interface CaptureErrorEvent {
   error: string
 }
 
+export interface ImportDoneEvent {
+  slug: string
+  title?: string
+  pdf_attached?: boolean
+}
+
 export function resolvePaperSourceUrl(paper: { url?: string; doi?: string; arxiv_id?: string } | null | undefined): string {
   if (!paper) return ''
   const url = (paper.url || '').trim()
@@ -38,6 +44,7 @@ export function resolvePaperSourceUrl(paper: { url?: string; doi?: string; arxiv
 export function useExtensionBridge(opts?: {
   onCaptureDone?: (ev: CaptureDoneEvent) => void
   onCaptureError?: (ev: CaptureErrorEvent) => void
+  onImportDone?: (ev: ImportDoneEvent) => void
 }) {
   const [connected, setConnected] = useState<boolean>(() => {
     if (typeof document === 'undefined') return false
@@ -75,6 +82,12 @@ export function useExtensionBridge(opts?: {
         cbRef.current?.onCaptureError?.({
           slug: data.slug,
           error: String(data.error || 'PDF capture failed'),
+        })
+      } else if (data.type === 'RF_IMPORT_DONE') {
+        cbRef.current?.onImportDone?.({
+          slug: String(data.slug || ''),
+          title: data.title,
+          pdf_attached: Boolean(data.pdf_attached),
         })
       }
     }
