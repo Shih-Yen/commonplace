@@ -42,3 +42,5 @@ Then build/run once in Xcode and enable **Commonplace PDF Catcher** under *Safar
 The popup's **Server** field (bottom of the toolbar popup) sets which local Commonplace server the extension talks to. It defaults to `http://127.0.0.1:8765` and only accepts loopback addresses (`http://127.0.0.1:<port>` or `http://localhost:<port>`), so captured PDFs can never be sent off your machine. To try changes against the isolated test server from `scripts/test-server.sh`, load the extension in a separate browser profile and set Server to `http://127.0.0.1:8766`.
 
 The local server only accepts writes from its own page, a local Vite dev server or a browser-extension origin; other websites get `403`.
+
+**Troubleshooting:** the extension sends captured PDFs and imports to the **Server** address above, not to whichever Commonplace tab is open, so keep the two on the same port. If **Open & Catch PDF** buttons don't appear on a Commonplace page, reload the extension (`edge://extensions` or `chrome://extensions` → reload) and refresh the page: an unpacked extension keeps its old manifest until reloaded. The buttons only appear on papers without a PDF.

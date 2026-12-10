@@ -67,7 +67,7 @@ from backend.pdf.references import sync_pdf_references
 
 load_dotenv(ROOT_DIR / ".env")
 
-app = FastAPI(title="Commonplace", version="1.0.0")
+app = FastAPI(title="Commonplace", version="1.1.0")
 # Order matters: Starlette wraps each added middleware around the previous ones, so
 # LocalOnlyMiddleware (Host/Origin guard, backend/api/security.py) is added first and
 # CORSMiddleware stays outermost; 403s from the guard still carry CORS headers.

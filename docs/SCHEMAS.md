@@ -204,7 +204,7 @@ When using `save-deep-reads-dir`, place one JSON file per paper at `/tmp/rf_dr/d
   "plan_implication": "",
   "pdf_path": "pdfs/shared-geometry-cross-modal-alignment-unpaired-2026.pdf",
   "figures": [
-    "pdfs/images/shared-geometry-cross-modal-alignment-unpaired-2026/fig1.png"
+    "pdfs/images/shared-geometry-cross-modal-alignment-unpaired-2026/key1_figure_1.png"
   ],
   "body_md": "## Overview\n...\n\n## Method\n...\n\n## Key Results\n...\n\n## Critical Appraisal & Limitations\n...",
   "concepts": [
@@ -217,6 +217,10 @@ When using `save-deep-reads-dir`, place one JSON file per paper at `/tmp/rf_dr/d
   ]
 }
 ```
+
+### Field Notes
+- **`figures`** (the paper page's **Key Figures**): `[]` keeps the current set. A different non-empty list replaces it and clears `papers.key_figures_json`, so the set counts as hand-curated and automatic refreshes (`rf refigure`, attaching a PDF) keep it. To get automatic picks, call `backend.api.helpers.extract_pdf_figures(pdf_path, slug)`, which writes `pdfs/images/<slug>/key<N>_<label>.png` from caption-anchored detection (see §7).
+- **Images in `body_md`** are independent of `figures`: embed any file under `pdfs/images/<slug>/`. Commonplace only ever deletes the `key<N>_*.png` files it writes itself.
 
 ---
 
@@ -263,3 +267,37 @@ Used optionally by `extension/` to resolve the active browser tab against the li
 - `POST /api/ext/v1/resolve` — normalizes page/URL identifiers (`doi`, `arxiv_id`, `pmid`, `pmcid`, `biorxiv_id`), checks exact library matches (`exists`) and semantic/title near-duplicates (`possible_duplicate`), resolves metadata via OpenAlex/arXiv, scores confidence, and suggests active topics (`new` | `unresolved`).
 - `POST /api/ext/v1/resolve-pdf` — multipart fallback (`file` + `page` JSON) for raw PDF tabs lacking URL identifiers; extracts Page-1 identifiers/title via `backend/ingest/pdf_identify.py` and runs the same resolve pipeline.
 - `POST /api/ext/v1/import` — enforces `request_id` idempotency (`ext_import_requests`), never overwrites already-existing library entries (`status: "existing"`), writes new entries via `upsert_papers_batch` with `source_channel = "browser-import"` (`is_read = 0`), and returns the upload path for optional PDF attachment (`POST /api/papers/{slug}/pdf` with sanitized `source_url`).
+
+---
+
+## 7. Reader & PDF Analysis API (local web app)
+
+Used by the in-app reader (`frontend/src/components/reader/`). All routes are local-only (same Host/Origin rules as the rest of the API) and none of them sets `is_read`.
+
+**PDF files**
+- `POST /api/papers/{slug}/pdf` (multipart): `file`, optional `label`, `replace_pdf_id` (replace that attachment in place), `skip_figures=1` (annotation-only save: keeps the figure/reference caches and Key Figures), `expected_sha256` (returns `409 {"conflict": "modified_on_disk"}` if the file changed since the reader opened it), `source_url`. Attaching or replacing the **primary** PDF without `skip_figures` re-detects figures and re-picks automatic Key Figures.
+- `PUT /api/papers/{slug}/pdfs/{pdf_id}/position` — `{"page": 12, "top": 0.4, "sha256": "..."}`; stores the resume point in `paper_pdfs.last_page` / `last_position_json` / `last_opened_at`.
+- `POST /api/papers/{slug}/pdfs/{pdf_id}/reveal` — shows the file in Finder (or the OS file manager).
+- `GET /api/papers/{slug}/pdfs/{pdf_id}/download` — the file as `FirstAuthor_Year_slug.pdf` (Save As).
+
+**Figures & Key Figures**
+- `GET /api/papers/{slug}/pdfs/{pdf_id}/figures[?refresh=1]` — caption-anchored figures and tables (`backend/pdf/figures.py`, cached in `pdf_figures`, crops under `pdfs/images/<slug>/catalog_<pdf_id>/`). Returns `{"pdf_id", "figures": [...], "all_paper_figures": [...], "key_figures": {"source", "items", "max"}}`; each figure has `pdf_id`, `page`, `label`, `kind` (`figure` | `table`), `caption`, `bbox` (PDF points), `image_url`.
+- `key_figures.source`: `auto` (picked automatically), `user` (chosen in the reader), `curated` (an older hand-picked set, e.g. from a deep read) or `legacy` (an older automatic capture). `items` are `{"pdf_id", "page", "label"}`.
+- `PUT /api/papers/{slug}/key-figures` — `{"items": [{"pdf_id": 215, "page": 3, "label": "Figure 1"}]}` (up to 4, in display order; `400` for a figure not detected in this paper) or `{"auto": true}` to reset to automatic picks. Returns `{"ok", "figures", "key_figures"}`; `figures` is the new `papers.figures_json`.
+- Automatic ranking (`backend/pdf/key_figures.py`): main-text `Figure N` by number, then other figures (Supplementary / Extended Data), then tables; the first occurrence of a label wins; crops under 150 × 80 pt are skipped; raw embedded images are never used. `rf refigure --slug <slug> | --all [--dry-run] [--include-curated]` re-runs detection and re-picks automatic sets (reader choices are always kept).
+
+**References & Ask**
+- `GET /api/papers/{slug}/pdfs/{pdf_id}/references[?refresh=1]` — parsed bibliography (`backend/pdf/references.py`, cached in `pdf_references`) with `doi` / `arxiv_id` and `paper_id` when the entry is already in the library.
+- `POST /api/papers/{slug}/ask` — `{"question", "pdf_id"?, "pages"?: [start, end], "selection"?, "figure"?, "notes_only"?, "provider": "auto", "mode": "auto" | "handoff"}`. Grounds the answer in the paper's notes plus page-tagged PDF text (`pdf_page_text`). Returns `mode` = `answer`, `handoff` (a `$0` prompt to paste into an agent, no LLM call), or `too_long` (with `suggestions`: `notes_only`, `page_range`, `handoff`).
+- `GET /api/ask/status?provider=auto` — which LLM providers are configured.
+
+**Tables added in v1.1.0**
+
+| Table / column | Purpose |
+| :--- | :--- |
+| `pdf_figures (pdf_id, label, page)` | Caption-anchored figure/table catalog: `kind`, `caption`, `bbox_json`, `image_path`, `rules_version` |
+| `pdf_references (pdf_id, idx)` | Parsed bibliography: `label`, `text`, `doi`, `arxiv_id`, `page`, `bbox_json`, `paper_id` (library match) |
+| `pdf_page_text (pdf_id, page)` | Per-page text for Ask, keyed by `content_sha256` |
+| `ext_import_requests (request_id)` | Idempotency for `/api/ext/v1/import` |
+| `paper_pdfs.content_sha256`, `last_page`, `last_position_json`, `last_opened_at`, `source_url` | Save-conflict check, resume point, capture source |
+| `papers.key_figures_json` | Where `figures_json` came from: `""` (older set) or `{"source": "auto" \| "user", "items": [...]}` |
