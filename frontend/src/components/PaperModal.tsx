@@ -116,7 +116,7 @@ export const PaperModal: React.FC<Props> = ({ slug, onClose, onOpenPaper, onOpen
   notesRef.current = notes
 
   // Prefetch the "Deep-read now" prompt for queued papers (see copyDeepReadPrompt below).
-  const queuedSlug = paper?.deep_read_status === 'pending' ? paper.slug : null
+  const queuedSlug = paper?.deep_read_status === 'pending' && !paper.is_archived ? paper.slug : null
   useEffect(() => {
     setDeepReadPrompt(null)
     setDeepReadPromptState('idle')
@@ -278,8 +278,8 @@ export const PaperModal: React.FC<Props> = ({ slug, onClose, onOpenPaper, onOpen
     const pdfCount = paper.pdfs?.length || 0
     const ok = window.confirm(
       `Delete "${paper.title}" permanently?\n\n` +
-        `This removes the paper, its notes and deep read, its topic/collection links` +
-        (pdfCount ? `, and ${pdfCount} PDF file${pdfCount === 1 ? '' : 's'} on disk` : '') +
+        `This removes the paper with its notes, deep read and topic/collection links` +
+        (pdfCount ? `, plus its ${pdfCount} PDF file${pdfCount === 1 ? '' : 's'} on disk` : '') +
         `. Digests keep their text but no longer link to it.\n\nThis cannot be undone (except from a backup).`,
     )
     if (!ok) return
@@ -801,7 +801,7 @@ export const PaperModal: React.FC<Props> = ({ slug, onClose, onOpenPaper, onOpen
             )}
 
             {/* Queued deep read: say what is still to come (imports start with the abstract and an automatic score) */}
-            {paper.deep_read_status === 'pending' && (
+            {paper.deep_read_status === 'pending' && !paper.is_archived && (
               <div className="bg-sky-50/80 border border-sky-200 rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
                 <div className="min-w-0 flex-1">
                   <div className="font-semibold text-sky-900">Deep read queued</div>
