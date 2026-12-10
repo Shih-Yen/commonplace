@@ -359,6 +359,22 @@ def cmd_queue_imports(args: argparse.Namespace) -> None:
         conn.close()
 
 
+def cmd_check_retractions(args: argparse.Namespace) -> None:
+    """Check starred, plan-linked and collected papers (or --all) for retractions via OpenAlex."""
+    from backend.ingest.retractions import check_retractions, papers_in_scope
+
+    conn = init_db()
+    try:
+        scope = "all" if args.all else "key"
+        if args.dry_run:
+            rows = papers_in_scope(conn, scope, args.limit or None)
+            print(json.dumps({"ok": True, "dry_run": True, "scope": scope, "would_check": len(rows)}))
+            return
+        print(json.dumps(check_retractions(conn, scope=scope, limit=args.limit or None)))
+    finally:
+        conn.close()
+
+
 def cmd_inbox_list(_args: argparse.Namespace) -> None:
     conn = get_conn()
     rows = conn.execute("SELECT * FROM inbox_items WHERE status = 'pending' ORDER BY id ASC").fetchall()
@@ -625,6 +641,15 @@ def main() -> None:
     )
     qi.add_argument("--dry-run", action="store_true", help="Only list the papers that would be queued")
     qi.set_defaults(func=cmd_queue_imports)
+
+    cr = sub.add_parser(
+        "check-retractions",
+        help="Check starred, plan-linked and collected papers for retractions (OpenAlex / Retraction Watch)",
+    )
+    cr.add_argument("--all", action="store_true", help="Check every paper with a DOI, not just key papers")
+    cr.add_argument("--limit", type=int, default=0, help="Check at most N papers (never-checked first)")
+    cr.add_argument("--dry-run", action="store_true", help="Only count the papers that would be checked")
+    cr.set_defaults(func=cmd_check_retractions)
 
     sub.add_parser("inbox-list").set_defaults(func=cmd_inbox_list)
 

@@ -1,14 +1,18 @@
 import React, { useEffect, useState } from 'react'
-import { Activity, Cloud, Download, FileText, Inbox, Plus, Trash2, Upload, X } from 'lucide-react'
+import { Activity, Cloud, Download, FileText, Gem, Inbox, Loader2, Plus, ShieldAlert, Trash2, Upload, X } from 'lucide-react'
 import { api } from '../api'
 import { resolvePaperSourceUrl, useExtensionBridge } from '../hooks/useExtensionBridge'
 
 interface Props {
   onOpenPaper: (slug: string) => void
+  onOpenLibraryFiltered?: (filters: Record<string, any>) => void
   onStatsChange: () => void
 }
 
-export const QueueHealthView: React.FC<Props> = ({ onOpenPaper, onStatsChange }) => {
+export const QueueHealthView: React.FC<Props> = ({ onOpenPaper, onOpenLibraryFiltered, onStatsChange }) => {
+  const [unfinished, setUnfinished] = useState<any>(null)
+  const [checkingRetractions, setCheckingRetractions] = useState(false)
+  const [retractionMsg, setRetractionMsg] = useState<{ text: string; isError?: boolean } | null>(null)
   const [queue, setQueue] = useState<{ pending: any[]; deferred: any[] }>({ pending: [], deferred: [] })
   const [inbox, setInbox] = useState<any[]>([])
   const [runs, setRuns] = useState<any[]>([])
@@ -21,10 +25,33 @@ export const QueueHealthView: React.FC<Props> = ({ onOpenPaper, onStatsChange })
   const [catchNotice, setCatchNotice] = useState<{ text: string; isError?: boolean } | null>(null)
 
   const loadAll = async () => {
-    const [q, ib, r] = await Promise.all([api.queue(), api.inbox(), api.runs()])
+    const [q, ib, r, uf] = await Promise.all([api.queue(), api.inbox(), api.runs(), api.unfinishedReading(6)])
     setQueue(q)
     setInbox(ib)
     setRuns(r)
+    setUnfinished(uf)
+  }
+
+  const runRetractionCheck = async () => {
+    setCheckingRetractions(true)
+    setRetractionMsg(null)
+    try {
+      const res = await api.checkRetractions({ scope: 'key', limit: 400 })
+      const newly = res.newly_retracted?.length || 0
+      setRetractionMsg({
+        text:
+          `Checked ${res.checked} papers` +
+          (res.not_found ? ` (${res.not_found} not in OpenAlex)` : '') +
+          `: ${newly ? `${newly} newly marked retracted` : 'no new retractions'}.` +
+          (res.failed_batches ? ` ${res.failed_batches} lookups failed; try again later.` : ''),
+        isError: !res.ok,
+      })
+      await loadAll()
+    } catch (e: any) {
+      setRetractionMsg({ text: `Retraction check failed: ${e?.message || e}`, isError: true })
+    } finally {
+      setCheckingRetractions(false)
+    }
   }
 
   const ext = useExtensionBridge({
@@ -300,6 +327,101 @@ export const QueueHealthView: React.FC<Props> = ({ onOpenPaper, onStatsChange })
             })}
           </div>
         </section>
+
+        {/* Unfinished Reading: stale gems + retraction check */}
+        {unfinished && (
+          <section className="space-y-3">
+            <h2 className="text-base font-semibold text-stone-900 flex items-center gap-2">
+              <Gem className="w-4 h-4 text-violet-600" /> Unfinished Reading
+            </h2>
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-3 text-xs">
+              {[
+                {
+                  key: 'deep_read_unread',
+                  title: 'Deep reads you haven’t opened',
+                  hint: 'Deep-read notes are done, but the paper is still unread.',
+                  filters: { stale: 'deep' },
+                  meta: (p: any) => `${p.venue || ''}${p.pub_date ? ` · ${p.pub_date.slice(0, 4)}` : ''}`,
+                },
+                {
+                  key: 'starred_unread',
+                  title: 'Starred 60+ days ago, still unread',
+                  hint: 'Oldest stars first.',
+                  filters: { stale: 'starred' },
+                  meta: (p: any) => `starred ${String(p.starred_since || '').slice(0, 10)}`,
+                },
+                {
+                  key: 'retracted',
+                  title: 'Retracted papers',
+                  hint: 'Starred, plan-linked or collected papers that OpenAlex marks retracted.',
+                  filters: { retracted: true, archived: 'include' },
+                  meta: (p: any) => `${p.venue || ''}${p.pub_date ? ` · ${p.pub_date.slice(0, 4)}` : ''}`,
+                },
+              ].map((b) => {
+                const data = unfinished[b.key] || { count: 0, items: [] }
+                return (
+                  <div key={b.key} className="bg-white border border-stone-200 rounded-xl p-3 flex flex-col">
+                    <div className="flex items-baseline justify-between gap-2">
+                      <div className="font-semibold text-stone-800">{b.title}</div>
+                      <span className={`font-mono ${b.key === 'retracted' && data.count ? 'text-rose-700 font-bold' : 'text-stone-400'}`}>
+                        {data.count}
+                      </span>
+                    </div>
+                    <div className="text-stone-400 mt-0.5">{b.hint}</div>
+                    <div className="mt-2 divide-y divide-stone-100 flex-1">
+                      {data.items.map((p: any) => (
+                        <button
+                          key={p.slug}
+                          onClick={() => onOpenPaper(p.slug)}
+                          className="w-full text-left py-1.5 hover:text-indigo-700"
+                        >
+                          <div className="truncate text-stone-800">
+                            {p.is_starred ? '⭐ ' : ''}
+                            {p.title}
+                          </div>
+                          <div className="text-stone-400 truncate">{b.meta(p)}</div>
+                        </button>
+                      ))}
+                      {data.count === 0 && <div className="py-1.5 text-stone-400">Nothing here.</div>}
+                    </div>
+                    {b.key === 'retracted' ? (
+                      <div className="mt-2 pt-2 border-t border-stone-100 space-y-1.5">
+                        <div className="text-stone-400">
+                          {unfinished.retraction_check.checked} of {unfinished.retraction_check.in_scope} key papers checked
+                          {unfinished.retraction_check.last_checked
+                            ? ` · last ${String(unfinished.retraction_check.last_checked).slice(0, 10)}`
+                            : ''}
+                        </div>
+                        <button
+                          onClick={runRetractionCheck}
+                          disabled={checkingRetractions}
+                          title="Look up starred, plan-linked and collected papers with a DOI in OpenAlex (up to 400 per click, never-checked first)"
+                          className="px-2.5 py-1 rounded-md border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-800 font-medium inline-flex items-center gap-1.5 disabled:opacity-50"
+                        >
+                          {checkingRetractions ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ShieldAlert className="w-3.5 h-3.5" />}
+                          {checkingRetractions ? 'Checking…' : 'Check for retractions'}
+                        </button>
+                        {retractionMsg && (
+                          <div className={retractionMsg.isError ? 'text-rose-700' : 'text-emerald-700'}>{retractionMsg.text}</div>
+                        )}
+                      </div>
+                    ) : (
+                      data.count > data.items.length &&
+                      onOpenLibraryFiltered && (
+                        <button
+                          onClick={() => onOpenLibraryFiltered(b.filters)}
+                          className="mt-2 pt-2 border-t border-stone-100 text-left text-indigo-600 hover:text-indigo-800"
+                        >
+                          See all {data.count} in Search &amp; Library →
+                        </button>
+                      )
+                    )}
+                  </div>
+                )
+              })}
+            </div>
+          </section>
+        )}
 
         {/* Pending Deep-Read Queue */}
         <section className="space-y-3">

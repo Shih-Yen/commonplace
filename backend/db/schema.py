@@ -470,6 +470,11 @@ def init_db(db_path: Path | str | None = None) -> sqlite3.Connection:
         # Archived papers are hidden from Library, search, Ask and the deep-read queue, but keep
         # their links (digests, concepts, collections) and can be unarchived.
         ("is_archived", "INTEGER DEFAULT 0"),
+        # When the paper was starred ('' = before v1.2.0; date_added stands in), for "Stale gems".
+        ("starred_at", "TEXT DEFAULT ''"),
+        # backend/ingest/retractions.py: '' unchecked, 'ok', 'retracted'.
+        ("retraction_status", "TEXT DEFAULT ''"),
+        ("retraction_checked_at", "TEXT DEFAULT ''"),
     ]:
         if col not in pcols:
             conn.execute(f"ALTER TABLE papers ADD COLUMN {col} {ddl}")

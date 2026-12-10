@@ -40,6 +40,9 @@ export const api = {
     if (opts?.replace_pdf_id !== undefined) fd.append('replace_pdf_id', String(opts.replace_pdf_id))
     return req<any>(`/api/papers/${encodeURIComponent(slug)}/pdf`, { method: 'POST', body: fd })
   },
+  unfinishedReading: (limit = 8) => req<any>(`/api/reading/unfinished?limit=${limit}`),
+  checkRetractions: (body: { scope?: 'key' | 'all'; limit?: number } = {}) =>
+    req<any>('/api/reading/check-retractions', { method: 'POST', body: JSON.stringify(body) }),
   // Permanent; the server requires confirm=<slug>.
   deletePaper: (slug: string) =>
     req<{ ok: boolean; files_removed: number }>(

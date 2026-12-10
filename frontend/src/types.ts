@@ -9,6 +9,9 @@ export interface PaperSummary {
   id: number
   slug: string
   is_archived?: boolean
+  // '' never checked (or no OpenAlex record), 'ok', 'retracted'
+  retraction_status?: string
+  retraction_checked_at?: string
   title: string
   authors: string
   senior_author?: string

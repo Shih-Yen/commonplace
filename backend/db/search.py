@@ -103,6 +103,23 @@ def _paper_filter_sql(filters: dict[str, Any]) -> tuple[str, list[Any]]:
     if filters.get("hide_downvoted", True):
         clauses.append("p.user_feedback >= 0")
 
+    # "Stale gems": deep reads you never opened, and papers starred 60+ days ago still unread.
+    stale = filters.get("stale")
+    deep_unread = "(p.deep_read_status = 'complete' AND p.is_read = 0)"
+    starred_unread = (
+        "(p.is_starred = 1 AND p.is_read = 0 AND "
+        "COALESCE(NULLIF(p.starred_at, ''), p.date_added) <= datetime('now', '-60 days'))"
+    )
+    if stale == "deep":
+        clauses.append(deep_unread)
+    elif stale == "starred":
+        clauses.append(starred_unread)
+    elif stale:
+        clauses.append(f"({deep_unread} OR {starred_unread})")
+
+    if filters.get("retracted"):
+        clauses.append("p.retraction_status = 'retracted'")
+
     # Archived papers: hidden unless asked for ("only" = just archived, "include" = both).
     archived = filters.get("archived") or "hide"
     if archived == "only":
@@ -200,6 +217,7 @@ def _hydrate_papers(conn: sqlite3.Connection, ids: list[int], scores: dict[int, 
             "confidence": r["confidence"],
             "confidence_reason": r["confidence_reason"],
             "is_archived": bool(r["is_archived"]) if "is_archived" in r.keys() else False,
+            "retraction_status": r["retraction_status"] if "retraction_status" in r.keys() else "",
             "summary": r["summary"] or r["abstract"],
             "key_takeaway": r["key_takeaway"],
             "lemma": r["lemma"],

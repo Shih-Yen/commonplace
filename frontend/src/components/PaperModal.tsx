@@ -761,6 +761,17 @@ export const PaperModal: React.FC<Props> = ({ slug, onClose, onOpenPaper, onOpen
               )}
             </div>
 
+            {paper.retraction_status === 'retracted' && (
+              <div className="bg-rose-50 border border-rose-300 rounded-xl px-4 py-3 text-xs">
+                <div className="font-semibold text-rose-800">Retracted</div>
+                <div className="text-rose-700 mt-0.5">
+                  OpenAlex marks this paper as retracted (from Retraction Watch / Crossref)
+                  {paper.retraction_checked_at ? `, checked ${paper.retraction_checked_at.slice(0, 10)}` : ''}. Check the
+                  retraction notice before citing it or building on its results.
+                </div>
+              </div>
+            )}
+
             {/* Archived: hidden from Library, search, Ask and the deep-read queue */}
             {paper.is_archived && (
               <div className="bg-stone-100 border border-stone-300 rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">

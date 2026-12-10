@@ -582,6 +582,8 @@ def list_or_search_papers(
     year_max: str | None = None,
     hide_downvoted: bool = True,
     archived: str = "hide",
+    stale: str | None = None,
+    retracted: bool | None = None,
     sort: str = "relevance",
     limit: int = Query(30, ge=1, le=200),
     offset: int = Query(0, ge=0),
@@ -607,6 +609,8 @@ def list_or_search_papers(
             "year_max": year_max,
             "hide_downvoted": hide_downvoted,
             "archived": archived,
+            "stale": stale,
+            "retracted": retracted,
         }
         return search_papers(conn, query=q, filters=filters, mode=mode, sort=sort, limit=limit, offset=offset)
     finally:
@@ -785,6 +789,8 @@ def get_paper(slug: str) -> dict[str, Any]:
             "has_code": bool(r["has_code"]),
             "pdf_path": r["pdf_path"],
             "is_archived": bool(r["is_archived"]),
+            "retraction_status": r["retraction_status"],
+            "retraction_checked_at": r["retraction_checked_at"],
             "pdfs": pdfs,
             "figures": json.loads(r["figures_json"] or "[]"),
             "confidence": r["confidence"],
@@ -978,6 +984,9 @@ def update_paper(slug: str, body: PaperUpdate) -> dict[str, Any]:
             vals.append(1 if body.is_read else 0)
         if body.is_starred is not None:
             updates.append("is_starred = ?")
+            vals.append(1 if body.is_starred else 0)
+            # Keep the original star time when re-starring an already-starred paper.
+            updates.append("starred_at = CASE WHEN ? = 1 THEN (CASE WHEN is_starred = 1 AND starred_at != '' THEN starred_at ELSE datetime('now') END) ELSE '' END")
             vals.append(1 if body.is_starred else 0)
         if body.user_feedback is not None:
             updates.append("user_feedback = ?")
@@ -3189,6 +3198,69 @@ def delete_survey(slug: str) -> dict[str, Any]:
 
 
 # ---- Queue, Inbox, Runs & Backup ----
+class RetractionCheckReq(BaseModel):
+    scope: str = "key"  # "key" = starred, plan-linked or in a collection; "all" = every paper with a DOI
+    limit: int = 400
+
+
+@app.get("/api/reading/unfinished")
+def unfinished_reading(limit: int = Query(8, ge=1, le=100)) -> dict[str, Any]:
+    """Stale gems (deep reads never opened; papers starred 60+ days ago, still unread) and
+    retracted papers, for the Queue & Health view. Archived and downvoted papers are left out."""
+    conn = get_conn()
+    try:
+        from backend.db.search import _paper_filter_sql
+        from backend.ingest.retractions import KEY_SCOPE_SQL
+
+        def bucket(filters: dict[str, Any], order: str) -> dict[str, Any]:
+            where, params = _paper_filter_sql(filters)
+            count = conn.execute(f"SELECT COUNT(*) FROM papers p WHERE {where}", params).fetchone()[0]
+            rows = conn.execute(
+                f"""
+                SELECT p.slug, p.title, p.venue, p.pub_date, p.date_added, p.is_starred, p.confidence,
+                       COALESCE(NULLIF(p.starred_at, ''), p.date_added) AS starred_since
+                FROM papers p WHERE {where} ORDER BY {order} LIMIT ?
+                """,
+                [*params, limit],
+            ).fetchall()
+            return {"count": count, "items": [dict(r) for r in rows]}
+
+        conf_rank = "CASE p.confidence WHEN 'high' THEN 0 WHEN 'medium' THEN 1 ELSE 2 END"
+        checked = conn.execute(
+            f"""
+            SELECT COUNT(*) AS in_scope,
+                   SUM(CASE WHEN p.retraction_checked_at != '' THEN 1 ELSE 0 END) AS checked,
+                   MAX(p.retraction_checked_at) AS last_checked
+            FROM papers p
+            WHERE p.doi != '' AND COALESCE(p.is_archived, 0) = 0 AND {KEY_SCOPE_SQL}
+            """
+        ).fetchone()
+        return {
+            "deep_read_unread": bucket({"stale": "deep"}, f"p.is_starred DESC, {conf_rank}, p.date_added ASC"),
+            "starred_unread": bucket({"stale": "starred"}, "starred_since ASC"),
+            "retracted": bucket({"retracted": True, "archived": "include"}, "p.title ASC"),
+            "retraction_check": {
+                "in_scope": checked["in_scope"] or 0,
+                "checked": checked["checked"] or 0,
+                "last_checked": checked["last_checked"] or "",
+            },
+        }
+    finally:
+        conn.close()
+
+
+@app.post("/api/reading/check-retractions")
+def check_retractions_now(body: RetractionCheckReq) -> dict[str, Any]:
+    """Look up up to `limit` papers (never-checked first) in OpenAlex for retractions."""
+    from backend.ingest.retractions import check_retractions
+
+    conn = get_conn()
+    try:
+        return check_retractions(conn, scope="all" if body.scope == "all" else "key", limit=max(1, min(body.limit, 2000)))
+    finally:
+        conn.close()
+
+
 @app.get("/api/queue")
 def get_deep_read_queue() -> dict[str, Any]:
     conn = get_conn()

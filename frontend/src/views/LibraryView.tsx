@@ -29,7 +29,7 @@ interface Props {
   onClearInitialConcept?: () => void
   initialExternalSeed?: { query: string; topicSlug?: string } | null
   onClearInitialExternalSeed?: () => void
-  initialFilters?: { topic?: string; plan?: string } | null
+  initialFilters?: Record<string, any> | null
   onClearInitialFilters?: () => void
 }
 
@@ -192,6 +192,8 @@ export const LibraryView: React.FC<Props> = ({
               { label: 'Deep-Read', k: 'deep_read_status', v: 'complete' },
               { label: 'Has Code', k: 'has_code', v: true },
               { label: 'Has PDF', k: 'has_pdf', v: true },
+              { label: 'Stale Gems', k: 'stale', v: 'any' },
+              { label: 'Retracted', k: 'retracted', v: true },
               { label: 'Archived', k: 'archived', v: 'only' },
             ].map((b) => {
               const active = filters[b.k] === b.v
@@ -636,6 +638,11 @@ export const LibraryView: React.FC<Props> = ({
                 )}
 
                 <div className="flex flex-wrap items-center gap-1.5 mt-2.5 text-[11px]">
+                  {p.retraction_status === 'retracted' && (
+                    <span className="px-1.5 py-0.5 rounded bg-rose-600 text-white font-semibold" title="Marked retracted in OpenAlex (Retraction Watch / Crossref)">
+                      Retracted
+                    </span>
+                  )}
                   <SourceTypeBadge sourceType={p.source_type} venueTier={p.venue_tier} />
                   <ConfidenceBadge confidence={p.confidence} reason={p.confidence_reason} />
                   {p.topics.map((t) => (
