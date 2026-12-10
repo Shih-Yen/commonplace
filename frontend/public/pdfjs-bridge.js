@@ -9,6 +9,13 @@
  *      automatic PyMuPDF annotation indexing into SQLite FTS5).
  *   2. Live dirty-state notification to the parent modal when unsaved annotations exist.
  *   3. Optional dark-mode page invert filter for comfortable night reading.
+ *
+ * Reader v2 (viewer URL has `rfV2=1`; docs/plans/paperdesk-overhaul.md §3.1) adds:
+ *   - save-conflict detection: the hash of the bytes PDF.js opened is sent as
+ *     `expected_sha256`; HTTP 409 -> RF_SAVE_RESULT {conflict: true}
+ *   - RF_PAGE_CHANGED / RF_SELECTION / RF_OUTLINE out, RF_GOTO / RF_SET_APPEARANCE in
+ *   - PDF.js's floating "Highlight" button for text selections
+ * Without `rfV2=1` (Classic reader) behavior is exactly as before.
  */
 (function () {
   const params = new URLSearchParams(window.location.search);
@@ -18,7 +25,10 @@
 
   if (!rfSlug || !rfPdfId) return;
 
+  const isV2 = params.get('rfV2') === '1';
   let saving = false;
+  // v2: SHA-256 (hex) of the file as last loaded/saved; '' when unknown (no conflict check).
+  let baseShaPromise = Promise.resolve('');
 
   function postToParent(msg) {
     try {
@@ -43,7 +53,8 @@
     }
   }
 
-  async function saveToLibrary() {
+  async function saveToLibrary(opts) {
+    const force = Boolean(opts && opts.force);
     if (saving) return;
     const app = window.PDFViewerApplication;
     if (!app || !app.pdfDocument) {
@@ -67,16 +78,35 @@
       fd.append('file', blob, rfFilename);
       fd.append('replace_pdf_id', rfPdfId);
       fd.append('skip_figures', '1');
+      if (isV2 && !force) {
+        const expected = await baseShaPromise;
+        if (expected) fd.append('expected_sha256', expected);
+      }
 
       const res = await fetch(`/api/papers/${encodeURIComponent(rfSlug)}/pdf`, {
         method: 'POST',
         body: fd,
       });
+      if (res.status === 409 && isV2) {
+        let info = {};
+        try {
+          info = await res.json();
+        } catch (_) {}
+        postToParent({
+          type: 'RF_SAVE_RESULT',
+          ok: false,
+          conflict: true,
+          current_sha256: info.current_sha256 || '',
+          error: info.detail || 'This PDF changed on disk after it was opened.',
+        });
+        return;
+      }
       if (!res.ok) {
         const txt = await res.text();
         throw new Error(txt || `HTTP ${res.status}`);
       }
       const json = await res.json();
+      if (isV2 && json.content_sha256) baseShaPromise = Promise.resolve(json.content_sha256);
 
       // Clear PDF.js unsaved-changes dirty flag so closing doesn't prompt browser leave dialog
       try {
@@ -89,6 +119,7 @@
         type: 'RF_SAVE_RESULT',
         ok: true,
         annotations_count: json.annotations_count ?? 0,
+        content_sha256: json.content_sha256 || '',
       });
       postToParent({ type: 'RF_DIRTY_STATE', dirty: false });
     } catch (err) {
@@ -119,9 +150,13 @@
   window.addEventListener('message', function (e) {
     if (e.origin !== window.location.origin || !e.data) return;
     if (e.data.type === 'RF_SAVE_PDF') {
-      saveToLibrary();
+      saveToLibrary({ force: e.data.force === true });
     } else if (e.data.type === 'RF_SET_NIGHT') {
       applyNightFilter(Boolean(e.data.night));
+    } else if (isV2 && e.data.type === 'RF_SET_APPEARANCE') {
+      applyAppearance(e.data.mode);
+    } else if (isV2 && e.data.type === 'RF_GOTO') {
+      gotoLocation(e.data);
     }
   });
 
@@ -143,7 +178,229 @@
       if (typeof prevOnResetModified === 'function') prevOnResetModified.call(this);
       postToParent({ type: 'RF_DIRTY_STATE', dirty: false });
     };
-    postToParent({ type: 'RF_VIEWER_READY' });
+    if (isV2) {
+      startV2(app);
+      postToParent({
+        type: 'RF_VIEWER_READY',
+        numPages: app.pdfDocument.numPages,
+        fingerprint: (app.pdfDocument.fingerprints && app.pdfDocument.fingerprints[0]) || '',
+      });
+    } else {
+      postToParent({ type: 'RF_VIEWER_READY' });
+    }
+  }
+
+  // ---------------------------------------------------------------- Reader v2 only
+
+  // PDF.js fires `webviewerloaded` on the (same-origin) parent document before it reads
+  // its options; that is the supported moment to change AppOptions.
+  if (isV2) {
+    const onViewerLoaded = function (e) {
+      if (!e.detail || e.detail.source !== window) return;
+      cleanupViewerLoaded();
+      try {
+        const opts = window.PDFViewerApplicationOptions;
+        opts.set('enableHighlightFloatingButton', true);
+        // Reader v2 has its own Outline panel: open with PDF.js's sidebar closed (still toggleable).
+        opts.set('sidebarViewOnLoad', 0);
+      } catch (_) {}
+    };
+    let parentDoc = null;
+    try {
+      parentDoc = window.parent && window.parent !== window ? window.parent.document : null;
+    } catch (_) {}
+    const cleanupViewerLoaded = function () {
+      if (parentDoc) parentDoc.removeEventListener('webviewerloaded', onViewerLoaded);
+      document.removeEventListener('webviewerloaded', onViewerLoaded);
+    };
+    if (parentDoc) parentDoc.addEventListener('webviewerloaded', onViewerLoaded);
+    document.addEventListener('webviewerloaded', onViewerLoaded);
+    window.addEventListener('pagehide', cleanupViewerLoaded);
+  }
+
+  function applyAppearance(mode) {
+    applyNightFilter(mode === 'night');
+    let sepiaEl = document.getElementById('rf-sepia-pdf-style');
+    if (mode === 'sepia') {
+      if (!sepiaEl) {
+        sepiaEl = document.createElement('style');
+        sepiaEl.id = 'rf-sepia-pdf-style';
+        sepiaEl.textContent =
+          '#viewer .page canvas, #viewer .page .canvasWrapper { filter: sepia(0.32) saturate(1.15) brightness(0.97) contrast(0.96); }';
+        document.head.appendChild(sepiaEl);
+      }
+    } else if (sepiaEl) {
+      sepiaEl.remove();
+    }
+  }
+
+  // Position reports are only persisted after the reader actually moved: before that, the
+  // viewer may sit on p. 1 while the parent is still asking "Resume at p. N?".
+  let userMoved = false;
+  function markUserMoved() {
+    userMoved = true;
+  }
+
+  function whenInitialViewSet(app) {
+    return new Promise(function (resolve) {
+      const started = Date.now();
+      (function check() {
+        if (app.isInitialViewSet && app.pdfViewer && app.pdfViewer.pagesCount > 0) {
+          // let setInitialView's own scroll settle first
+          requestAnimationFrame(function () {
+            requestAnimationFrame(resolve);
+          });
+        } else if (Date.now() - started < 15000) {
+          setTimeout(check, 50);
+        }
+      })();
+    });
+  }
+
+  async function gotoLocation(msg) {
+    const app = window.PDFViewerApplication;
+    if (!app || !app.pdfViewer) return;
+    await whenInitialViewSet(app);
+    if (!msg.user && userMoved) return; // don't yank the reader after they started scrolling
+    const page = Math.max(1, Math.min(Number(msg.page) || 1, app.pdfViewer.pagesCount || 1));
+    if (msg.user) markUserMoved();
+    const top = typeof msg.top === 'number' && isFinite(msg.top) ? msg.top : null;
+    if (top === null) {
+      app.pdfViewer.scrollPageIntoView({ pageNumber: page });
+    } else {
+      app.pdfViewer.scrollPageIntoView({ pageNumber: page, destArray: [null, { name: 'XYZ' }, null, top, null] });
+    }
+  }
+
+  async function computeSha(app) {
+    try {
+      if (!window.crypto || !window.crypto.subtle) return '';
+      const data = await app.pdfDocument.getData();
+      const digest = await window.crypto.subtle.digest('SHA-256', data);
+      return Array.from(new Uint8Array(digest))
+        .map(function (b) {
+          return b.toString(16).padStart(2, '0');
+        })
+        .join('');
+    } catch (_) {
+      return '';
+    }
+  }
+
+  async function sendOutline(app) {
+    const doc = app.pdfDocument;
+    const items = [];
+    try {
+      const outline = await doc.getOutline();
+      const walk = async function (nodes, depth) {
+        for (const node of nodes || []) {
+          if (items.length >= 1000) return;
+          let page = 0;
+          let top = null;
+          try {
+            let dest = node.dest;
+            if (typeof dest === 'string') dest = await doc.getDestination(dest);
+            if (Array.isArray(dest) && dest.length) {
+              const ref = dest[0];
+              if (ref && typeof ref === 'object') page = (await doc.getPageIndex(ref)) + 1;
+              else if (Number.isInteger(ref)) page = ref + 1;
+              const kind = dest[1] && dest[1].name;
+              if (kind === 'XYZ' && typeof dest[3] === 'number') top = dest[3];
+              else if ((kind === 'FitH' || kind === 'FitBH') && typeof dest[2] === 'number') top = dest[2];
+            }
+          } catch (_) {}
+          if (page > 0) items.push({ title: String(node.title || '').trim() || '(untitled)', page: page, depth: depth, top: top });
+          if (node.items && node.items.length) await walk(node.items, depth + 1);
+        }
+      };
+      await walk(outline, 0);
+    } catch (_) {}
+    postToParent({ type: 'RF_OUTLINE', items: items });
+  }
+
+  function watchPosition(app) {
+    let last = null;
+    let timer = null;
+    const flush = function () {
+      timer = null;
+      if (!last) return;
+      postToParent({
+        type: 'RF_PAGE_CHANGED',
+        page: last.pageNumber,
+        scale: last.scale,
+        top: typeof last.top === 'number' ? Math.round(last.top) : null,
+        user: userMoved,
+      });
+    };
+    app.eventBus.on('updateviewarea', function (evt) {
+      last = evt && evt.location;
+      if (timer === null) timer = setTimeout(flush, 400);
+    });
+    ['wheel', 'keydown', 'pointerdown', 'touchstart'].forEach(function (t) {
+      window.addEventListener(t, markUserMoved, { capture: true, passive: true });
+    });
+  }
+
+  function watchSelection() {
+    let shown = false;
+    let pointerDown = false;
+    let timer = null;
+
+    const report = function () {
+      timer = null;
+      const sel = window.getSelection();
+      let payload = null;
+      if (sel && !sel.isCollapsed && sel.rangeCount > 0) {
+        const range = sel.getRangeAt(0);
+        const startEl =
+          range.startContainer.nodeType === 1 ? range.startContainer : range.startContainer.parentElement;
+        const pageEl = startEl && startEl.closest ? startEl.closest('#viewer .page') : null;
+        const text = sel.toString().replace(/\s+/g, ' ').trim();
+        if (pageEl && text) {
+          const r = range.getBoundingClientRect();
+          payload = {
+            text: text.slice(0, 4000),
+            page: Number(pageEl.getAttribute('data-page-number')) || 1,
+            rect: { x: r.left, y: r.top, width: r.width, height: r.height },
+          };
+        }
+      }
+      if (payload || shown) postToParent({ type: 'RF_SELECTION', selection: payload });
+      shown = Boolean(payload);
+    };
+    const schedule = function (ms) {
+      if (timer !== null) clearTimeout(timer);
+      timer = setTimeout(report, ms);
+    };
+
+    document.addEventListener('selectionchange', function () {
+      if (!pointerDown) schedule(250);
+    });
+    window.addEventListener('pointerdown', function () {
+      pointerDown = true;
+    }, true);
+    window.addEventListener('pointerup', function () {
+      pointerDown = false;
+      schedule(30);
+    }, true);
+    // Positions go stale while scrolling: hide, then re-measure once scrolling stops.
+    const container = document.getElementById('viewerContainer');
+    if (container) {
+      container.addEventListener('scroll', function () {
+        if (shown) {
+          shown = false;
+          postToParent({ type: 'RF_SELECTION', selection: null });
+        }
+        schedule(200);
+      }, { passive: true });
+    }
+  }
+
+  function startV2(app) {
+    baseShaPromise = computeSha(app);
+    watchPosition(app);
+    watchSelection();
+    sendOutline(app);
   }
 
   if (document.readyState === 'loading') {

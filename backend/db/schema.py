@@ -451,6 +451,18 @@ def init_db(db_path: Path | str | None = None) -> sqlite3.Connection:
         if col not in dicols:
             conn.execute(f"ALTER TABLE digest_items ADD COLUMN {col} {ddl}")
 
+    # Reader v2 (docs/plans/paperdesk-overhaul.md, Phase 1): content hash for save-conflict
+    # detection and server-side resume position. Written only by the reader endpoints.
+    ppcols = {r[1] for r in conn.execute("PRAGMA table_info(paper_pdfs)").fetchall()}
+    for col, ddl in [
+        ("content_sha256", "TEXT DEFAULT ''"),
+        ("last_page", "INTEGER DEFAULT 0"),
+        ("last_position_json", "TEXT DEFAULT ''"),
+        ("last_opened_at", "TEXT DEFAULT ''"),
+    ]:
+        if col not in ppcols:
+            conn.execute(f"ALTER TABLE paper_pdfs ADD COLUMN {col} {ddl}")
+
     scols = {r[1] for r in conn.execute("PRAGMA table_info(surveys)").fetchall()}
     for col, ddl in [
         ("is_pinned", "INTEGER DEFAULT 0"),

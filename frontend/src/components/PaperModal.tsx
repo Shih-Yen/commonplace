@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import {
   AppWindow,
   BookOpen,
@@ -9,6 +9,7 @@ import {
   Download,
   ExternalLink,
   FileText,
+  FolderOpen,
   Highlighter,
   Pencil,
   Pin,
@@ -24,6 +25,7 @@ import { PaperDetail, PaperPdfAttachment } from '../types'
 import { MarkdownView } from './MarkdownView'
 import { ConfidenceBadge, SourceTypeBadge } from './ConfidenceBadge'
 import { PdfReaderModal } from './PdfReaderModal'
+import { appendToNotes, formatAnnotationsBlock } from '../lib/annotations'
 import { ExportCitationsMenu } from './ExportCitationsMenu'
 import { resolvePaperSourceUrl, useExtensionBridge } from '../hooks/useExtensionBridge'
 
@@ -104,6 +106,10 @@ export const PaperModal: React.FC<Props> = ({ slug, onClose, onOpenPaper, onOpen
       }
     },
   })
+
+  // Latest notes (incl. unsaved textarea edits), so back-to-back appends from the reader don't drop text.
+  const notesRef = useRef(notes)
+  notesRef.current = notes
 
   if (!slug) return null
 
@@ -207,16 +213,27 @@ export const PaperModal: React.FC<Props> = ({ slug, onClose, onOpenPaper, onOpen
     }
   }
 
-  const appendAnnotationsToNotes = async (pdf: PaperPdfAttachment) => {
-    if (!paper || !pdf.annotations?.length) return
-    const lines = pdf.annotations.map((a) => {
-      const q = a.quote ? `> "${a.quote}" (p. ${a.page})` : `(p. ${a.page})`
-      return a.note ? `${q}\n- ${a.note}` : q
-    })
-    const block = `\n\n### PDF Highlights (${pdf.label})\n` + lines.join('\n\n')
-    const merged = (notes.trim() + block).trim()
+  const handleRevealPdf = async (pdf: PaperPdfAttachment) => {
+    if (!paper) return
+    setPdfNotice(null)
+    try {
+      await api.revealPaperPdf(paper.slug, pdf.id)
+      setPdfNotice(`Revealed "${pdf.label}" in Finder.`)
+    } catch (e: any) {
+      alert(`Could not reveal file: ${e.message}`)
+    }
+  }
+
+  const appendBlockToNotes = async (block: string) => {
+    const merged = appendToNotes(notesRef.current, block)
+    notesRef.current = merged
     setNotes(merged)
     await patch({ user_notes: merged })
+  }
+
+  const appendAnnotationsToNotes = async (pdf: PaperPdfAttachment) => {
+    if (!paper || !pdf.annotations?.length) return
+    await appendBlockToNotes(formatAnnotationsBlock(pdf.label, pdf.annotations))
     setPdfNotice(`Appended ${pdf.annotations.length} highlights to Personal Notes.`)
   }
 
@@ -912,6 +929,21 @@ export const PaperModal: React.FC<Props> = ({ slug, onClose, onOpenPaper, onOpen
                               <ExternalLink className="w-3 h-3" /> Tab
                             </a>
                             <button
+                              onClick={() => handleRevealPdf(pdf)}
+                              className="px-2 py-1 rounded border border-stone-200 bg-white hover:bg-stone-50 text-stone-600 inline-flex items-center gap-1"
+                              title="Reveal this PDF file in Finder"
+                            >
+                              <FolderOpen className="w-3 h-3" /> Reveal
+                            </button>
+                            <a
+                              href={api.paperPdfDownloadUrl(paper.slug, pdf.id)}
+                              download
+                              className="px-2 py-1 rounded border border-stone-200 bg-white hover:bg-stone-50 text-stone-600 inline-flex items-center gap-1"
+                              title="Save As… (download a copy named Author_Year_slug.pdf)"
+                            >
+                              <Download className="w-3 h-3" /> Save As
+                            </a>
+                            <button
                               onClick={() => handleSyncAnnotations(pdf)}
                               disabled={syncingPdfId === pdf.id}
                               className="px-2 py-1 rounded border border-amber-200 bg-amber-50 hover:bg-amber-100 text-amber-800 inline-flex items-center gap-1 disabled:opacity-50"
@@ -1107,6 +1139,7 @@ export const PaperModal: React.FC<Props> = ({ slug, onClose, onOpenPaper, onOpen
             setPaper(fresh)
             onUpdated?.()
           }}
+          onAppendNotes={appendBlockToNotes}
         />
       )}
     </div>

@@ -2,8 +2,8 @@
 
 (a) A static scan over every SQL string in ``backend/`` flags any write to
     ``is_read`` outside an explicit allowlist of user-driven handlers.
-(b) Behavioral checks: ingest, PDF upload/replace/annotation sync and search
-    leave ``is_read`` at 0; the user's own PATCH still works.
+(b) Behavioral checks: ingest, PDF upload/replace/annotation sync, reader
+    position saves, downloads and search leave ``is_read`` at 0; the user's own PATCH still works.
 """
 from __future__ import annotations
 
@@ -117,6 +117,8 @@ def test_ingest_and_pdf_flows_never_mark_read(
     )
     assert replaced.status_code == 200, replaced.text
     assert client.post(f"/api/papers/{slug}/pdfs/{pdf_id}/sync-annotations").status_code == 200
+    assert client.put(f"/api/papers/{slug}/pdfs/{pdf_id}/position", json={"page": 3}).status_code == 200
+    assert client.get(f"/api/papers/{slug}/pdfs/{pdf_id}/download").status_code == 200
     assert client.get(f"/api/papers/{slug}").status_code == 200
     assert client.get("/api/papers", params={"q": "Invariant highlight", "mode": "keyword"}).status_code == 200
 

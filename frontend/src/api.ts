@@ -47,6 +47,21 @@ export const api = {
     req<any>(`/api/papers/${encodeURIComponent(slug)}/pdfs/${pdfId}`, { method: 'DELETE' }),
   openPaperPdfNative: (slug: string, pdfId: number) =>
     req<any>(`/api/papers/${encodeURIComponent(slug)}/pdfs/${pdfId}/open-native`, { method: 'POST' }),
+  savePdfPosition: (
+    slug: string,
+    pdfId: number,
+    body: { page: number; top?: number | null; sha256?: string },
+    opts?: { keepalive?: boolean },
+  ) =>
+    req<any>(`/api/papers/${encodeURIComponent(slug)}/pdfs/${pdfId}/position`, {
+      method: 'PUT',
+      body: JSON.stringify(body),
+      keepalive: opts?.keepalive,
+    }),
+  revealPaperPdf: (slug: string, pdfId: number) =>
+    req<any>(`/api/papers/${encodeURIComponent(slug)}/pdfs/${pdfId}/reveal`, { method: 'POST' }),
+  paperPdfDownloadUrl: (slug: string, pdfId: number) =>
+    `/api/papers/${encodeURIComponent(slug)}/pdfs/${pdfId}/download`,
   syncPaperPdfAnnotations: (slug: string, pdfId: number) =>
     req<any>(`/api/papers/${encodeURIComponent(slug)}/pdfs/${pdfId}/sync-annotations`, { method: 'POST' }),
 

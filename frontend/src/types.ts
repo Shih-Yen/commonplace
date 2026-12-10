@@ -58,6 +58,14 @@ export interface PaperPdfAnnotation {
   kind: string
   quote: string
   note: string
+  /** [x0, y0, x1, y1] in PDF user space (origin bottom-left), when known. */
+  rect?: number[]
+}
+
+export interface PdfReadingPosition {
+  page?: number
+  top?: number | null
+  sha256?: string
 }
 
 export interface PaperPdfAttachment {
@@ -71,6 +79,13 @@ export interface PaperPdfAttachment {
   annotations_count: number
   exists: boolean
   created_at: string
+  /** Reader v2: hash of the file on disk (save-conflict detection). */
+  content_sha256?: string
+  /** Reader v2: server-side resume position (0 = never opened in v2). */
+  last_page?: number
+  last_position?: PdfReadingPosition
+  /** SQLite UTC timestamp ('YYYY-MM-DD HH:MM:SS') of the last saved position. */
+  last_opened_at?: string
 }
 
 export interface PaperDetail extends PaperSummary {
