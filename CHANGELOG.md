@@ -1,0 +1,56 @@
+# Changelog
+
+All notable changes to Commonplace. Versions follow [Semantic Versioning](https://semver.org/); the format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+
+## [1.1.0] — 2026-12-10
+
+A new in-app PDF reader, accurate Key Figures, and one-click paper import from the browser. The reader and import ideas were inspired by [boyden/PaperDesk](https://github.com/boyden/PaperDesk) and written independently (no PaperDesk code is used; see [`docs/plans/paperdesk-overhaul.md`](docs/plans/paperdesk-overhaul.md)).
+
+### Added
+- **New in-app PDF reader** (Mozilla PDF.js with in-place save) with a resizable side panel:
+  - **Highlights**: every highlight and note saved in the PDF, jump to page, **Append to Notes**, **Sync Notes**.
+  - **Outline**: the PDF's table of contents, following your scroll position.
+  - **Figures**: caption-anchored figures and tables, a floating zoomable figure window with previous/next, a pinned-figure strip, and jump-to-figure.
+  - **References**: the parsed bibliography with *In Library* badges, 1-click resolve and import, and a reference card when you click an in-text citation.
+  - **Ask this paper**: answers grounded in the paper's notes and page-tagged full text, with `[p. N]` citations, an optional page range, an attached passage or figure, an LLM provider menu, and a `$0` **Copy** handoff to a desktop agent.
+  - Resume where you left off (per PDF), a text-selection popover (append to notes, ask), appearance that follows the app theme, and a warning with **Reload from disk** / **Overwrite with this version** when the file changed on disk after opening (e.g. edited in Preview).
+- **Choose Key Figures in the reader**: ★ on any figure in the Figures tab (up to 4), with **Reset to automatic**. Your choice is never overwritten by automatic refreshes.
+- **Direct browser import**: the extension's toolbar popup imports the paper you are viewing (DOI / arXiv / PubMed / bioRxiv / page metadata, or Page 1 of an open PDF tab) with a duplicate check, topic suggestions, optional deep-read queueing and the PDF attached, or attaches the PDF to an existing match. It complements **Open & Catch PDF**, which starts from inside Commonplace.
+- **Reveal in Finder** and **Save As** (named `FirstAuthor_Year_slug.pdf`) in the reader header and on every attachment row.
+- **Concepts**: Cross-Topic Bridges, Connected Concepts pills and a zero-CPU local ego-graph.
+- API: `/api/ext/v1/resolve`, `/resolve-pdf` and `/import` (idempotent by `request_id`); per-PDF `figures`, `references`, `position`, `reveal` and `download` routes; `POST /api/papers/{slug}/ask`, `GET /api/ask/status`; `PUT /api/papers/{slug}/key-figures`; `GET /api/health`. Documented in [`docs/SCHEMAS.md`](docs/SCHEMAS.md) §6–7.
+- CLI: `./rf refigure --slug <slug> | --all [--dry-run] [--include-curated]` re-detects figures and re-picks automatic Key Figures.
+- Development: an offline pytest suite (128 tests, no network, temp data directory) and `scripts/test-server.sh`, an isolated test server on port 8766 that snapshots the database and clones `pdfs/`.
+
+### Changed
+- **Key Figures** (the paper page's figures, formerly "Extracted Figures") now come from the same caption-anchored detection as the reader: main-text figures by number (Figure 1 is usually the overview), then supplementary / extended-data figures, then tables. Repeated appendix labels and thin partial crops are skipped. Files are written as `pdfs/images/<slug>/key<N>_<label>.png`. Hand-curated sets (for example from deep reads) are kept.
+- The extension fetches PDFs as a stream with a 150 MB cap, checks the `%PDF-` signature, and explains 401/403 responses.
+- Version `1.1.0` in the backend, frontend and extension.
+
+### Removed
+- The Classic PDF reader and its reader-version toggle (the new reader is the only in-app reader; the stale `rf-reader-version` preference is cleared automatically).
+
+### Fixed
+- Key figures captured when a PDF was added were often a table, a single tile of a composite figure, or a raw embedded image.
+- Author lists with parenthetical affiliation notes produced wrong first authors and fake authors, which leaked into cite keys and BibTeX / RIS / CSL-JSON exports.
+- Night and sepia page filters never applied in the PDF viewer (PDF.js's CSP blocked the injected styles); night mode no longer inverts twice.
+- *Ask My Library* now falls back between LLM providers correctly, uses updated default models, and shows synthesis errors.
+
+### Security
+- The local API rejects requests addressed to non-loopback hosts (DNS rebinding) and write requests from other websites (CSRF). Its own page, the Vite dev server, browser extensions and clients without an `Origin` header (curl, `./rf`, automations) are unaffected. Responses carry `nosniff`, `no-referrer` and `X-Frame-Options: SAMEORIGIN`.
+- The extension's **Server** setting accepts only loopback addresses, so captured PDFs never leave your machine.
+
+### Upgrade notes
+- Database changes are additive and apply automatically on the next server start: new tables `pdf_figures`, `pdf_references`, `pdf_page_text` and `ext_import_requests`; new `paper_pdfs` columns (`content_sha256`, `last_page`, `last_position_json`, `last_opened_at`, `source_url`) and `papers.key_figures_json`.
+- Rebuild the web app (`cd frontend && npm run build`) and restart the server.
+- Reload the unpacked extension (`edge://extensions` or `chrome://extensions` → **Reload**) so it picks up version 1.1.0.
+- Optional: re-pick older automatic Key Figures with `./rf refigure --all --dry-run`, then `./rf refigure --all` (about 1–11 s per PDF). It keeps figures chosen in the reader and hand-curated sets, and never deletes images other than its own `key<N>_*.png` files, so images embedded in notes stay intact.
+
+## [1.0.0] — 2026-12-08
+
+Initial public release of Commonplace: structured editorial briefings, 3-tier credibility screening, hybrid local search with an external literature split-view, an embedding-gated concept graph, emerging signals and primer pages, scheduled agent pipelines, the in-app PDF.js reader with multi-PDF attachments, the PDF Catcher browser extension, PI & lab intelligence, living surveys with scoped citation export, tracked-journal settings and an installable desktop PWA. See the [README](README.md) for details.
+
+> Earlier `v2.x` tags belong to the private *Research Feed* history before the public restart at 1.0.0 and are not part of this changelog.
+
+[1.1.0]: https://github.com/Shih-Yen/commonplace/compare/v1.0.0...v1.1.0
+[1.0.0]: https://github.com/Shih-Yen/commonplace/releases/tag/v1.0.0

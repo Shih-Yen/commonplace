@@ -481,7 +481,7 @@ Modify `backend/api/helpers.py::synthesize_answer_optional` with **additive keyw
 
 ### Phase 4 — Hardening, default flip, docs, release
 
-> **Status (2026-12-10):** done on `feat/pd4-retire-classic-key-figures`, except the release tag (after the merge to `main`). Classic retired; docs updated (README features + license notes, USER_GUIDE §3, extension README, SCHEMAS §7, ROADMAP); version `1.1.0`. The two optional items (extension pairing, CSP header) stay deferred and are listed in the ROADMAP wishlist with the other leftovers. The figure-capture bug from the ROADMAP was fixed in the same branch (`backend/pdf/key_figures.py`).
+> **Status (2026-12-10):** done on `feat/pd4-retire-classic-key-figures`, merged to `main` and released as `v1.1.0` (see `CHANGELOG.md`). Classic retired; docs updated (README features + license notes, USER_GUIDE §3, extension README, SCHEMAS §7, ROADMAP); version `1.1.0`. The two optional items (extension pairing, CSP header) stay deferred and are listed in the ROADMAP wishlist with the other leftovers. The figure-capture bug from the ROADMAP was fixed in the same branch (`backend/pdf/key_figures.py`).
 
 - ~~**Flip `readerVersion` to `'v2'`** once the parity checklist (Phase 1 acceptance plus a week of daily use) passes. Keep the **Classic** toggle for at least one minor release.~~
   **Done differently (2026-12-10, user decision):** after testing Reader v2 on the test server, the user retired the Classic reader outright instead of keeping a toggle. `ClassicPdfReader.tsx` and the `rf-reader-version` preference are gone (the stale key is removed on first open), the bridge's Classic-only `RF_SET_NIGHT` message is dropped, and Reader v2 is the only in-app reader.

@@ -32,7 +32,7 @@ For each queued paper (launch parallel subagents or process cleanly in batches):
    and stop. Never fabricate a deep-read from an abstract alone. (Non-paper items like blog posts/policy announcements may proceed from web content.)
 
 ### Step B — Extract Figures (optional, if PDF present)
-If a local PDF exists and `figures` is empty, extract up to 2 key figures using PyMuPDF (`backend.api.helpers.extract_pdf_figures`).
+If a local PDF exists and `figures` is empty, extract up to 2 key figures using PyMuPDF (`backend.api.helpers.extract_pdf_figures(pdf_path, slug)`). It uses caption-anchored detection (main-text figures by number, then supplementary figures, then tables), writes `pdfs/images/<slug>/key<N>_<label>.png` and returns their paths, or `[]` when no captioned figure is found. Pass `figures: []` to keep the paper's current Key Figures (for example ones the user chose in the reader). Images you embed in `body_md` are never deleted by Commonplace.
 
 ### Step C — Concept Resolution (Anti-Synonym Guard!)
 For 2–4 major concepts touched by the paper, call:

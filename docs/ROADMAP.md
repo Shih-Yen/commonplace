@@ -109,7 +109,7 @@ Now that **Commonplace** is published publicly (`Shih-Yen/commonplace`), all fut
    - Build new features or multi-step refactors on a short-lived branch (`feat/<name>`, `fix/<name>`), test locally (using `./rf backup` or an isolated port `8766` + temporary `RF_DB_PATH` for risky DB changes), then merge cleanly into `main` and delete the branch.
 2. **Semantic Versioning (`vMAJOR.MINOR.PATCH`) via Git Tags & Releases:**
    - `vX.Y.Z` tags on `main` mark stable releases (`PATCH` = bug fixes, `MINOR` = backward-compatible features, `MAJOR` = breaking CLI/API/schema changes; optional `vX.Y.0-beta.1` tags for pre-releases).
-   - Keep versions synced in `backend/api/main.py`, `frontend/package.json` and `extension/manifest.json` (currently `1.1.0`).
+   - Keep versions synced in `backend/api/main.py`, `frontend/package.json` and `extension/manifest.json` (currently `1.1.0`), and record each release in [`CHANGELOG.md`](../CHANGELOG.md).
 3. **Backward Compatibility & Additive Migrations:**
    - SQLite schema updates in `init_db()` must be additive and idempotent (`CREATE TABLE IF NOT EXISTS`, `ALTER TABLE ... ADD COLUMN ... DEFAULT ...`) so existing users' `data/research.db` upgrades cleanly on restart.
    - Preserve `./rf` CLI flags and `docs/SCHEMAS.md` JSON contracts for external agent automations, and keep optional integrations (browser extension, Gmail/Notion, LLM keys) gracefully degrading when absent.
