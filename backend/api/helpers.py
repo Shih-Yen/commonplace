@@ -1,6 +1,7 @@
 """Helper utilities: BibTeX formatting, safe SQLite backup, PDF figure extraction, and optional LLM Q&A."""
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -8,6 +9,7 @@ import shutil
 import sqlite3
 import subprocess
 import time
+import unicodedata
 from pathlib import Path
 from typing import Any
 
@@ -271,6 +273,44 @@ def extract_pdf_figures(pdf_path: Path, slug: str, max_figs: int = 2) -> list[st
     return saved
 
 
+def _pdf_space_rect(rect: Any, page: Any) -> list[float]:
+    """Annotation rect in PDF user space (origin bottom-left, like PDF.js destinations)."""
+    try:
+        r = rect * ~page.transformation_matrix
+        r.normalize()
+        return [round(r.x0, 1), round(r.y0, 1), round(r.x1, 1), round(r.y1, 1)]
+    except Exception:
+        return []
+
+
+def file_sha256(path: Path) -> str:
+    """Hex SHA-256 of a file's bytes, or '' if it does not exist."""
+    if not path.is_file():
+        return ""
+    h = hashlib.sha256()
+    with path.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def pdf_download_filename(paper: sqlite3.Row | dict[str, Any], label: str = "", is_primary: bool = True) -> str:
+    """Clean `FirstAuthor_Year_slug[_Label].pdf` name for "Save As" downloads."""
+
+    def ascii_token(text: str, limit: int) -> str:
+        text = unicodedata.normalize("NFKD", text or "").encode("ascii", "ignore").decode("ascii")
+        return re.sub(r"[^A-Za-z0-9-]+", "-", text).strip("-")[:limit].strip("-")
+
+    # Drop parenthetical affiliations/notes first, e.g. "A. Chen et al. (B. Yu, HKU; ...)" -> Chen.
+    authors = _parse_author_list(re.sub(r"\([^)]*\)?", " ", paper["authors"] or ""))
+    first = ascii_token(authors[0][1], 40) if authors else ""
+    year = re.sub(r"[^0-9]", "", (paper["pub_date"] or "")[:4])
+    parts = [first or "Paper", year, ascii_token(paper["slug"] or "", 60)]
+    if not is_primary and label:
+        parts.append(ascii_token(label, 30))
+    return "_".join(p for p in parts if p) + ".pdf"
+
+
 def extract_pdf_annotations(pdf_path: Path) -> list[dict[str, Any]]:
     """Extract highlights, underlines, and sticky/freetext notes embedded in a PDF (e.g., from Apple Preview)."""
     try:
@@ -317,6 +357,7 @@ def extract_pdf_annotations(pdf_path: Path) -> list[dict[str, Any]]:
                             "kind": atype.lower(),
                             "quote": quote[:1200],
                             "note": note[:1200],
+                            "rect": _pdf_space_rect(annot.rect, page),
                         }
                     )
         doc.close()

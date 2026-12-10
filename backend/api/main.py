@@ -1,6 +1,7 @@
 """FastAPI backend for Commonplace."""
 from __future__ import annotations
 
+import hashlib
 import json
 import mimetypes
 import os
@@ -17,9 +18,9 @@ mimetypes.add_type("text/plain", ".ftl")
 from dotenv import load_dotenv
 from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, PlainTextResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from backend.api.helpers import (
     export_bibtex,
@@ -27,7 +28,9 @@ from backend.api.helpers import (
     export_ris,
     extract_pdf_annotations,
     extract_pdf_figures,
+    file_sha256,
     format_bibtex,
+    pdf_download_filename,
     run_safe_backup,
     synthesize_answer_optional,
 )
@@ -642,7 +645,8 @@ def get_paper(slug: str) -> dict[str, Any]:
             conn.commit()
         pdf_rows = conn.execute(
             """
-            SELECT id, label, file_path, orig_filename, size_bytes, is_primary, annotations_json, created_at
+            SELECT id, label, file_path, orig_filename, size_bytes, is_primary, annotations_json, created_at,
+                   content_sha256, last_page, last_position_json, last_opened_at
             FROM paper_pdfs
             WHERE paper_id = ?
             ORDER BY is_primary DESC, id ASC
@@ -654,6 +658,17 @@ def get_paper(slug: str) -> dict[str, Any]:
             pabs = ROOT_DIR / pr["file_path"]
             sz = pr["size_bytes"] or (pabs.stat().st_size if pabs.exists() else 0)
             anns = json.loads(pr["annotations_json"] or "[]")
+            sha = pr["content_sha256"] or ""
+            if not sha and pabs.is_file():
+                # Lazy backfill for rows that predate the column, so the reader's
+                # save-conflict check (409) works from the very first edit.
+                sha = file_sha256(pabs)
+                conn.execute("UPDATE paper_pdfs SET content_sha256 = ? WHERE id = ?", (sha, pr["id"]))
+                conn.commit()
+            try:
+                last_position = json.loads(pr["last_position_json"] or "{}")
+            except ValueError:
+                last_position = {}
             pdfs.append(
                 {
                     "id": pr["id"],
@@ -666,6 +681,10 @@ def get_paper(slug: str) -> dict[str, Any]:
                     "annotations_count": len(anns),
                     "exists": pabs.exists(),
                     "created_at": pr["created_at"],
+                    "content_sha256": sha,
+                    "last_page": pr["last_page"] or 0,
+                    "last_position": last_position,
+                    "last_opened_at": pr["last_opened_at"] or "",
                 }
             )
         # Check whether this paper's senior/corresponding PI(s) are already pinned in any Topic's Key Labs
@@ -998,7 +1017,8 @@ async def upload_paper_pdf(
     label: str = Form(default=""),
     replace_pdf_id: int | None = Form(default=None),
     skip_figures: bool = Form(default=False),
-) -> dict[str, Any]:
+    expected_sha256: str = Form(default=""),
+) -> Any:
     """Upload or replace a PDF for a paper (primary stays at pdfs/<slug>.pdf; supplements under pdfs/attachments/<slug>/)."""
     conn = get_conn()
     try:
@@ -1023,18 +1043,33 @@ async def upload_paper_pdf(
                 raise HTTPException(404, "Target PDF not found")
             rel_path = erow["file_path"]
             dest = ROOT_DIR / rel_path
+            if expected_sha256.strip():
+                # Reader v2 sends the hash of the bytes it opened. If the file changed on disk
+                # since then (e.g. edited in Preview via "Native App"), refuse to overwrite.
+                current_sha = file_sha256(dest)
+                if current_sha and current_sha != expected_sha256.strip().lower():
+                    return JSONResponse(
+                        status_code=409,
+                        content={
+                            "conflict": "modified_on_disk",
+                            "current_sha256": current_sha,
+                            "detail": "This PDF changed on disk after it was opened in the reader.",
+                        },
+                    )
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_bytes(content)
+            new_sha = hashlib.sha256(content).hexdigest()
             anns = extract_pdf_annotations(dest)
             ann_text = "\n".join(f"{a['quote']} {a['note']}".strip() for a in anns)
             new_label = label.strip() or erow["label"]
             conn.execute(
                 """
                 UPDATE paper_pdfs
-                SET label = ?, orig_filename = ?, size_bytes = ?, annotations_json = ?, annotations_text = ?
+                SET label = ?, orig_filename = ?, size_bytes = ?, annotations_json = ?, annotations_text = ?,
+                    content_sha256 = ?
                 WHERE id = ?
                 """,
-                (new_label, orig_name, len(content), json.dumps(anns), ann_text, replace_pdf_id),
+                (new_label, orig_name, len(content), json.dumps(anns), ann_text, new_sha, replace_pdf_id),
             )
             figs: list[str] = []
             if erow["is_primary"] and not skip_figures:
@@ -1057,6 +1092,7 @@ async def upload_paper_pdf(
                 "annotations_count": len(anns),
                 "annotations": anns,
                 "replaced": True,
+                "content_sha256": new_sha,
             }
 
         # Case 2: Check whether a primary PDF already exists
@@ -1091,12 +1127,14 @@ async def upload_paper_pdf(
 
         anns = extract_pdf_annotations(dest)
         ann_text = "\n".join(f"{a['quote']} {a['note']}".strip() for a in anns)
+        new_sha = hashlib.sha256(content).hexdigest()
         cur = conn.execute(
             """
-            INSERT INTO paper_pdfs (paper_id, label, file_path, orig_filename, size_bytes, is_primary, annotations_json, annotations_text)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO paper_pdfs (paper_id, label, file_path, orig_filename, size_bytes, is_primary, annotations_json,
+                                    annotations_text, content_sha256)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
-            (pid, chosen_label, rel_path, orig_name, len(content), is_primary, json.dumps(anns), ann_text),
+            (pid, chosen_label, rel_path, orig_name, len(content), is_primary, json.dumps(anns), ann_text, new_sha),
         )
         new_id = cur.lastrowid
 
@@ -1124,6 +1162,7 @@ async def upload_paper_pdf(
             "pdf_path": rel_path,
             "figures": figs,
             "deep_read_status": new_status,
+            "content_sha256": new_sha,
         }
     finally:
         conn.close()
@@ -1220,6 +1259,83 @@ def open_paper_pdf_native(slug: str, pdf_id: int) -> dict[str, Any]:
         conn.close()
 
 
+def _paper_pdf_target(conn: Any, slug: str, pdf_id: int) -> tuple[Any, Any, Path]:
+    """(paper row, paper_pdfs row, resolved file path inside pdfs/) or 404."""
+    paper = conn.execute("SELECT * FROM papers WHERE slug = ?", (slug,)).fetchone()
+    if not paper:
+        raise HTTPException(404, "Paper not found")
+    prow = conn.execute(
+        "SELECT * FROM paper_pdfs WHERE id = ? AND paper_id = ?",
+        (pdf_id, paper["id"]),
+    ).fetchone()
+    if not prow:
+        raise HTTPException(404, "PDF not found")
+    target = (ROOT_DIR / prow["file_path"]).resolve()
+    if not target.is_relative_to(PDF_DIR.resolve()):
+        raise HTTPException(404, "PDF file not found on disk")
+    return paper, prow, target
+
+
+class PdfPosition(BaseModel):
+    page: int = Field(ge=1, le=100000)
+    top: float | None = None
+    sha256: str = ""
+
+
+@app.put("/api/papers/{slug}/pdfs/{pdf_id}/position")
+def save_pdf_position(slug: str, pdf_id: int, body: PdfPosition) -> dict[str, Any]:
+    """Remember where the reader left off. Writes only paper_pdfs.last_* (never papers.is_read)."""
+    conn = get_conn()
+    try:
+        _paper, prow, _target = _paper_pdf_target(conn, slug, pdf_id)
+        position = {"page": body.page, "top": body.top, "sha256": body.sha256[:64]}
+        conn.execute(
+            "UPDATE paper_pdfs SET last_page = ?, last_position_json = ?, last_opened_at = datetime('now') WHERE id = ?",
+            (body.page, json.dumps(position), prow["id"]),
+        )
+        conn.commit()
+        return {"ok": True, "last_page": body.page}
+    finally:
+        conn.close()
+
+
+@app.post("/api/papers/{slug}/pdfs/{pdf_id}/reveal")
+def reveal_paper_pdf(slug: str, pdf_id: int) -> dict[str, Any]:
+    """Show the PDF file in Finder (macOS) or open its folder (Linux)."""
+    import platform
+    import subprocess
+
+    conn = get_conn()
+    try:
+        _paper, _prow, target = _paper_pdf_target(conn, slug, pdf_id)
+    finally:
+        conn.close()
+    if not target.is_file():
+        raise HTTPException(404, "PDF file not found on disk")
+    sys_name = platform.system()
+    if sys_name == "Darwin":
+        subprocess.Popen(["open", "-R", str(target)])
+    elif sys_name == "Linux":
+        subprocess.Popen(["xdg-open", str(target.parent)])
+    else:
+        raise HTTPException(400, f"Reveal unsupported on {sys_name}")
+    return {"ok": True, "revealed": str(target)}
+
+
+@app.get("/api/papers/{slug}/pdfs/{pdf_id}/download")
+def download_paper_pdf(slug: str, pdf_id: int) -> FileResponse:
+    """The saved PDF as an attachment with a clean `FirstAuthor_Year_slug.pdf` name (Save As)."""
+    conn = get_conn()
+    try:
+        paper, prow, target = _paper_pdf_target(conn, slug, pdf_id)
+    finally:
+        conn.close()
+    if not target.is_file():
+        raise HTTPException(404, "PDF file not found on disk")
+    filename = pdf_download_filename(paper, prow["label"] or "", bool(prow["is_primary"]))
+    return FileResponse(str(target), media_type="application/pdf", filename=filename)
+
+
 @app.post("/api/papers/{slug}/pdfs/{pdf_id}/sync-annotations")
 def sync_paper_pdf_annotations(slug: str, pdf_id: int) -> dict[str, Any]:
     """Extract highlights & sticky notes saved inside the PDF (e.g., from Apple Preview) and index into FTS5."""
@@ -1242,8 +1358,8 @@ def sync_paper_pdf_annotations(slug: str, pdf_id: int) -> dict[str, Any]:
         anns = extract_pdf_annotations(target)
         ann_text = "\n".join(f"{a['quote']} {a['note']}".strip() for a in anns)
         conn.execute(
-            "UPDATE paper_pdfs SET annotations_json = ?, annotations_text = ?, size_bytes = ? WHERE id = ?",
-            (json.dumps(anns), ann_text, target.stat().st_size, pdf_id),
+            "UPDATE paper_pdfs SET annotations_json = ?, annotations_text = ?, size_bytes = ?, content_sha256 = ? WHERE id = ?",
+            (json.dumps(anns), ann_text, target.stat().st_size, file_sha256(target), pdf_id),
         )
         sync_paper_fts(conn, pid)
         conn.commit()
