@@ -38,19 +38,19 @@
     } catch (_) {}
   }
 
+  // viewer.html's CSP (style-src 'self') blocks inline <style>, so the night/sepia rules live
+  // in the same-origin /pdfjs-bridge.css and are switched by classes on <html>.
+  (function loadAppearanceCss() {
+    if (document.getElementById('rf-bridge-css')) return;
+    const link = document.createElement('link');
+    link.id = 'rf-bridge-css';
+    link.rel = 'stylesheet';
+    link.href = '/pdfjs-bridge.css';
+    (document.head || document.documentElement).appendChild(link);
+  })();
+
   function applyNightFilter(enabled) {
-    let styleEl = document.getElementById('rf-night-pdf-style');
-    if (enabled) {
-      if (!styleEl) {
-        styleEl = document.createElement('style');
-        styleEl.id = 'rf-night-pdf-style';
-        styleEl.textContent =
-          '#viewer .page canvas, #viewer .page .canvasWrapper { filter: invert(0.88) hue-rotate(180deg) contrast(0.95); }';
-        document.head.appendChild(styleEl);
-      }
-    } else if (styleEl) {
-      styleEl.remove();
-    }
+    document.documentElement.classList.toggle('rf-night', Boolean(enabled));
   }
 
   async function saveToLibrary(opts) {
@@ -222,18 +222,34 @@
 
   function applyAppearance(mode) {
     applyNightFilter(mode === 'night');
-    let sepiaEl = document.getElementById('rf-sepia-pdf-style');
-    if (mode === 'sepia') {
-      if (!sepiaEl) {
-        sepiaEl = document.createElement('style');
-        sepiaEl.id = 'rf-sepia-pdf-style';
-        sepiaEl.textContent =
-          '#viewer .page canvas, #viewer .page .canvasWrapper { filter: sepia(0.32) saturate(1.15) brightness(0.97) contrast(0.96); }';
-        document.head.appendChild(sepiaEl);
-      }
-    } else if (sepiaEl) {
-      sepiaEl.remove();
+    document.documentElement.classList.toggle('rf-sepia', mode === 'sepia');
+    // PDF.js toolbar/sidebar colors use light-dark(); pin the scheme to the app theme.
+    try {
+      document.documentElement.style.setProperty('color-scheme', mode === 'night' ? 'dark' : 'light');
+    } catch (_) {}
+  }
+
+  // Reader v2 follows the app theme (light / sepia / dark) on the same-origin parent.
+  function appearanceFromParentTheme() {
+    try {
+      const cl = window.parent.document.documentElement.classList;
+      if (cl.contains('dark')) return 'night';
+      if (cl.contains('theme-sepia')) return 'sepia';
+      return 'normal';
+    } catch (_) {
+      return null;
     }
+  }
+
+  if (isV2 && window.parent && window.parent !== window) {
+    const initial = appearanceFromParentTheme();
+    if (initial) applyAppearance(initial);
+    try {
+      new MutationObserver(function () {
+        const next = appearanceFromParentTheme();
+        if (next) applyAppearance(next);
+      }).observe(window.parent.document.documentElement, { attributes: true, attributeFilter: ['class'] });
+    } catch (_) {}
   }
 
   // Position reports are only persisted after the reader actually moved: before that, the

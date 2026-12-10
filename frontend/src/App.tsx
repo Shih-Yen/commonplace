@@ -44,6 +44,16 @@ export default function App() {
     }
   }, [theme])
 
+  // The PDF reader's appearance buttons switch the app theme too (one theme everywhere).
+  useEffect(() => {
+    const onSetTheme = (e: Event) => {
+      const next = (e as CustomEvent).detail
+      if (next === 'light' || next === 'sepia' || next === 'dark') setTheme(next)
+    }
+    window.addEventListener('rf-set-theme', onSetTheme)
+    return () => window.removeEventListener('rf-set-theme', onSetTheme)
+  }, [])
+
   const refreshStats = () => {
     api.stats().then(setStats).catch(() => {})
   }

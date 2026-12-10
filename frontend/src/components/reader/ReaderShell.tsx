@@ -3,8 +3,8 @@ import {
   AlertTriangle,
   AppWindow,
   BookOpen,
+  BookOpenText,
   Check,
-  Coffee,
   Download,
   FileText,
   FolderOpen,
@@ -87,9 +87,8 @@ function lsSet(key: string, value: string): void {
 
 const clampWidth = (w: number) => Math.round(Math.min(PANEL_MAX, Math.max(PANEL_MIN, w)))
 
+/** Reader appearance mirrors the app theme (single source of truth: `rf-theme` in App.tsx). */
 function initialAppearance(): ReaderAppearance {
-  const saved = lsGet(LS.appearance)
-  if (saved === 'normal' || saved === 'night' || saved === 'sepia') return saved
   const root = document.documentElement.classList
   if (root.contains('dark')) return 'night'
   if (root.contains('theme-sepia')) return 'sepia'
@@ -455,9 +454,21 @@ export const ReaderShell: React.FC<ReaderProps & ReaderSwitchProps> = ({
 
   const changeAppearance = (mode: ReaderAppearance) => {
     setAppearance(mode)
-    lsSet(LS.appearance, mode)
     send({ type: 'RF_SET_APPEARANCE', mode })
+    // Switch the whole app theme so the main interface and the reader stay consistent.
+    const theme = mode === 'night' ? 'dark' : mode === 'sepia' ? 'sepia' : 'light'
+    window.dispatchEvent(new CustomEvent('rf-set-theme', { detail: theme }))
   }
+
+  // Follow theme changes made elsewhere (App toggle, other tabs via the same class).
+  useEffect(() => {
+    const obs = new MutationObserver(() => {
+      const next = initialAppearance()
+      setAppearance((prev) => (prev === next ? prev : next))
+    })
+    obs.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] })
+    return () => obs.disconnect()
+  }, [])
 
   const confirmDiscard = (question: string) => !dirty || confirm(question)
 
@@ -625,13 +636,13 @@ export const ReaderShell: React.FC<ReaderProps & ReaderSwitchProps> = ({
 
   const annCount = activePdf.annotations_count || 0
   const appearanceButtons: { mode: ReaderAppearance; icon: React.ReactNode; label: string }[] = [
-    { mode: 'normal', icon: <Sun className="w-3.5 h-3.5" />, label: 'Normal pages' },
-    { mode: 'sepia', icon: <Coffee className="w-3.5 h-3.5" />, label: 'Sepia pages (warm, low glare)' },
-    { mode: 'night', icon: <Moon className="w-3.5 h-3.5" />, label: 'Night pages (inverted)' },
+    { mode: 'normal', icon: <Sun className="w-3.5 h-3.5" />, label: 'Light theme' },
+    { mode: 'sepia', icon: <BookOpenText className="w-3.5 h-3.5" />, label: 'Warm Sepia theme' },
+    { mode: 'night', icon: <Moon className="w-3.5 h-3.5" />, label: 'Dark theme' },
   ]
 
   return (
-    <div className="fixed inset-0 z-[60] flex flex-col bg-stone-900">
+    <div className="rf-reader fixed inset-0 z-[60] flex flex-col bg-stone-900">
       <header className="h-12 shrink-0 bg-stone-950 text-stone-100 border-b border-stone-800 px-3 flex items-center justify-between gap-3">
         <div className="min-w-0 flex items-center gap-2.5">
           <FileText className="w-4 h-4 text-rose-400 shrink-0" />
