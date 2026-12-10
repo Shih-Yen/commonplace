@@ -52,11 +52,15 @@ A clean-room adoption of [`boyden/PaperDesk`](https://github.com/boyden/PaperDes
 - **Accurate Key Figures** (fixes the old figure-capture bug, see below), choosable with ★ in the reader's Figures tab.
 - **Safety rails:** local-only API guard (Host + Origin + Sec-Fetch-Site), offline pytest suite, and an isolated test server (`scripts/test-server.sh`).
 
+### 6. Import Parity & Library Housekeeping ✅ *Implemented (v1.2.0)*
+- **Imports get the Quick Inbox treatment:** papers added from the browser extension, External Search or the reader's references are starred and queued for a deep read by default; a *Deep read queued* banner with a `$0` **Deep-read now** prompt; `./rf queue-imports` for earlier imports.
+- **Clickable topics and plans** with a topic filter box, **archive and delete** for papers and topics, **Unfinished Reading** (stale gems) with an OpenAlex **retraction check**, and **Metadata Repair** suggestions from Crossref, arXiv and DBLP (see the Wishlist items marked *Done (v1.2.0)*).
+
 ---
 
 ## Mid-Term Roadmap — Cross-Domain Generalization
 
-### 6. Domain-Agnostic Source Discovery & AI-Curated Onboarding *(Planned)*
+### 7. Domain-Agnostic Source Discovery & AI-Curated Onboarding *(Planned)*
 Currently, the default worked example (`config/examples/pathology/`) and `TIER1_PATTERNS` in `backend/ingest/provenance.py` are tuned for biomedical/computational-pathology & ML venues. To make Commonplace effortless out of the box for **mathematics, sociology, biology, physics, economics, law, and humanities**:
 - **Embedding-Gated Journal Auto-Discovery (Zero-LLM):** Analogous to Key Labs discovery, add an **Auto-Discover Journals for My Topics** button in Settings that runs OpenAlex `works?search=<topic_query>&group_by=primary_location.source.id` gated by topic embeddings (`>= 0.72`), proposing top field journals with verified OpenAlex IDs, h-index/2yr-mean-citedness, and OA status for 1-click approval.
 - **AI-Curated Domain Setup Wizard (`./rf onboard "<your field>"` or agent skill):** Given a 2-sentence description of a researcher's discipline (e.g., *"algebraic geometry and homotopy type theory"* or *"computational sociology and labor economics"*), an AI agent drafts a tailored `config/topics.yaml`, verifies recommended journals against OpenAlex (`sources.yaml`), and generates a domain-appropriate Tier-1 / Tier-2 / Tier-3 venue credibility table in `config/quality-heuristics.md`.
@@ -71,7 +75,7 @@ Ideas logged for future iterations, prioritized to preserve Commonplace's calm, 
 ### Deferred from the PDF Reader & Browser Import Overhaul
 The overhaul (Active To-Do §5) shipped in v1.1.0. Left for later, each only if a real need shows up:
 - **Streaming Ask answers:** stream LLM tokens into the reader's Ask panel instead of waiting for the full answer.
-- **Metadata repair:** fix titles, authors and DOIs on existing papers from Crossref / arXiv / DBLP (exact DOI match, or title similarity ≥ 0.92).
+- ~~**Metadata repair:**~~ **Done (v1.2.0).** **Metadata Repair** in Queue & Health (and `./rf repair-metadata`) suggests title, author, DOI, venue and date fixes from Crossref, arXiv and DBLP (exact DOI match, or title similarity ≥ 0.92); nothing changes until you apply a suggestion.
 - **Referer rule for publisher PDFs:** a per-request `declarativeNetRequest` rule (Chromium only) for publishers that refuse PDF fetches without a Referer. Add it if captures start failing with 403.
 - **Extension pairing:** a one-time code in Settings that binds the extension to the server with a bearer token. The current Host + Origin checks already block web CSRF, so this matters only if other installed extensions become a concern.
 - **Content-Security-Policy header** for the web app (test KaTeX, the PDF.js worker/wasm and Vite chunks first).
@@ -85,19 +89,19 @@ The overhaul (Active To-Do §5) shipped in v1.1.0. Left for later, each only if 
 - ~~**PDF Viewer "Reveal in Finder" & "Save As…" Actions:**~~ **Done (v1.1.0).** **Reveal** and **Save As** (named `FirstAuthor_Year_slug.pdf`) are in the reader's header and on every attachment row in `PaperModal`.
 - ~~**Fix Automated PDF Figure Capture *(Known Bug)*:**~~ **Fixed (2026-12-10).** Key figures now come from the reader's caption-anchored figure catalog (`backend/pdf/key_figures.py`): numbered figures first (Figure 1 is usually the overview), then supplementary figures, then tables; thin partial crops and repeated appendix labels are skipped, and raw embedded images are never used. Choose different ones with ★ in the reader's Figures tab; `cli refigure --all [--dry-run]` re-picks older captures and keeps hand-curated sets and reader choices.
 - **Citation-Graph Explorer in Paper Detail (`$0` via OpenAlex):** *Partly done.* ✅ **Key References**: the reader's References tab lists the PDF's bibliography, badged *In Library* or importable in 1 click (v1.1.0). **Still open:** **Cited By** (newer follow-ups, replications, critiques) from OpenAlex inside `PaperModal`, with the same *In Library* / **Import** badges, and references for papers without a PDF.
-- **Unfinished Reading / "Stale Gems" & Retraction Audit:** Surface **completed deep-reads that are still unread**, *"Starred >60 days ago, still unread"*, and an optional OpenAlex/CrossRef `is_retracted` check on starred or grant-cited papers.
+- ~~**Unfinished Reading / "Stale Gems" & Retraction Audit:**~~ **Done (v1.2.0).** **Unfinished Reading** in Queue & Health lists unread finished deep reads and papers starred 60+ days ago (also the **Stale Gems** Library filter), plus an OpenAlex `is_retracted` check of starred, plan-linked and collected papers (`./rf check-retractions`).
 - **"Related-Work Brief" Synthesis Export:** Alongside `.bib` / `.ris` / `.json`, add a 1-click **"Copy Synthesis Packet"** on any Collection or Research Plan bundling citekeys, takeaways, lemmas, limitations, and synced PDF highlights into one clean Markdown block for manuscript/grant drafting.
 
 ### Search, Organization & Customization
 - **Traditional Fielded Advanced Search (EndNote-style):** Complement Hybrid/Semantic search with structured field queries (`Author`, `Title`, `Venue`, `Year range`, `DOI / arXiv`, `Dataset`, `Notes/Highlights`, boolean `AND / OR / NOT`) in **Search & Library**.
-- **Topic Search Bar:** Quick filter/search input in **Topics & Plans** (and Library's Topics sidebar) to navigate smoothly as the topic list grows.
-- **Clickable Topics & Plans (Open Their Papers):** Topic and plan cards in **Topics & Plans** can't be clicked, so seeing a topic's papers means switching to **Search & Library** and picking it in the side pane. Make each card (name or a *Papers (N)* link) open **Search & Library** already filtered to that topic or plan. The Library already supports `topic` and `plan` filters, and `App.tsx` already opens it with a topic preset (the External Search seed), so this is mostly wiring. *(Requested 2026-12-10.)*
-- **Archive / Delete Papers & Topics:** Clean archive (soft-hide from active views while preserving history/links) and permanent delete options with confirmation for both papers and topics.
+- ~~**Topic Search Bar:**~~ **Done (v1.2.0).** A **Filter topics & plans…** box in Topics & Plans and in the Library sidebar.
+- ~~**Clickable Topics & Plans (Open Their Papers):**~~ **Done (v1.2.0).** Topic and plan names (and their paper counts) open Search & Library filtered to them.
+- ~~**Archive / Delete Papers & Topics:**~~ **Done (v1.2.0).** Archive (hide from active views, keep links) and permanent delete with confirmation, for papers and topics.
 - **Customizable Workflow Collections / Tags *(Needs Design Check)*:** Replace or generalize hardcoded default workflow collections (like `"Cite in Grant"`, which may not fit every researcher) with user-editable, creatable, renamable, and deletable custom collections/tag sets in the UI.
 
 ### Repo Health & Public Adoption
 - **Safe Updater (`scripts/update.sh`) + Smoke Test Suite (`tests/test_smoke.py`):** 1-command safe pull/rebuild/migrate/restart script for external users plus a fast CI smoke test covering schema init, search, citation export, concept bridges, and backup.
-- **AI-Assisted Domain Onboarding (`skills/onboard-field/`):** Generate tailored `topics.yaml`, OpenAlex-verified `sources.yaml`, and starter Key Labs for any discipline (see Mid-Term Roadmap §6 above).
+- **AI-Assisted Domain Onboarding (`skills/onboard-field/`):** Generate tailored `topics.yaml`, OpenAlex-verified `sources.yaml`, and starter Key Labs for any discipline (see Mid-Term Roadmap §7 above).
 
 ---
 

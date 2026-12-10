@@ -4,7 +4,7 @@ All notable changes to Commonplace. Versions follow [Semantic Versioning](https:
 
 ## [1.2.0] — 2026-12-10
 
-Papers you import yourself now get the same treatment as Quick Inbox saves.
+Imported papers get the same treatment as Quick Inbox saves, and the library gets housekeeping tools: clickable topics, archive and delete, stale-gem and retraction checks, and metadata repair.
 
 ### Changed
 - **Imports are starred and queued for a deep read by default**, so the next deep-read sweep writes their AI summary, key claims and assessment (Quick Inbox saves already worked this way). This covers the browser extension's **Import to Library** (new **Star** checkbox; **Star** and **Queue deep-read** start ticked), External Search (**Add & Deep-Read** is now the main button, **Add only** the alternative) and imports from the reader's References tab and citation cards.
@@ -13,11 +13,19 @@ Papers you import yourself now get the same treatment as Quick Inbox saves.
 - **Deep read queued** banner on the paper page: says the AI summary and assessment arrive with the next deep-read sweep, and when the summary is still the abstract or the confidence score is automatic.
 - **Deep-read now ($0)** on that banner copies a prompt for Antigravity or Claude to deep-read the paper right away with the same skill as the sweep, or shows it for copying by hand if the browser blocks the clipboard (`GET /api/papers/{slug}/deep-read-prompt`).
 - `./rf queue-imports [--dry-run]` queues deep reads for earlier imports that never got one (skips downvoted papers, non-papers and anything already queued, deferred or done; never stars).
-- Roadmap: clickable topics and plans in **Topics & Plans**.
+- **Clickable topics and plans:** in **Topics & Plans**, a topic's or plan's name (or its paper count) opens **Search & Library** filtered to it. A **Filter topics & plans…** box narrows the lists there and in the Library sidebar.
+- **Archive and delete** for papers and topics. Archived papers are hidden from Library, search, Ask, exports and the deep-read queue but keep their links (find them with the **Archived** filter); archived topics are paused and hidden. **Delete permanently** (papers: from the archived banner; topics: from *Archived topics*) asks for confirmation and removes the paper with its PDFs and images, or the topic (its papers stay).
+- **Unfinished Reading** in Queue & Health: deep reads you never opened, papers starred 60+ days ago and still unread, and retracted papers (Library filters **Stale Gems** and **Retracted**).
+- **Retraction check:** starred, plan-linked and collected papers with a DOI are looked up in OpenAlex (`is_retracted`, from Retraction Watch / Crossref). Retracted papers get a red banner and badge. Run it from Queue & Health or with `./rf check-retractions`.
+- **Metadata Repair** in Queue & Health and `./rf repair-metadata`: suggests title, author, DOI, venue and date fixes from Crossref, arXiv and DBLP (exact DOI match, or title similarity ≥ 0.92). Nothing changes until you apply a suggestion; a DOI another paper already has is refused and flagged as a possible duplicate.
+
+### Fixed
+- Duplicate check on import (External Search, browser extension): titles are now compared with the 10 nearest papers instead of 3, so papers that share a boilerplate abstract no longer hide a real title match.
 
 ### Upgrade notes
 - Reload the unpacked extension so it picks up version 1.2.0 (the server also stars imports from older extension builds, but only 1.2.0 ticks **Queue deep-read** by default).
 - Optional: `./rf queue-imports --dry-run`, then `./rf queue-imports`, to queue earlier imports.
+- The database gains `papers.is_archived`, `starred_at`, `retraction_status`, `retraction_checked_at`, `metadata_checked_at`, `topics.is_archived` and a `metadata_suggestions` table; they are added automatically on first start (back up first, as always).
 
 ## [1.1.0] — 2026-12-10
 

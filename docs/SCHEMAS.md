@@ -303,3 +303,33 @@ Used by the in-app reader (`frontend/src/components/reader/`). All routes are lo
 | `ext_import_requests (request_id)` | Idempotency for `/api/ext/v1/import` |
 | `paper_pdfs.content_sha256`, `last_page`, `last_position_json`, `last_opened_at`, `source_url` | Save-conflict check, resume point, capture source |
 | `papers.key_figures_json` | Where `figures_json` came from: `""` (older set) or `{"source": "auto" \| "user", "items": [...]}` |
+
+## 8. Library Housekeeping API (v1.2.0)
+
+All local-only; none of these sets `is_read`.
+
+**Archive & delete**
+- `PATCH /api/papers/{slug}` and `PATCH /api/topics/{slug}` accept `{"is_archived": true|false}`. Archiving a topic also pauses it (`is_active = 0`); unarchiving resumes it.
+- `GET /api/papers?archived=hide|only|include` (default `hide`). Archived papers are also left out of Ask, exports, `rf queue`, `/api/queue` and `rf queue-imports`.
+- `DELETE /api/papers/{slug}?confirm=<slug>` — permanent: the paper row (topic, plan, concept, collection, survey and PDF links cascade; digest items keep their text), its FTS row and embeddings, then its PDFs, attachments and `pdfs/images/<slug>/`. Returns `{"files_removed": n}`. Without a matching `confirm` it answers `400`.
+- `DELETE /api/topics/{slug}?confirm=<slug>` — permanent; papers stay. Returns `{"papers_left_without_topic": n}`. `config/topics.yaml` is re-exported (archived topics are written with `archived: true`, and `rf init` reads that back).
+
+**Stale gems & retractions**
+- `GET /api/papers?stale=deep|starred|any` — unread papers whose deep read is done (`deep`), unread papers starred 60+ days ago (`starred`; `papers.starred_at`, or `date_added` for stars from before v1.2.0), or both. `retracted=true` lists papers marked retracted.
+- `GET /api/reading/unfinished?limit=8` — `{"deep_read_unread", "starred_unread", "retracted": {"count", "items"}, "retraction_check": {"in_scope", "checked", "last_checked"}}`.
+- `POST /api/reading/check-retractions` — `{"scope": "key" | "all", "limit": 400}`. `key` = starred, plan-linked or collected papers with a DOI. Looks them up in OpenAlex in batches of 40, never-checked first; returns `checked`, `not_found`, `failed_batches`, `retracted`, `newly_retracted`.
+
+**Metadata repair**
+- `POST /api/metadata-suggestions/scan` — `{"limit": 10, "slug"?: "..."}`: checks unchecked papers (no identifier first, then missing authors or venue) and stores suggestions. Changes no paper.
+- `GET /api/metadata-suggestions?status=pending` — `{"items": [...], "pending", "papers_total", "papers_checked"}`.
+- `POST /api/metadata-suggestions/{id}/apply` (`409` if already decided, or if the DOI belongs to another paper) and `POST /api/metadata-suggestions/{id}/dismiss`.
+
+**Tables and columns added in v1.2.0**
+
+| Table / column | Purpose |
+| :--- | :--- |
+| `papers.is_archived`, `topics.is_archived` | Archive flag (hidden from active views, links kept) |
+| `papers.starred_at` | When the paper was starred (`''` for older stars) |
+| `papers.retraction_status`, `retraction_checked_at` | `''` unchecked or not in OpenAlex, `ok`, `retracted`; time of the last lookup |
+| `papers.metadata_checked_at` | Last metadata-repair lookup |
+| `metadata_suggestions (paper_id, field, proposed_value)` | `current_value`, `source` (Crossref / arXiv / DBLP), `basis` (`doi`, `arxiv`, `arxiv-published-doi`, `title`), `similarity`, `note`, `status` (`pending` / `applied` / `dismissed`) |

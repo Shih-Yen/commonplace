@@ -42,7 +42,9 @@ Each digest is structured for a 6–10 minute high-signal scan rather than an en
 
 ### Local Hybrid Search & Facet Filters
 - Combines **SQLite FTS5 (BM25)** and **local 384-dim ONNX vector search** (`BAAI/bge-small-en-v1.5`) across titles, abstracts, deep-read syntheses, personal notes, and synced PDF highlights.
-- Switch search modes (**Hybrid · Semantic · Keyword**) and filter by Status (`Unread`, `Starred`, `Deep-Read`, `Has Code`, `Has PDF`), Confidence, Topic, Research Plan, Collection, Modality, Dataset, Venue, or Year range.
+- Switch search modes (**Hybrid · Semantic · Keyword**) and filter by Status (`Unread`, `Starred`, `Deep-Read`, `Has Code`, `Has PDF`, `Stale Gems`, `Retracted`, `Archived`), Confidence, Topic, Research Plan, Collection, Modality, Dataset, Venue, or Year range.
+- Once you have more than 8 topics and plans, a **Filter topics & plans…** box above the sidebar list narrows it by name.
+- **Archived** papers are hidden from results, search, Ask and exports until you tick the **Archived** filter.
 
 ### Ask My Library (`$0` Local Handoff or Optional LLM)
 - Enter a research question and click **Ask My Library**.
@@ -76,6 +78,8 @@ Click any paper anywhere in the app to open the slide-over **Paper Detail** draw
 - **Reveal & Save As:** Each attachment row has **Reveal** (shows the file in Finder) and **Save As** (downloads a copy named `FirstAuthor_Year_slug.pdf`, handy for colleagues or an external LLM).
 - **Key Figures:** The paper page shows up to 4 **Key Figures**. They are picked automatically when a PDF is added, from the same caption-anchored detection the reader uses: main-text figures by number (Figure 1 is usually the overview), then supplementary figures, then tables. Partial crops and repeated appendix labels are skipped. To choose different ones, star them in the reader's **Figures** tab (see below); your choice is never overwritten by automatic refreshes, and hand-picked sets from deep reads are kept too.
 - **Deep read queued:** While a paper waits for the deep-read sweep, a banner says what is still to come. Papers you import yourself (browser extension, External Search, reader references) start with the abstract as their summary and an automatic confidence score; the deep read replaces both. **Deep-read now ($0)** copies a prompt for Antigravity or Claude to deep-read the paper right away with the same skill as the sweep.
+- **Archive & Delete:** The archive button (next to *Not Relevant*) hides a paper from Library, search, Ask and the deep-read queue while keeping its digest, concept and collection links; **Unarchive** brings it back. An archived paper's banner also offers **Delete permanently**, which removes the paper, its notes, its PDFs and its images after a confirmation (digests keep their text). Only a backup can bring it back.
+- **Retracted:** If the retraction check (Queue & Health) finds that OpenAlex marks the paper retracted, the page shows a red **Retracted** banner and Library cards a **Retracted** badge.
 - **Native App Plan B:** Click **Native App** to open the actual file on disk in macOS Preview (or your OS default PDF app). After saving in Preview, click **Sync Notes** to extract highlights via PyMuPDF and optionally append them to **Personal Notes**.
 - **Optional browser extension:** If the [`extension/`](../extension/README.md) plugin is installed:
   - **Import to Library** from its toolbar popup on any article, DOI, arXiv, bioRxiv or PubMed page (or an open PDF tab). It resolves the metadata, checks your library for duplicates, suggests topics and attaches the PDF when it can, without going through the Inbox. **Star** and **Queue deep-read** are on by default, so the paper gets the same AI summary and assessment as a Quick Inbox save.
@@ -119,6 +123,8 @@ Commonplace automatically links papers to canonical concepts using an **embeddin
 
 ![Topics & Key Labs Hall of Fame](assets/screenshots/04-topics-labs.png)
 
+- **Open a topic's papers:** Click a topic's or plan's name (or its *N papers →* link) to open **Search & Library** filtered to it. The **Filter topics & plans…** box at the top narrows both lists by name or description.
+- **Archive / Delete topics:** The archive button on a topic card pauses the topic and hides it here and in the Library sidebar; its papers keep the topic. **Archived topics (N)** at the bottom lists them with **Unarchive** and **Delete** (permanent, after a confirmation; the papers stay in your library and only lose the topic).
 - **Active Topics:** Each topic carries a natural-language description (embedded into ONNX vectors to score daily candidates), explicit `scope_guards`, and OpenAlex/arXiv `seed_queries`. Edit any topic inline to re-embed immediately.
 - **Backfill Local:** Click **Backfill Local** on a new or edited topic to semantically rank your existing library with an interactive similarity slider and bulk-assign matching papers.
 - **Key Labs (Hall of Fame):** Click **Key Labs** on any topic to:
@@ -152,6 +158,9 @@ Surveys turn your curated corpus into long-form synthesis memos, gap analyses, o
 - **Quick Inbox Capture:** Paste any paper, blog, or LinkedIn URL (or clip from the browser extension) for ingestion on the next `rf-inbox-sweep`.
 - **Safe SQLite & Config Backup:** Runs SQLite's online `.backup()` API (safe while live), mirrors your personal gitignored `config/{topics,plans,sources}.yaml`, and syncs snapshots + PDFs to your optional cloud backup directory (`RF_CLOUD_BACKUP_DIR`).
 - **Deferred Deep-Reads:** Papers that the automated sweep couldn't fetch full text for (paywalls / HTTP 403) — never fabricated from abstracts. Unblock any row via **Open & Catch PDF** (with extension) or **drag-and-drop PDF**, or click **`×`** to cancel the deep-read while keeping the paper in your library.
+- **Unfinished Reading:** three short lists with counts: **deep reads you haven't opened** (the notes are done, the paper is still unread), **papers starred 60+ days ago and still unread**, and **retracted papers**. *See all in Search & Library* opens the full list (the **Stale Gems** filter).
+- **Check for retractions:** looks up starred, plan-linked and collected papers that have a DOI in OpenAlex (its `is_retracted` flag comes from Retraction Watch and Crossref), up to 400 per click, never-checked papers first. From the terminal: `./rf check-retractions` (add `--all` for every paper with a DOI).
+- **Metadata Repair:** **Check 10 more papers** compares titles, authors, DOIs, venues and dates with Crossref (by DOI), arXiv (by ID, including the published DOI an arXiv preprint lists) or a Crossref + DBLP title search (accepted at title similarity of 0.92 or more). Each suggestion shows the old and new value and where it came from; **✓** applies it, **✕** dismisses it. Nothing changes until you apply. A DOI that another paper already has is refused and flagged as a possible duplicate. From the terminal: `./rf repair-metadata --limit 25` (or `--slug <slug>` for one paper).
 - **Pending Deep-Read Queue & Run Health Log:** Inspect upcoming deep-read priority order and recent automation run status/summaries.
 
 ### Settings & Tracked Journals (⚙)
