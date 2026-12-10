@@ -568,8 +568,9 @@ export const ReaderShell: React.FC<ReaderProps & ReaderSwitchProps> = ({
     } else if (e.key === 'Escape') {
       if (selection) setSelection(null)
       else if (activeCitation) setActiveCitation(null)
-      else if (openFigure && pinnedFigKey !== figureKey(openFigure)) setOpenFigure(null)
-      else handleClose()
+      else if (openFigure) {
+        if (pinnedFigKey !== figureKey(openFigure)) setOpenFigure(null)
+      } else handleClose()
     }
   }
   useEffect(() => {

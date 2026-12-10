@@ -5,7 +5,7 @@ import re
 import sqlite3
 from pathlib import Path
 
-import fitz  # PyMuPDF
+import pymupdf as fitz  # PyMuPDF
 
 _PAGE_CITE_RE = re.compile(r"(?:\[p\.\s*(\d{1,5})\]|\bp\.\s*(\d{1,5})\b)", re.I)
 

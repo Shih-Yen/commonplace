@@ -270,3 +270,58 @@ def test_ask_paper_handoff_budget_cache_and_page_check(
     assert find_unverifiable_pages("Supported [p. 1] and [p. 5]", {1, 2}) == [5]
     # Invariant: ask never modifies is_read
     assert db.execute("SELECT is_read FROM papers WHERE slug = ?", (slug,)).fetchone()[0] == 0
+
+
+def test_figure_internal_multinline_legend_and_unnumbered_refs(tmp_path: Path, monkeypatch: Any) -> None:
+    """Internal 3+ line legends inside graphic clusters must not block composite figure capture;
+    unnumbered Firstname-Lastname refs after a false table 'References' row must still parse."""
+    monkeypatch.setenv("RF_FIGURES_IN_PROCESS", "1")
+    doc = pymupdf.open()
+
+    # Page 1: figure with a tall 3-line internal legend inside the plot rect above the caption
+    p1 = doc.new_page(width=612, height=792)
+    p1.draw_rect(fitz_rect(72, 90, 510, 310), color=(0.15, 0.25, 0.5), fill=(0.97, 0.98, 1.0), width=1.5)
+    p1.insert_textbox(
+        fitz_rect(350, 120, 495, 220),
+        "Series A: Baseline WSI model\nSeries B: Distilled attention head\nSeries C: Conformal calibrated tier\nSeries D: Multi-site external cohort",
+        fontsize=9.5,
+    )
+    p1.insert_textbox(
+        fitz_rect(72, 322, 510, 358),
+        "Figure 1: Calibration curves across cohorts with an internal four-line legend box.",
+        fontsize=9.5,
+    )
+    # Multi-cell table containing a bogus 'References' row on page 1
+    p1.insert_text((72, 430), "Model", fontsize=10)
+    p1.insert_text((250, 430), "AUROC", fontsize=10)
+    p1.insert_text((72, 446), "References", fontsize=10)
+    p1.insert_text((72, 460), "Baseline CNN", fontsize=10)
+    p1.insert_text((250, 460), "0.812", fontsize=10)
+
+    # Page 2: real References heading with unnumbered Firstname Lastname entries + paragraph gaps
+    p2 = doc.new_page(width=612, height=792)
+    p2.insert_text((72, 72), "References", fontsize=13)
+    p2.insert_text((72, 102), "Marah Abdin, Sahaj Agarwal, and Ahmed Awadallah. Phi-4-reasoning technical report.", fontsize=9.5)
+    p2.insert_text((84, 113), "arXiv preprint arXiv:2504.21318, 2025.", fontsize=9.5)
+    p2.insert_text((72, 136), "Thomas A. Buckley, Kian R. Weihrauch, and Arjun K. Manrai. Navigating gigapixel", fontsize=9.5)
+    p2.insert_text((84, 147), "pathology images with multimodal models. Nature Medicine, 2025. doi: 10.1038/s41591-025-0001-x", fontsize=9.5)
+    p2.insert_text((72, 170), "Stanislaw Antol, Aishwarya Agrawal, and Devi Parikh. Visual question answering.", fontsize=9.5)
+    p2.insert_text((84, 181), "In Proceedings of IEEE ICCV, pages 2425-2433, 2015.", fontsize=9.5)
+
+    pdf_path = tmp_path / "legend_and_unnumbered.pdf"
+    pdf_path.write_bytes(doc.tobytes())
+    doc.close()
+
+    figs = detect_and_render_figures(str(pdf_path), str(tmp_path / "figs_out"))
+    assert len(figs) == 1
+    assert figs[0]["label"] == "Figure 1"
+    pix = pymupdf.Pixmap(str(tmp_path / "figs_out" / figs[0]["image_filename"]))
+    # Full plot height y=90..310 (220pt @144dpi -> >400px), not clipped below legend
+    assert pix.height >= 360
+
+    refs = parse_pdf_references(pdf_path)
+    assert len(refs) == 3
+    assert "Phi-4-reasoning" in refs[0]["text"]
+    assert refs[0]["arxiv_id"] == "2504.21318"
+    assert refs[1]["doi"] == "10.1038/s41591-025-0001-x"
+    assert "Visual question answering" in refs[2]["text"]

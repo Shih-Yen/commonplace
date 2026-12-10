@@ -14,7 +14,7 @@ from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 from typing import Any
 
-import fitz  # PyMuPDF
+import pymupdf as fitz  # PyMuPDF
 
 RULES_VERSION = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()[:12]
 
@@ -169,16 +169,13 @@ def detect_and_render_figures(
             d = page_dicts[pidx]
 
             captions: list[dict[str, Any]] = []
-            prose_blocks: list[fitz.Rect] = []
-            short_blocks: list[tuple[fitz.Rect, str]] = []
-            left_body = 0
-            right_body = 0
+            non_captions: list[tuple[fitz.Rect, str, float]] = []
 
             for blk in d.get("blocks") or []:
                 if blk.get("type") != 0:
                     continue
                 rect = fitz.Rect(blk["bbox"])
-                text, avg_sz, nlines = _block_text_and_meta(blk)
+                text, avg_sz, _nlines = _block_text_and_meta(blk)
                 if not text:
                     continue
                 if (rect.y0 < 0.12 * ph or rect.y1 > 0.88 * ph) and _norm_header_key(text) in running_hf:
@@ -195,9 +192,34 @@ def detect_and_render_figures(
                             "rect": rect,
                         }
                     )
-                    continue
+                else:
+                    non_captions.append((rect, text, avg_sz))
 
-                is_prose = (len(text) >= 120 or nlines >= 3) and abs(avg_sz - body_size) <= 2.0
+            if not captions:
+                continue
+
+            table_graphics = _extract_graphics_rects(page, include_rules=True)
+            fig_graphics = [
+                r for r in table_graphics
+                if not (r.width > 0.92 * pw and r.height < 6.0) and r.height >= 3.0
+            ]
+
+            prose_blocks: list[fitz.Rect] = []
+            short_blocks: list[tuple[fitz.Rect, str]] = []
+            left_body = 0
+            right_body = 0
+
+            for rect, text, avg_sz in non_captions:
+                cx = (rect.x0 + rect.x1) * 0.5
+                cy = (rect.y0 + rect.y1) * 0.5
+                center = fitz.Point(cx, cy)
+                in_graphic = any(gr.contains(center) for gr in fig_graphics)
+                is_prose = (
+                    not in_graphic
+                    and len(text) >= 120
+                    and rect.width >= 0.30 * pw
+                    and abs(avg_sz - body_size) <= 1.8
+                )
                 if is_prose:
                     prose_blocks.append(rect)
                     if rect.x1 <= 0.52 * pw:
@@ -207,12 +229,7 @@ def detect_and_render_figures(
                 else:
                     short_blocks.append((rect, text))
 
-            if not captions:
-                continue
-
             is_two_col = left_body >= 1 and right_body >= 1
-            fig_graphics = _extract_graphics_rects(page, include_rules=False)
-            table_graphics = _extract_graphics_rects(page, include_rules=True)
             all_caption_rects = [c["rect"] for c in captions]
 
             for cap in captions:

@@ -432,15 +432,14 @@
     const slice = str.slice(winStart, winEnd);
     const localOff = offset - winStart;
     const re = /(Supplementary\s+Fig(?:ure)?\.?|Extended\s+Data\s+Fig(?:ure)?\.?|Fig(?:ure)?\.?|Table)\s*(S?\d+[a-z]?)/gi;
+    const lowerSet = new Set(catalogLabels.map((l) => l.toLowerCase()));
     let m;
     while ((m = re.exec(slice)) !== null) {
       if (localOff >= m.index - 1 && localOff <= m.index + m[0].length + 1) {
         const norm = normalizeMentionLabel(m[1], m[2]);
         const base = norm.replace(/[a-z]$/, '');
-        const lowerSet = new Set(catalogLabels.map((l) => l.toLowerCase()));
         if (lowerSet.has(norm.toLowerCase())) return norm;
         if (lowerSet.has(base.toLowerCase())) return base;
-        return m[0];
       }
     }
     return '';

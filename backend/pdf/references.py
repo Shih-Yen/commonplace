@@ -4,10 +4,11 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
+import statistics
 from pathlib import Path
 from typing import Any
 
-import fitz  # PyMuPDF
+import pymupdf as fitz  # PyMuPDF
 
 from backend.ingest.external_search import _norm_arxiv, _norm_doi
 from backend.ingest.page_meta import title_key
@@ -58,7 +59,7 @@ def _extract_page_lines_ordered(page: fitz.Page) -> list[dict[str, Any]]:
             if r.y1 < 14.0 or r.y0 > ph - 14.0:
                 continue
             txt = " ".join("".join(sp.get("text", "") for sp in (ln.get("spans") or [])).split()).strip()
-            if not txt:
+            if not txt or re.fullmatch(r"\d{1,4}", txt):
                 continue
             if r.x1 <= 0.52 * pw:
                 left_cnt += 1
@@ -71,9 +72,15 @@ def _extract_page_lines_ordered(page: fitz.Page) -> list[dict[str, Any]]:
         right = [ln for ln in raw_lines if (ln["rect"].x0 + ln["rect"].x1) * 0.5 > pw * 0.5]
         left.sort(key=lambda l: (l["rect"].y0, l["rect"].x0))
         right.sort(key=lambda l: (l["rect"].y0, l["rect"].x0))
+        for ln in left:
+            ln["col_id"] = 0
+        for ln in right:
+            ln["col_id"] = 1
         return left + right
 
     raw_lines.sort(key=lambda l: (l["rect"].y0, l["rect"].x0))
+    for ln in raw_lines:
+        ln["col_id"] = 0
     return raw_lines
 
 
@@ -142,53 +149,103 @@ def parse_pdf_references(pdf_path: str | Path, *, max_pages: int = 120) -> list[
                 continue
             links = page.get_links() or []
 
-            # Compute left margin baselines per column to help detect hanging-indent entries
-            col_min_x = min(ln["rect"].x0 for ln in lines)
+            # Per-column baseline left margin (10th percentile) and line spacing (median dy)
+            col_min_x: dict[int, float] = {}
+            col_median_dy: dict[int, float] = {}
+            for cid in (0, 1):
+                c_lines = [ln for ln in lines if ln["col_id"] == cid]
+                if not c_lines:
+                    continue
+                xs = sorted(ln["rect"].x0 for ln in c_lines)
+                col_min_x[cid] = xs[max(0, len(xs) // 10)]
+                dys = [
+                    c_lines[i]["rect"].y0 - c_lines[i - 1]["rect"].y0
+                    for i in range(1, len(c_lines))
+                    if 0.5 <= (c_lines[i]["rect"].y0 - c_lines[i - 1]["rect"].y0) <= 40.0
+                ]
+                col_median_dy[cid] = statistics.median(dys) if dys else 11.0
 
-            for ln in lines:
+            def _alone_on_yband(target_ln: dict[str, Any]) -> bool:
+                tr = target_ln["rect"]
+                for other in lines:
+                    if other is target_ln:
+                        continue
+                    if abs(other["rect"].y0 - tr.y0) < 3.0 and abs(other["rect"].x0 - tr.x0) > 4.0:
+                        return False
+                return True
+
+            for lidx, ln in enumerate(lines):
                 txt = ln["text"]
                 r: fitz.Rect = ln["rect"]
+                cid = int(ln["col_id"])
+                col_x0 = col_min_x.get(cid, r.x0)
+                med_dy = col_median_dy.get(cid, 11.0)
+
+                if _REF_HEADING_RE.match(txt) and _alone_on_yband(ln):
+                    # Check immediate lookahead isn't a multi-cell table sharing y-bands
+                    next_col = [o for o in lines[lidx + 1 : lidx + 8] if o["col_id"] == cid]
+                    same_y_pairs = sum(
+                        1 for k in range(1, len(next_col))
+                        if abs(next_col[k]["rect"].y0 - next_col[k - 1]["rect"].y0) < 2.5
+                    )
+                    if same_y_pairs == 0 and (not in_refs or len(entries) < 3):
+                        entries.clear()
+                        current = None
+                        in_refs = True
+                        continue
 
                 if not in_refs:
-                    if _REF_HEADING_RE.match(txt):
-                        in_refs = True
                     continue
 
                 if _STOP_HEADING_RE.match(txt) and len(txt) <= 80:
                     _flush_current()
+                    if len(entries) < 3:
+                        # False-positive earlier heading; keep scanning for actual References
+                        entries.clear()
+                        current = None
+                        in_refs = False
+                        continue
                     stop_all = True
                     break
 
-                # Skip isolated page numbers or repeating header tokens
-                if re.fullmatch(r"\d{1,4}", txt):
-                    continue
-
                 m_num = _NUMBERED_START_RE.match(txt)
-                is_hanging = current is not None and (r.y0 - current["last_y"] > 3.5) and (r.x0 <= col_min_x + 8.0) and bool(
-                    _AUTHOR_YEAR_START_RE.match(txt)
-                )
-                is_first_ay = current is None and bool(_AUTHOR_YEAR_START_RE.match(txt))
+                is_unnumbered_start = False
+                if not m_num and re.match(r"^[A-Z\u00C0-\u024F]", txt):
+                    if current is None:
+                        is_unnumbered_start = True
+                    elif pidx + 1 == current["page"] and cid == current["col_id"]:
+                        hanging = (r.x0 <= col_x0 + 5.0) and (current["last_x0"] > col_x0 + 6.0)
+                        para_gap = ((r.y0 - current["last_y"]) > max(13.5, med_dy * 1.28)) and (r.x0 <= col_x0 + 6.0)
+                        ay_flush = (r.x0 <= col_x0 + 5.0) and bool(_AUTHOR_YEAR_START_RE.match(txt))
+                        is_unnumbered_start = hanging or para_gap or ay_flush
+                    else:
+                        prev_joined = " ".join(current["lines"]).rstrip()
+                        completed_prev = bool(re.search(r"(?:\.|\)|(?:19|20)\d{2})$", prev_joined))
+                        is_unnumbered_start = (r.x0 <= col_x0 + 6.0) and (
+                            completed_prev or bool(_AUTHOR_YEAR_START_RE.match(txt))
+                        )
 
-                if m_num or is_hanging or is_first_ay:
+                if m_num or is_unnumbered_start:
                     _flush_current()
                     lbl = f"[{m_num.group(1)}]" if (m_num and m_num.group(1)) else (f"{m_num.group(2)}." if m_num else "")
                     current = {
                         "label": lbl,
                         "lines": [txt],
                         "rect": fitz.Rect(r),
+                        "last_x0": r.x0,
                         "last_y": r.y0,
+                        "col_id": cid,
                         "page": pidx + 1,
                         "page_obj": page,
                         "links": links,
                     }
                 elif current is not None:
-                    # Same column & page check: if jumping to next column or next page mid-entry,
-                    # start fresh only if this line looks like a numbered start (handled above);
-                    # otherwise append continuation to current entry.
                     current["lines"].append(txt)
                     if current["page"] == pidx + 1:
                         current["rect"] |= r
-                        current["last_y"] = r.y0
+                    current["last_x0"] = r.x0
+                    current["last_y"] = r.y0
+                    current["col_id"] = cid
 
         _flush_current()
         return entries

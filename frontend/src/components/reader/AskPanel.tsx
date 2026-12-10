@@ -44,6 +44,20 @@ export const AskPanel: React.FC<Props> = ({
     setResult(null)
   }, [paperSlug, pdfId])
 
+  useEffect(() => {
+    if (!focusContext) return
+    setQuestion((prev) => {
+      if (prev.trim()) return prev
+      if (focusContext.figure) {
+        return `Explain ${focusContext.figure.label} (p.${focusContext.figure.page}) and its key takeaway.`
+      }
+      if (focusContext.selection) {
+        return `Explain this passage from p.${focusContext.selection.page} in the context of the paper.`
+      }
+      return prev
+    })
+  }, [focusContext])
+
   const submitAsk = async (opts?: {
     overrideScope?: 'all' | 'notes' | 'range'
     overrideRange?: [number, number]

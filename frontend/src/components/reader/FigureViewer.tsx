@@ -192,9 +192,9 @@ export const FigureViewer: React.FC<Props> = ({
       aria-label={figure.label}
       tabIndex={-1}
       onKeyDown={(e) => {
-        if (e.key === 'Escape' && !isPinned) {
+        if (e.key === 'Escape') {
           e.stopPropagation()
-          onClose()
+          if (!isPinned) onClose()
         } else if (e.key === 'ArrowLeft' && idx > 0) {
           onSelectFigure(figures[idx - 1])
         } else if (e.key === 'ArrowRight' && idx >= 0 && idx < figures.length - 1) {
