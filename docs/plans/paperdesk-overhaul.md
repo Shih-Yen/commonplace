@@ -58,7 +58,7 @@
 - **UX worth reproducing:**
   - **Resume position.** A position saved in the last 30 days opens automatically; an older one shows a resume prompt. Positions are saved only after real input (wheel, keys, touch, scrollbar drag), debounced, sent with `keepalive` on close, and rejected if the PDF's SHA changed (`backend/reading/opening_position.py`, `web/src/viewer/ReadingActivity.js`).
   - **Citation popovers.** Clicking an internal link that lands in the bibliography shows a reference card instead of jumping (`web/src/viewer/InternalLinks.js`, `web/src/shared/referenceLinks.js`).
-  - **Figure catalog** with a floating figure window.
+  - **Figure catalog, cross-references, floating window, and pinning.** Open a figure from a catalog thumbnail, by clicking a detected figure region on the page, or by clicking an in-text `Fig./Figure/Table N` reference (opening the Figures tab with a notice if unmatched). The floating window is movable, resizable, and viewport-clamped with wheel/button zoom, pan, maximize, prev/next navigation, **Locate** (jump back to the figure in the PDF), **Ask** about the figure, and keyboard focus restoration on close. Users can also **Pin** one figure to dock at the top of the side panel while continuing to read down the paper.
   - **Accessible side-panel resizer.**
   - **Gray/sepia/dark appearance.**
   - **Text-layer font fix** for Times/LaTeX PDFs.
@@ -142,6 +142,9 @@
 | 28 | Metadata repair (Crossref/arXiv/DBLP, exact DOI + title similarity ≥ 0.92) | **Wishlist** | `docs/ROADMAP.md` | — |
 | 29 | Restore preview / destructive-migration ledger | **Skip** (our migrations are additive-only) | — | — |
 | 30 | DOI keywords, reading-time stats, note undo, ReadPaper importer | **Skip** | — | — |
+| 31 | Floating figure window (move, resize, zoom/pan, prev/next, Locate, Ask) + docked pinned figure strip | **Adopt behavior** | `reader/FigureViewer.tsx`, `reader/PinnedFigureStrip.tsx` | 3 |
+| 32 | In-text figure/table cross-reference click-to-open (PDF link annotations + optional plain-text mention hit-testing without mutating PDF.js text-layer DOM) | **Adopt behavior + extend** | `pdfjs-bridge.js`, `reader/ReaderShell.tsx` | 3 |
+| 33 | Manual figure region capture/edit and hiding catalog entries | **Wishlist** | `docs/ROADMAP.md` | — |
 
 ---
 
@@ -460,12 +463,20 @@ Modify `backend/api/helpers.py::synthesize_answer_optional` with **additive keyw
 - `cacheable_context: bool = False`. For Anthropic this sends the context as its own content block with `cache_control: {"type":"ephemeral"}` before the question.
 - Ollama: pass `options.num_ctx` when `RF_OLLAMA_NUM_CTX` is set.
 
-**Frontend:** `reader/FiguresPanel.tsx` (thumbnail grid → click jumps or opens a floating zoomable figure window), `reader/ReferencesPanel.tsx`, `reader/CitationCard.tsx`, `reader/AskPanel.tsx`. The **Ask This Topic** shortcut from the ROADMAP wishlist can reuse `/api/ask` with a topic filter (small, optional).
+**3d. Figure window, pinning, in-text figure references.**
+- **API:** `GET /api/papers/{slug}/pdfs/{pdf_id}/figures`, returning the `pdf_figures` catalog with image URLs; resolve labels across all `paper_pdfs` rows for the paper so supplemental references such as `Fig. S3` resolve seamlessly.
+- **Links:** reuse 3b's `RF_LINK_CLICK`. If the destination lands in or just above a `pdf_figures` box, or the link text matches `Fig./Figure/Table N` (respecting figure vs. table), open the floating figure window instead of jumping; Alt-click or **Locate** preserves jumping; unmatched labels open the Figures tab with a brief notice.
+- **Plain-text mentions (optional extension):** bridge hit-tests clicked words via caret range from point against `(Fig\.?|Figure|Table|Supplementary Fig\.?)\s*S?\d+[a-z]?` without modifying PDF.js text-layer DOM (preserving text selection and `⌘F`), reacting only to labels known in the paper's catalog.
+- **Floating Window:** non-modal React dialog (`role="dialog"`, `aria-modal="false"`) layered over the iframe in the parent app (movable, resizable, viewport-clamped, zoom/pan/maximize, prev/next, **Locate**, **Ask** pre-filling 3c's Ask panel without auto-sending, geometry persisted in `localStorage`, Esc closes unless pinned, keyboard-accessible focus restore).
+- **Pin:** docked figure strip at the top of the v2 side panel, saved per PDF in `localStorage` (no schema change; cleared automatically if the figure leaves the catalog).
+
+**Frontend:** `reader/FiguresPanel.tsx` (thumbnail grid → click jumps or opens the floating zoomable figure window), `reader/FigureViewer.tsx`, `reader/PinnedFigureStrip.tsx`, `reader/ReferencesPanel.tsx`, `reader/CitationCard.tsx`, `reader/AskPanel.tsx`. The **Ask This Topic** shortcut from the ROADMAP wishlist can reuse `/api/ask` with a topic filter (small, optional).
 
 **Acceptance:**
 - On a 20-PDF sample covering 1- and 2-column layouts, a vector-heavy ML paper and a multi-panel biology paper, `figN.png` shows **whole** composite figures and is never a lone sub-panel.
 - Citation cards resolve for numbered and author-year papers.
 - Ask returns handoff with no `.env`, synthesizes with a key, flags unverifiable pages, and never runs without a click.
+- A linked `Figure 2` in a hyperref paper opens the figure; an unmatched label opens the Figures tab with a notice; a pinned figure stays visible through 5+ pages of scrolling and after reopen; text selection and `⌘F` still work over mentions; everything is reachable by keyboard.
 - All of it works offline except the optional LLM call.
 
 ### Phase 4 — Hardening, default flip, docs, release
@@ -708,8 +719,8 @@ POST /api/papers/{slug}/pdf  (multipart)  file, label?, replace_pdf_id?, skip_fi
 - `app/backend/translation/{budget,compaction,streaming,transports,assistant}.py`
 - `app/backend/reading/{opening_position,service,pdf}.py`
 - `app/backend/notes/exports.py`
-- `app/web/src/viewer/*`
-- `app/web/src/reader/{ReaderPage,FigureViewer,ResumePrompt,ReaderPanelResizer}.jsx`
+- `app/web/src/viewer/*` (including `OverlayManager.jsx`)
+- `app/web/src/reader/{ReaderPage,FigureViewer,FigureCatalog,figureContext.js,aiPendingAsk.js,ResumePrompt,ReaderPanelResizer}.jsx`
 - `app/web/src/shared/referenceLinks.js`
 - `app/extension/{manifest.json,background.js,popup.js,lib/*}`
 - `app/scripts/qa/{run_qa,qa_network_guard}.py`
