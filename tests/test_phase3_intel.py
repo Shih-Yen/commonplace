@@ -216,7 +216,9 @@ def test_ask_paper_handoff_budget_cache_and_page_check(
     pdf_id = up.json()["id"]
 
     # 1. Default $0 handoff when no LLM keys exist
-    assert client.get("/api/ask/status").json()["has_provider"] is False
+    st0 = client.get("/api/ask/status").json()
+    assert st0["has_provider"] is False
+    assert st0["providers"] and all(p["configured"] is False for p in st0["providers"])
     h = client.post(f"/api/papers/{slug}/ask", json={"question": "What is the coverage?", "pdf_id": pdf_id})
     assert h.status_code == 200
     hd = h.json()
@@ -254,6 +256,9 @@ def test_ask_paper_handoff_budget_cache_and_page_check(
             )
 
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-test-mock")
+    st1 = client.get("/api/ask/status").json()
+    assert st1["has_provider"] is True
+    assert any(p["id"] == "anthropic" and p["configured"] is True for p in st1["providers"])
     monkeypatch.setattr(httpx, "AsyncClient", _MockAsyncClient)
     synth = client.post(f"/api/papers/{slug}/ask", json={"question": "What is the coverage?", "pdf_id": pdf_id})
     assert synth.status_code == 200, synth.text
