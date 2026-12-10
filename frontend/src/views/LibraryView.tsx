@@ -192,6 +192,7 @@ export const LibraryView: React.FC<Props> = ({
               { label: 'Deep-Read', k: 'deep_read_status', v: 'complete' },
               { label: 'Has Code', k: 'has_code', v: true },
               { label: 'Has PDF', k: 'has_pdf', v: true },
+              { label: 'Archived', k: 'archived', v: 'only' },
             ].map((b) => {
               const active = filters[b.k] === b.v
               return (

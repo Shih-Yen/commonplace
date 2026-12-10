@@ -67,8 +67,8 @@ def cmd_init(args: argparse.Namespace) -> None:
             cur = conn.execute(
                 """
                 INSERT OR IGNORE INTO topics
-                  (slug, name, tier, description, scope_guards, seed_queries_json, color, sort_order, is_active)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                  (slug, name, tier, description, scope_guards, seed_queries_json, color, sort_order, is_active, is_archived)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     t["slug"],
@@ -79,7 +79,8 @@ def cmd_init(args: argparse.Namespace) -> None:
                     json.dumps(t.get("seed_queries") or []),
                     t.get("color", "#3b82f6"),
                     int(t.get("sort_order", idx + 1)),
-                    1 if t.get("is_active", True) else 0,
+                    1 if t.get("is_active", True) and not t.get("archived") else 0,
+                    1 if t.get("archived") else 0,
                 ),
             )
             counts["topics_added"] += cur.rowcount
@@ -307,7 +308,7 @@ def cmd_queue(args: argparse.Namespace) -> None:
         """
         SELECT slug, title, authors, venue, pub_date, date_added, doi, arxiv_id, url, pdf_path, confidence, is_starred
         FROM papers
-        WHERE deep_read_status = 'pending'
+        WHERE deep_read_status = 'pending' AND COALESCE(is_archived, 0) = 0
         ORDER BY is_starred DESC, (pdf_path != '') DESC,
                  CASE confidence WHEN 'high' THEN 0 WHEN 'medium' THEN 1 ELSE 2 END,
                  date_added ASC
@@ -337,6 +338,7 @@ def cmd_queue_imports(args: argparse.Namespace) -> None:
             SELECT id, slug, source_channel FROM papers
             WHERE source_channel IN ({marks}) AND deep_read_status = 'none'
               AND COALESCE(user_feedback, 0) >= 0 AND COALESCE(is_non_paper, 0) = 0
+              AND COALESCE(is_archived, 0) = 0
             ORDER BY date_added ASC
             """,
             IMPORT_CHANNELS,

@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react'
 import {
   AppWindow,
+  Archive,
+  ArchiveRestore,
   BookOpen,
   Check,
   CheckCircle2,
@@ -270,6 +272,26 @@ export const PaperModal: React.FC<Props> = ({ slug, onClose, onOpenPaper, onOpen
     setTimeout(() => setCopiedBib(false), 1800)
   }
 
+  // Permanent delete, offered only on archived papers (archive first, then delete).
+  const handleDeletePaper = async () => {
+    if (!paper) return
+    const pdfCount = paper.pdfs?.length || 0
+    const ok = window.confirm(
+      `Delete "${paper.title}" permanently?\n\n` +
+        `This removes the paper, its notes and deep read, its topic/collection links` +
+        (pdfCount ? `, and ${pdfCount} PDF file${pdfCount === 1 ? '' : 's'} on disk` : '') +
+        `. Digests keep their text but no longer link to it.\n\nThis cannot be undone (except from a backup).`,
+    )
+    if (!ok) return
+    try {
+      await api.deletePaper(paper.slug)
+      onUpdated?.()
+      onClose()
+    } catch (e: any) {
+      window.alert(`Could not delete: ${e?.message || e}`)
+    }
+  }
+
   // $0 "Deep-read now": copy a prompt for a desktop agent instead of waiting for the scheduled sweep.
   // The prompt is fetched ahead of the click so the copy runs inside the click itself (Safari
   // refuses clipboard writes that follow an await); if the copy is refused anyway, the prompt is
@@ -426,6 +448,21 @@ export const PaperModal: React.FC<Props> = ({ slug, onClose, onOpenPaper, onOpen
                   }`}
                 >
                   <ThumbsDown className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  onClick={() => patch({ is_archived: !paper.is_archived })}
+                  title={
+                    paper.is_archived
+                      ? 'Unarchive: show it in Library, search and the deep-read queue again'
+                      : 'Archive: hide from Library, search and the deep-read queue (links and notes are kept)'
+                  }
+                  className={`p-1.5 rounded-md border ${
+                    paper.is_archived
+                      ? 'bg-stone-700 text-white border-stone-700'
+                      : 'bg-white text-stone-500 border-stone-200 hover:bg-stone-50'
+                  }`}
+                >
+                  {paper.is_archived ? <ArchiveRestore className="w-3.5 h-3.5" /> : <Archive className="w-3.5 h-3.5" />}
                 </button>
                 <button
                   onClick={copyBibtex}
@@ -723,6 +760,34 @@ export const PaperModal: React.FC<Props> = ({ slug, onClose, onOpenPaper, onOpen
                 )
               )}
             </div>
+
+            {/* Archived: hidden from Library, search, Ask and the deep-read queue */}
+            {paper.is_archived && (
+              <div className="bg-stone-100 border border-stone-300 rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+                <div className="min-w-0 flex-1">
+                  <div className="font-semibold text-stone-800">Archived</div>
+                  <div className="text-stone-600 mt-0.5">
+                    Hidden from Library, search, Ask and the deep-read queue. Digests, concepts, collections and your
+                    notes still link to it. Find archived papers with the Archived filter in Search &amp; Library.
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    onClick={() => patch({ is_archived: false })}
+                    className="px-2.5 py-1 rounded-md border border-stone-300 bg-white hover:bg-stone-50 text-stone-800 font-medium flex items-center gap-1.5"
+                  >
+                    <ArchiveRestore className="w-3.5 h-3.5" /> Unarchive
+                  </button>
+                  <button
+                    onClick={handleDeletePaper}
+                    className="px-2.5 py-1 rounded-md border border-rose-300 bg-white hover:bg-rose-50 text-rose-700 font-medium flex items-center gap-1.5"
+                    title="Delete this paper, its PDFs and its notes permanently"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" /> Delete permanently
+                  </button>
+                </div>
+              </div>
+            )}
 
             {/* Queued deep read: say what is still to come (imports start with the abstract and an automatic score) */}
             {paper.deep_read_status === 'pending' && (

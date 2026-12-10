@@ -40,6 +40,17 @@ export const api = {
     if (opts?.replace_pdf_id !== undefined) fd.append('replace_pdf_id', String(opts.replace_pdf_id))
     return req<any>(`/api/papers/${encodeURIComponent(slug)}/pdf`, { method: 'POST', body: fd })
   },
+  // Permanent; the server requires confirm=<slug>.
+  deletePaper: (slug: string) =>
+    req<{ ok: boolean; files_removed: number }>(
+      `/api/papers/${encodeURIComponent(slug)}?confirm=${encodeURIComponent(slug)}`,
+      { method: 'DELETE' },
+    ),
+  deleteTopic: (slug: string) =>
+    req<{ ok: boolean; papers_left_without_topic: number }>(
+      `/api/topics/${encodeURIComponent(slug)}?confirm=${encodeURIComponent(slug)}`,
+      { method: 'DELETE' },
+    ),
   updatePaperPdf: (slug: string, pdfId: number, body: { label?: string; set_primary?: boolean }) =>
     req<any>(`/api/papers/${encodeURIComponent(slug)}/pdfs/${pdfId}`, {
       method: 'PATCH',

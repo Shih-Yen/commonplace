@@ -8,6 +8,7 @@ export interface TagChip {
 export interface PaperSummary {
   id: number
   slug: string
+  is_archived?: boolean
   title: string
   authors: string
   senior_author?: string
@@ -386,6 +387,7 @@ export interface TopicItem {
   seed_queries: string[]
   color: string
   is_active: boolean
+  is_archived?: boolean
   paper_count: number
   pinned_pi_count?: number
 }

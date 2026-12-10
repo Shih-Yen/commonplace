@@ -467,9 +467,21 @@ def init_db(db_path: Path | str | None = None) -> sqlite3.Connection:
         # Where papers.figures_json came from: '' legacy, else {"source": "auto"|"user", "items": [...]}
         # (backend/pdf/key_figures.py).
         ("key_figures_json", "TEXT DEFAULT ''"),
+        # Archived papers are hidden from Library, search, Ask and the deep-read queue, but keep
+        # their links (digests, concepts, collections) and can be unarchived.
+        ("is_archived", "INTEGER DEFAULT 0"),
     ]:
         if col not in pcols:
             conn.execute(f"ALTER TABLE papers ADD COLUMN {col} {ddl}")
+
+    tcols = {r[1] for r in conn.execute("PRAGMA table_info(topics)").fetchall()}
+    for col, ddl in [
+        # Archived topics are paused (is_active = 0) and hidden from Topics & Plans and the
+        # Library sidebar; papers keep their topic links.
+        ("is_archived", "INTEGER DEFAULT 0"),
+    ]:
+        if col not in tcols:
+            conn.execute(f"ALTER TABLE topics ADD COLUMN {col} {ddl}")
 
     dcols = {r[1] for r in conn.execute("PRAGMA table_info(digests)").fetchall()}
     for col, ddl in [

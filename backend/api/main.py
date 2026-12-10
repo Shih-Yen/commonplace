@@ -6,6 +6,7 @@ import json
 import mimetypes
 import os
 import re
+import shutil
 import time
 from pathlib import Path
 from typing import Any
@@ -116,6 +117,7 @@ class PaperUpdate(BaseModel):
     topic_slugs: list[str] | None = None
     plan_slugs: list[str] | None = None
     collection_slugs: list[str] | None = None
+    is_archived: bool | None = None
 
 
 class DigestUpdate(BaseModel):
@@ -164,6 +166,7 @@ class TopicUpdate(BaseModel):
     seed_queries: list[str] | None = None
     color: str | None = None
     is_active: bool | None = None
+    is_archived: bool | None = None
 
 
 class TopicBackfillReq(BaseModel):
@@ -286,8 +289,12 @@ def get_stats() -> dict[str, Any]:
         papers_unread = conn.execute("SELECT COUNT(*) FROM papers WHERE is_read = 0").fetchone()[0]
         papers_starred = conn.execute("SELECT COUNT(*) FROM papers WHERE is_starred = 1").fetchone()[0]
         deep_complete = conn.execute("SELECT COUNT(*) FROM papers WHERE deep_read_status = 'complete'").fetchone()[0]
-        deep_pending = conn.execute("SELECT COUNT(*) FROM papers WHERE deep_read_status = 'pending'").fetchone()[0]
-        deep_deferred = conn.execute("SELECT COUNT(*) FROM papers WHERE deep_read_status = 'deferred'").fetchone()[0]
+        deep_pending = conn.execute(
+            "SELECT COUNT(*) FROM papers WHERE deep_read_status = 'pending' AND COALESCE(is_archived, 0) = 0"
+        ).fetchone()[0]
+        deep_deferred = conn.execute(
+            "SELECT COUNT(*) FROM papers WHERE deep_read_status = 'deferred' AND COALESCE(is_archived, 0) = 0"
+        ).fetchone()[0]
         pdfs_count = conn.execute("SELECT COUNT(*) FROM papers WHERE pdf_path != ''").fetchone()[0]
         concept_tiers = dict(conn.execute("SELECT tier, COUNT(*) FROM concepts GROUP BY tier").fetchall())
         merge_pending = conn.execute("SELECT COUNT(*) FROM concept_merge_suggestions WHERE status = 'pending'").fetchone()[0]
@@ -330,6 +337,7 @@ def get_facets() -> dict[str, Any]:
                 """
                 SELECT t.slug, t.name, t.tier, t.color, t.is_active, COUNT(pt.paper_id) AS paper_count
                 FROM topics t LEFT JOIN paper_topics pt ON pt.topic_id = t.id
+                WHERE COALESCE(t.is_archived, 0) = 0
                 GROUP BY t.id ORDER BY t.sort_order ASC, t.id ASC
                 """
             ).fetchall()
@@ -573,6 +581,7 @@ def list_or_search_papers(
     year_min: str | None = None,
     year_max: str | None = None,
     hide_downvoted: bool = True,
+    archived: str = "hide",
     sort: str = "relevance",
     limit: int = Query(30, ge=1, le=200),
     offset: int = Query(0, ge=0),
@@ -597,6 +606,7 @@ def list_or_search_papers(
             "year_min": year_min,
             "year_max": year_max,
             "hide_downvoted": hide_downvoted,
+            "archived": archived,
         }
         return search_papers(conn, query=q, filters=filters, mode=mode, sort=sort, limit=limit, offset=offset)
     finally:
@@ -774,6 +784,7 @@ def get_paper(slug: str) -> dict[str, Any]:
             "code_url": r["code_url"],
             "has_code": bool(r["has_code"]),
             "pdf_path": r["pdf_path"],
+            "is_archived": bool(r["is_archived"]),
             "pdfs": pdfs,
             "figures": json.loads(r["figures_json"] or "[]"),
             "confidence": r["confidence"],
@@ -982,6 +993,9 @@ def update_paper(slug: str, body: PaperUpdate) -> dict[str, Any]:
         if body.user_notes is not None:
             updates.append("user_notes = ?")
             vals.append(body.user_notes)
+        if body.is_archived is not None:
+            updates.append("is_archived = ?")
+            vals.append(1 if body.is_archived else 0)
         if body.confidence is not None:
             cval = body.confidence.strip().lower()
             if cval not in {"high", "medium", "low", ""}:
@@ -1265,6 +1279,78 @@ def update_paper_pdf(slug: str, pdf_id: int, body: dict[str, Any]) -> dict[str, 
             )
         conn.commit()
         return {"ok": True, "id": pdf_id}
+    finally:
+        conn.close()
+
+
+@app.delete("/api/papers/{slug}")
+def delete_paper(slug: str, confirm: str = "") -> dict[str, Any]:
+    """Permanently delete a paper: its row (topic, plan, concept, collection, survey and PDF links
+    cascade), search index entries, embeddings, PDF files and extracted images. Digest items keep
+    their text but lose the link. `confirm` must repeat the slug, so a stray call deletes nothing."""
+    if confirm != slug:
+        raise HTTPException(400, "Pass confirm=<slug> to delete this paper permanently")
+    conn = get_conn()
+    try:
+        row = conn.execute("SELECT id, pdf_path FROM papers WHERE slug = ?", (slug,)).fetchone()
+        if not row:
+            raise HTTPException(404, "Paper not found")
+        pid = row["id"]
+        files = {r["file_path"] for r in conn.execute("SELECT file_path FROM paper_pdfs WHERE paper_id = ?", (pid,))}
+        if row["pdf_path"]:
+            files.add(row["pdf_path"])
+        concept_ids = [r[0] for r in conn.execute("SELECT concept_id FROM paper_concepts WHERE paper_id = ?", (pid,))]
+        conn.execute("DELETE FROM papers_fts WHERE paper_id = ?", (pid,))
+        conn.execute("DELETE FROM embeddings WHERE entity_type = 'paper' AND entity_id = ?", (pid,))
+        conn.execute("DELETE FROM papers WHERE id = ?", (pid,))
+        if concept_ids:
+            refresh_concept_counts_and_tiers(conn, concept_ids)
+        conn.commit()
+    finally:
+        conn.close()
+
+    # Files go only after the database commit, and only from inside pdfs/.
+    pdf_root = PDF_DIR.resolve()
+    removed = 0
+    for rel in files:
+        target = (ROOT_DIR / rel).resolve()
+        if target.is_relative_to(pdf_root) and target.is_file():
+            target.unlink()
+            removed += 1
+    if slug and "/" not in slug and slug not in (".", ".."):
+        for folder in (PDF_DIR / "attachments" / slug, IMAGES_DIR / slug):
+            folder = folder.resolve()
+            if folder.is_relative_to(pdf_root) and folder != pdf_root and folder.is_dir():
+                shutil.rmtree(folder)
+    return {"ok": True, "slug": slug, "files_removed": removed}
+
+
+@app.delete("/api/topics/{slug}")
+def delete_topic(slug: str, confirm: str = "") -> dict[str, Any]:
+    """Permanently delete a topic. Its papers stay in the library (they only lose this topic);
+    Key Labs pins for the topic go with it. `confirm` must repeat the slug."""
+    if confirm != slug:
+        raise HTTPException(400, "Pass confirm=<slug> to delete this topic permanently")
+    conn = get_conn()
+    try:
+        row = conn.execute("SELECT id FROM topics WHERE slug = ?", (slug,)).fetchone()
+        if not row:
+            raise HTTPException(404, "Topic not found")
+        tid = row["id"]
+        untagged = conn.execute(
+            """
+            SELECT COUNT(*) FROM paper_topics pt
+            WHERE pt.topic_id = ? AND NOT EXISTS (
+                SELECT 1 FROM paper_topics o WHERE o.paper_id = pt.paper_id AND o.topic_id != pt.topic_id
+            )
+            """,
+            (tid,),
+        ).fetchone()[0]
+        conn.execute("DELETE FROM embeddings WHERE entity_type = 'topic' AND entity_id = ?", (tid,))
+        conn.execute("DELETE FROM topics WHERE id = ?", (tid,))
+        conn.commit()
+        export_yaml_configs(conn)
+        return {"ok": True, "slug": slug, "papers_left_without_topic": untagged}
     finally:
         conn.close()
 
@@ -2253,6 +2339,7 @@ def list_topics() -> list[dict[str, Any]]:
         for r in rows:
             d = dict(r)
             d["is_active"] = bool(d["is_active"])
+            d["is_archived"] = bool(d.get("is_archived"))
             d["seed_queries"] = json.loads(d.pop("seed_queries_json") or "[]")
             out.append(d)
         return out
@@ -2337,7 +2424,13 @@ def update_topic(slug: str, body: TopicUpdate) -> dict[str, Any]:
         if body.color is not None:
             updates.append("color = ?")
             vals.append(body.color)
-        if body.is_active is not None:
+        if body.is_archived is not None:
+            # Archiving also pauses the topic so sweeps and ranking skip it; unarchiving resumes it.
+            updates.append("is_archived = ?")
+            vals.append(1 if body.is_archived else 0)
+            updates.append("is_active = ?")
+            vals.append(0 if body.is_archived else 1)
+        elif body.is_active is not None:
             updates.append("is_active = ?")
             vals.append(1 if body.is_active else 0)
         if updates:
@@ -3107,7 +3200,7 @@ def get_deep_read_queue() -> dict[str, Any]:
                 SELECT id, slug, title, authors, venue, pub_date, date_added, confidence,
                        is_starred, pdf_path, url, doi, arxiv_id, deep_read_status
                 FROM papers
-                WHERE deep_read_status = 'pending'
+                WHERE deep_read_status = 'pending' AND COALESCE(is_archived, 0) = 0
                 ORDER BY is_starred DESC, (pdf_path != '') DESC,
                          CASE confidence WHEN 'high' THEN 0 WHEN 'medium' THEN 1 ELSE 2 END,
                          date_added ASC
@@ -3121,7 +3214,7 @@ def get_deep_read_queue() -> dict[str, Any]:
                 SELECT id, slug, title, authors, venue, pub_date, date_added, confidence,
                        is_starred, pdf_path, url, doi, arxiv_id, deferred_reason, deep_read_status
                 FROM papers
-                WHERE deep_read_status = 'deferred'
+                WHERE deep_read_status = 'deferred' AND COALESCE(is_archived, 0) = 0
                 ORDER BY is_starred DESC, date_added DESC
                 """
             ).fetchall()

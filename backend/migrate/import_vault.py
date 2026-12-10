@@ -371,6 +371,7 @@ def export_yaml_configs(conn: sqlite3.Connection) -> None:
             "description": r["description"],
             "scope_guards": r["scope_guards"],
             "seed_queries": json.loads(r["seed_queries_json"] or "[]"),
+            **({"archived": True} if "is_archived" in r.keys() and r["is_archived"] else {}),
         }
         for r in conn.execute("SELECT * FROM topics ORDER BY sort_order ASC, id ASC").fetchall()
     ]

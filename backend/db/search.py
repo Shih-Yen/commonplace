@@ -103,6 +103,13 @@ def _paper_filter_sql(filters: dict[str, Any]) -> tuple[str, list[Any]]:
     if filters.get("hide_downvoted", True):
         clauses.append("p.user_feedback >= 0")
 
+    # Archived papers: hidden unless asked for ("only" = just archived, "include" = both).
+    archived = filters.get("archived") or "hide"
+    if archived == "only":
+        clauses.append("COALESCE(p.is_archived, 0) = 1")
+    elif archived != "include":
+        clauses.append("COALESCE(p.is_archived, 0) = 0")
+
     return " AND ".join(clauses), params
 
 
@@ -192,6 +199,7 @@ def _hydrate_papers(conn: sqlite3.Connection, ids: list[int], scores: dict[int, 
             "figures": json.loads(r["figures_json"] or "[]"),
             "confidence": r["confidence"],
             "confidence_reason": r["confidence_reason"],
+            "is_archived": bool(r["is_archived"]) if "is_archived" in r.keys() else False,
             "summary": r["summary"] or r["abstract"],
             "key_takeaway": r["key_takeaway"],
             "lemma": r["lemma"],
