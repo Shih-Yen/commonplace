@@ -375,6 +375,17 @@ def cmd_check_retractions(args: argparse.Namespace) -> None:
         conn.close()
 
 
+def cmd_repair_metadata(args: argparse.Namespace) -> None:
+    """Store metadata fix suggestions from Crossref / arXiv / DBLP (apply them in Queue & Health)."""
+    from backend.ingest.metadata_repair import scan
+
+    conn = init_db()
+    try:
+        print(json.dumps(scan(conn, limit=args.limit, slug=args.slug or None)))
+    finally:
+        conn.close()
+
+
 def cmd_inbox_list(_args: argparse.Namespace) -> None:
     conn = get_conn()
     rows = conn.execute("SELECT * FROM inbox_items WHERE status = 'pending' ORDER BY id ASC").fetchall()
@@ -650,6 +661,14 @@ def main() -> None:
     cr.add_argument("--limit", type=int, default=0, help="Check at most N papers (never-checked first)")
     cr.add_argument("--dry-run", action="store_true", help="Only count the papers that would be checked")
     cr.set_defaults(func=cmd_check_retractions)
+
+    rm = sub.add_parser(
+        "repair-metadata",
+        help="Suggest title / author / DOI / venue fixes from Crossref, arXiv and DBLP (nothing changes until applied)",
+    )
+    rm.add_argument("--limit", type=int, default=25, help="Papers to check this run (unchecked, broken-looking first)")
+    rm.add_argument("--slug", default="", help="Check just this paper (even if checked before)")
+    rm.set_defaults(func=cmd_repair_metadata)
 
     sub.add_parser("inbox-list").set_defaults(func=cmd_inbox_list)
 

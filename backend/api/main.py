@@ -3198,6 +3198,88 @@ def delete_survey(slug: str) -> dict[str, Any]:
 
 
 # ---- Queue, Inbox, Runs & Backup ----
+class MetadataScanReq(BaseModel):
+    limit: int = 10
+    slug: str | None = None
+
+
+@app.get("/api/metadata-suggestions")
+def list_metadata_suggestions(status: str = "pending", limit: int = Query(200, ge=1, le=1000)) -> dict[str, Any]:
+    conn = get_conn()
+    try:
+        rows = conn.execute(
+            """
+            SELECT s.*, p.slug, p.title AS paper_title
+            FROM metadata_suggestions s JOIN papers p ON p.id = s.paper_id
+            WHERE s.status = ? ORDER BY s.paper_id, s.field LIMIT ?
+            """,
+            (status, limit),
+        ).fetchall()
+        counts = conn.execute(
+            """
+            SELECT COUNT(*) AS total,
+                   SUM(CASE WHEN metadata_checked_at != '' THEN 1 ELSE 0 END) AS checked
+            FROM papers WHERE COALESCE(is_archived, 0) = 0 AND COALESCE(is_non_paper, 0) = 0
+            """
+        ).fetchone()
+        pending = conn.execute("SELECT COUNT(*) FROM metadata_suggestions WHERE status = 'pending'").fetchone()[0]
+        return {
+            "items": [dict(r) for r in rows],
+            "pending": pending,
+            "papers_total": counts["total"] or 0,
+            "papers_checked": counts["checked"] or 0,
+        }
+    finally:
+        conn.close()
+
+
+@app.post("/api/metadata-suggestions/scan")
+def scan_metadata(body: MetadataScanReq) -> dict[str, Any]:
+    """Look up `limit` unchecked papers (or one slug) in Crossref / arXiv / DBLP and store
+    suggestions. Changes nothing on the papers themselves."""
+    from backend.ingest.metadata_repair import scan
+
+    conn = get_conn()
+    try:
+        return scan(conn, limit=max(1, min(body.limit, 50)), slug=body.slug or None)
+    finally:
+        conn.close()
+
+
+@app.post("/api/metadata-suggestions/{sid}/apply")
+def apply_metadata_suggestion(sid: int) -> dict[str, Any]:
+    from backend.ingest.metadata_repair import apply_suggestion
+
+    conn = get_conn()
+    try:
+        res = apply_suggestion(conn, sid)
+        if not res.get("ok"):
+            raise HTTPException(404 if res.get("error") == "not_found" else 409, res.get("error"))
+        sync_paper_fts(conn, res["paper_id"])
+        if res["field"] in ("title", "authors", "venue"):
+            embed_single_paper(conn, res["paper_id"])
+        conn.commit()
+        return res
+    finally:
+        conn.close()
+
+
+@app.post("/api/metadata-suggestions/{sid}/dismiss")
+def dismiss_metadata_suggestion(sid: int) -> dict[str, Any]:
+    conn = get_conn()
+    try:
+        cur = conn.execute(
+            "UPDATE metadata_suggestions SET status = 'dismissed', decided_at = datetime('now') WHERE id = ? AND status = 'pending'",
+            (sid,),
+        )
+        conn.commit()
+        if not cur.rowcount:
+            raise HTTPException(404, "No pending suggestion with that id")
+        return {"ok": True, "id": sid}
+    finally:
+        conn.close()
+
+
 class RetractionCheckReq(BaseModel):
     scope: str = "key"  # "key" = starred, plan-linked or in a collection; "all" = every paper with a DOI
     limit: int = 400

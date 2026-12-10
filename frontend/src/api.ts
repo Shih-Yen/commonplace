@@ -40,6 +40,11 @@ export const api = {
     if (opts?.replace_pdf_id !== undefined) fd.append('replace_pdf_id', String(opts.replace_pdf_id))
     return req<any>(`/api/papers/${encodeURIComponent(slug)}/pdf`, { method: 'POST', body: fd })
   },
+  metadataSuggestions: () => req<any>('/api/metadata-suggestions'),
+  scanMetadata: (body: { limit?: number; slug?: string } = {}) =>
+    req<any>('/api/metadata-suggestions/scan', { method: 'POST', body: JSON.stringify(body) }),
+  applyMetadataSuggestion: (id: number) => req<any>(`/api/metadata-suggestions/${id}/apply`, { method: 'POST' }),
+  dismissMetadataSuggestion: (id: number) => req<any>(`/api/metadata-suggestions/${id}/dismiss`, { method: 'POST' }),
   unfinishedReading: (limit = 8) => req<any>(`/api/reading/unfinished?limit=${limit}`),
   checkRetractions: (body: { scope?: 'key' | 'all'; limit?: number } = {}) =>
     req<any>('/api/reading/check-retractions', { method: 'POST', body: JSON.stringify(body) }),

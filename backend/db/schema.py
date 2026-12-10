@@ -395,6 +395,25 @@ CREATE TABLE IF NOT EXISTS embeddings (
 );
 CREATE INDEX IF NOT EXISTS idx_embeddings_type ON embeddings(entity_type, field);
 
+-- Metadata repair (backend/ingest/metadata_repair.py): proposed fixes from Crossref / arXiv /
+-- DBLP that you apply or dismiss. Nothing is changed on papers until a suggestion is applied.
+CREATE TABLE IF NOT EXISTS metadata_suggestions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    paper_id INTEGER NOT NULL REFERENCES papers(id) ON DELETE CASCADE,
+    field TEXT NOT NULL,
+    current_value TEXT DEFAULT '',
+    proposed_value TEXT NOT NULL,
+    source TEXT DEFAULT '',
+    basis TEXT DEFAULT '',
+    similarity REAL DEFAULT 0,
+    note TEXT DEFAULT '',
+    status TEXT DEFAULT 'pending',
+    created_at TEXT DEFAULT (datetime('now')),
+    decided_at TEXT DEFAULT '',
+    UNIQUE(paper_id, field, proposed_value)
+);
+CREATE INDEX IF NOT EXISTS idx_metadata_suggestions_status ON metadata_suggestions(status, paper_id);
+
 -- FTS5 virtual tables (standalone; synchronized via Python helpers)
 CREATE VIRTUAL TABLE IF NOT EXISTS papers_fts USING fts5(
     paper_id UNINDEXED,
@@ -475,6 +494,8 @@ def init_db(db_path: Path | str | None = None) -> sqlite3.Connection:
         # backend/ingest/retractions.py: '' unchecked, 'ok', 'retracted'.
         ("retraction_status", "TEXT DEFAULT ''"),
         ("retraction_checked_at", "TEXT DEFAULT ''"),
+        # Last metadata-repair lookup ('' = never), so each scan moves on to unchecked papers.
+        ("metadata_checked_at", "TEXT DEFAULT ''"),
     ]:
         if col not in pcols:
             conn.execute(f"ALTER TABLE papers ADD COLUMN {col} {ddl}")

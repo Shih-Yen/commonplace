@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react'
-import { Activity, Cloud, Download, FileText, Gem, Inbox, Loader2, Plus, ShieldAlert, Trash2, Upload, X } from 'lucide-react'
+import { Activity, Check, Cloud, Download, FileText, Gem, Inbox, Loader2, Plus, ShieldAlert, Trash2, Upload, Wrench, X } from 'lucide-react'
 import { api } from '../api'
 import { resolvePaperSourceUrl, useExtensionBridge } from '../hooks/useExtensionBridge'
 
@@ -13,6 +13,9 @@ export const QueueHealthView: React.FC<Props> = ({ onOpenPaper, onOpenLibraryFil
   const [unfinished, setUnfinished] = useState<any>(null)
   const [checkingRetractions, setCheckingRetractions] = useState(false)
   const [retractionMsg, setRetractionMsg] = useState<{ text: string; isError?: boolean } | null>(null)
+  const [meta, setMeta] = useState<any>(null)
+  const [scanningMeta, setScanningMeta] = useState(false)
+  const [metaMsg, setMetaMsg] = useState<{ text: string; isError?: boolean } | null>(null)
   const [queue, setQueue] = useState<{ pending: any[]; deferred: any[] }>({ pending: [], deferred: [] })
   const [inbox, setInbox] = useState<any[]>([])
   const [runs, setRuns] = useState<any[]>([])
@@ -25,11 +28,45 @@ export const QueueHealthView: React.FC<Props> = ({ onOpenPaper, onOpenLibraryFil
   const [catchNotice, setCatchNotice] = useState<{ text: string; isError?: boolean } | null>(null)
 
   const loadAll = async () => {
-    const [q, ib, r, uf] = await Promise.all([api.queue(), api.inbox(), api.runs(), api.unfinishedReading(6)])
+    const [q, ib, r, uf, md] = await Promise.all([
+      api.queue(),
+      api.inbox(),
+      api.runs(),
+      api.unfinishedReading(6),
+      api.metadataSuggestions(),
+    ])
     setQueue(q)
     setInbox(ib)
     setRuns(r)
     setUnfinished(uf)
+    setMeta(md)
+  }
+
+  const scanMetadata = async () => {
+    setScanningMeta(true)
+    setMetaMsg(null)
+    try {
+      const res = await api.scanMetadata({ limit: 10 })
+      setMetaMsg({
+        text: `Checked ${res.scanned} papers: ${res.suggested} new suggestion${res.suggested === 1 ? '' : 's'}` +
+          (res.unmatched ? `, ${res.unmatched} with no confident match` : '') + '.',
+      })
+      setMeta(await api.metadataSuggestions())
+    } catch (e: any) {
+      setMetaMsg({ text: `Metadata check failed: ${e?.message || e}`, isError: true })
+    } finally {
+      setScanningMeta(false)
+    }
+  }
+
+  const decideSuggestion = async (id: number, apply: boolean) => {
+    try {
+      if (apply) await api.applyMetadataSuggestion(id)
+      else await api.dismissMetadataSuggestion(id)
+    } catch (e: any) {
+      setMetaMsg({ text: `Could not ${apply ? 'apply' : 'dismiss'}: ${e?.message || e}`, isError: true })
+    }
+    setMeta(await api.metadataSuggestions())
   }
 
   const runRetractionCheck = async () => {
@@ -420,6 +457,91 @@ export const QueueHealthView: React.FC<Props> = ({ onOpenPaper, onOpenLibraryFil
                 )
               })}
             </div>
+          </section>
+        )}
+
+        {/* Metadata Repair: suggestions from Crossref / arXiv / DBLP */}
+        {meta && (
+          <section className="space-y-3">
+            <div className="flex flex-wrap items-end justify-between gap-3">
+              <div>
+                <h2 className="text-base font-semibold text-stone-900 flex items-center gap-2">
+                  <Wrench className="w-4 h-4 text-sky-600" /> Metadata Repair ({meta.pending})
+                </h2>
+                <p className="text-xs text-stone-500">
+                  Compares titles, authors, DOIs, venues and dates with Crossref, arXiv and DBLP (exact DOI match, or
+                  title similarity of 0.92 or more). Nothing changes until you apply a suggestion.
+                  {' '}
+                  {meta.papers_checked} of {meta.papers_total} papers checked.
+                </p>
+              </div>
+              <button
+                onClick={scanMetadata}
+                disabled={scanningMeta}
+                className="px-3 py-1.5 rounded-lg border border-sky-200 bg-sky-50 hover:bg-sky-100 text-sky-800 text-xs font-medium inline-flex items-center gap-1.5 disabled:opacity-50"
+                title="Look up the next 10 unchecked papers (broken-looking ones first)"
+              >
+                {scanningMeta ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Wrench className="w-3.5 h-3.5" />}
+                {scanningMeta ? 'Checking…' : 'Check 10 more papers'}
+              </button>
+            </div>
+            {metaMsg && <div className={`text-xs ${metaMsg.isError ? 'text-rose-700' : 'text-emerald-700'}`}>{metaMsg.text}</div>}
+            {meta.items.length > 0 && (
+              <div className="bg-white border border-stone-200 rounded-xl divide-y divide-stone-100 max-h-[28rem] overflow-y-auto text-xs">
+                {Object.values(
+                  meta.items.reduce((acc: Record<string, any>, s: any) => {
+                    ;(acc[s.slug] = acc[s.slug] || { slug: s.slug, title: s.paper_title, rows: [] }).rows.push(s)
+                    return acc
+                  }, {}),
+                ).map((g: any) => (
+                  <div key={g.slug} className="px-4 py-2.5 space-y-1.5">
+                    <button onClick={() => onOpenPaper(g.slug)} className="font-medium text-stone-900 hover:text-indigo-700 text-left">
+                      {g.title}
+                    </button>
+                    {g.rows.map((s: any) => (
+                      <div key={s.id} className="flex items-start justify-between gap-3 pl-3 border-l-2 border-sky-100">
+                        <div className="min-w-0">
+                          <span className="uppercase text-[10px] font-semibold text-stone-500 mr-1.5">{s.field.replace('_', ' ')}</span>
+                          {s.current_value ? (
+                            <span className="line-through text-stone-400 mr-1.5 break-words">{s.current_value}</span>
+                          ) : (
+                            <span className="text-stone-400 mr-1.5">(empty)</span>
+                          )}
+                          <span className="text-stone-800 break-words">→ {s.proposed_value}</span>
+                          <div className="text-stone-400">
+                            {s.source} ·{' '}
+                            {s.basis === 'doi'
+                              ? 'DOI match'
+                              : s.basis === 'arxiv'
+                                ? 'arXiv ID match'
+                                : s.basis === 'arxiv-published-doi'
+                                  ? 'published version of the arXiv preprint'
+                                  : `title match ${Number(s.similarity).toFixed(2)}`}
+                          </div>
+                          {s.note && <div className="text-amber-700">{s.note}</div>}
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            onClick={() => decideSuggestion(s.id, true)}
+                            title="Apply this change to the paper"
+                            className="p-1 rounded border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-700"
+                          >
+                            <Check className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            onClick={() => decideSuggestion(s.id, false)}
+                            title="Dismiss"
+                            className="p-1 rounded border border-stone-200 hover:bg-stone-50 text-stone-500"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ))}
+              </div>
+            )}
           </section>
         )}
 
