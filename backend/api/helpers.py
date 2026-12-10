@@ -25,27 +25,72 @@ def _ascii_slug(s: str) -> str:
     return re.sub(r"[^a-zA-Z0-9]", "", norm).lower()
 
 
+_INNER_GROUP_RE = re.compile(r"\([^()]*\)|\[[^\[\]]*\]")
+# A spaced em/en dash or middle dot starts a trailing note ("— 26 authors", "· ADNI + AIBL").
+_TRAILING_NOTE_RE = re.compile(r"\s+[—–·]\s.*$", re.S)
+_ET_AL_SUFFIX_RE = re.compile(r"\s+(?:et\s*al\.?|and\s+(?:others|colleagues))$", re.I)
+# A part made only of initials ("B.", "A.L.", "J-P.", "MM"): the given names of a
+# "Family, Initials" author such as "Dai, B.; Yan, Y.".
+_INITIALS_RE = re.compile(r"^(?:[A-Z]\.?[\s-]?){1,4}$")
+
+
+def _strip_author_notes(raw: str) -> str:
+    """Remove parenthetical/bracketed notes and trailing commentary from an author string.
+
+    Stored author strings often carry affiliations or counts, e.g.
+    ``"Jingyun Chen et al. (Lequan Yu, HKU; Yongbing Zhang, HIT Shenzhen)"`` or
+    ``"…, Tristan Miller — 14 authors"``. Commas and semicolons inside those notes
+    must not be read as author separators.
+    """
+    s = raw
+    # Drop balanced groups innermost-first, so nested notes go too.
+    prev = None
+    while prev != s:
+        prev = s
+        s = _INNER_GROUP_RE.sub(" ", s)
+    # An unclosed "(" or "[" runs to the end of the string; drop it and the rest.
+    s = re.split(r"[(\[]", s, maxsplit=1)[0]
+    s = s.replace(")", " ").replace("]", " ")
+    s = _TRAILING_NOTE_RE.sub("", s)
+    # Footnote markers for co-first / corresponding authors.
+    s = re.sub(r"[*†‡]", "", s)
+    return s
+
+
 def _parse_author_list(authors_str: str) -> list[tuple[str, str]]:
-    """Parse stored author string into list of (given, family) tuples, stripping ellipses & 'et al.'."""
-    raw = (authors_str or "").strip()
-    if not raw:
+    """Parse stored author string into list of (given, family) tuples.
+
+    Strips parenthetical notes (affiliations, author counts), ellipses and 'et al.',
+    and rejoins "Family, Initials" pairs ("Hu, Y.; Wang, J.").
+    """
+    raw = _strip_author_notes((authors_str or "").strip())
+    if not raw.strip():
         return []
     # Normalize unicode ellipsis and split on commas/semicolons
     cleaned = raw.replace("…", ",").replace("...", ",")
-    parts = [p.strip() for p in re.split(r"[,;]+", cleaned) if p.strip()]
+    parts = [" ".join(p.split()) for p in re.split(r"[,;]+", cleaned)]
+    parts = [p for p in parts if p]
     out: list[tuple[str, str]] = []
+    prev_family_only = False
     for p in parts:
         low = p.lower().rstrip(".")
-        if low in {"et al", "etal", "and others", "others", "unknown"}:
+        if low in {"et al", "etal", "and others", "others", "and colleagues", "unknown"}:
+            prev_family_only = False
             continue
-        p = re.sub(r"\s+et\s+al\.?$", "", p, flags=re.I).strip()
+        p = _ET_AL_SUFFIX_RE.sub("", p).strip()
         if not p:
+            continue
+        if prev_family_only and _INITIALS_RE.match(p):
+            out[-1] = (p, out[-1][1])
+            prev_family_only = False
             continue
         tokens = p.split()
         if len(tokens) == 1:
             out.append(("", tokens[0]))
+            prev_family_only = True
         else:
             out.append((" ".join(tokens[:-1]), tokens[-1]))
+            prev_family_only = False
     return out
 
 
