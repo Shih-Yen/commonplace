@@ -1,6 +1,6 @@
 import { PaperPdfAttachment } from '../../types'
 
-/** Props shared by PdfReaderModal and both reader implementations (Classic and v2). */
+/** Props of the in-app PDF reader (PdfReaderModal -> ReaderShell). */
 export interface ReaderProps {
   paperSlug: string
   paperTitle: string
@@ -15,9 +15,4 @@ export interface ReaderProps {
   onAppendNotes?: (block: string) => Promise<void>
   /** Open another library paper from References / CitationCard (optional). */
   onOpenPaper?: (slug: string) => void
-}
-
-export interface ReaderSwitchProps {
-  /** Switch between Classic and Reader v2 (stored as a local preference). */
-  onSwitchVersion?: () => void
 }

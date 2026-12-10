@@ -30,17 +30,17 @@ import { FigureViewer } from './FigureViewer'
 import { HighlightsPanel } from './HighlightsPanel'
 import { OutlinePanel } from './OutlinePanel'
 import { PinnedFigureStrip } from './PinnedFigureStrip'
-import { ReaderProps, ReaderSwitchProps } from './readerProps'
+import { ReaderProps } from './readerProps'
 import { ReferencesPanel } from './ReferencesPanel'
 import { ResumePrompt, ResumeState } from './ResumePrompt'
 import { SelectionPopover } from './SelectionPopover'
 import { LinkClickEvent, OutlineItem, ReaderAppearance, useViewerBridge, ViewerMessage, ViewerSelection } from './useViewerBridge'
 
 /**
- * Reader v2 (opt-in): a reading layout around the same PDF.js viewer and the same
- * in-place save path as the Classic reader, plus a Highlights / Outline side panel,
- * server-side resume, a selection popover, appearance modes and save-conflict detection.
- * Design: docs/plans/paperdesk-overhaul.md, Phase 1.
+ * The in-app PDF reader: Mozilla's PDF.js viewer with in-place save, plus a side panel
+ * (Highlights, Outline, Figures, References, Ask), server-side resume, a selection
+ * popover, app-theme appearance and save-conflict detection. It replaced the Classic
+ * reader (retired 2026-12-10). Design: docs/plans/paperdesk-overhaul.md.
  */
 
 const PANEL_DEFAULT = 320
@@ -135,7 +135,7 @@ function planView(pdfId: number, pos: SavedPosition | null): ViewSpec {
 const iconBtn =
   'p-1.5 rounded-md border bg-stone-800 border-stone-700 text-stone-300 hover:bg-stone-700 hover:text-white transition inline-flex items-center'
 
-export const ReaderShell: React.FC<ReaderProps & ReaderSwitchProps> = ({
+export const ReaderShell: React.FC<ReaderProps> = ({
   paperSlug,
   paperTitle,
   pdfs,
@@ -144,7 +144,6 @@ export const ReaderShell: React.FC<ReaderProps & ReaderSwitchProps> = ({
   onSaved,
   onAppendNotes,
   onOpenPaper,
-  onSwitchVersion,
 }) => {
   const pdfsRef = useRef(pdfs)
   pdfsRef.current = pdfs
@@ -493,13 +492,6 @@ export const ReaderShell: React.FC<ReaderProps & ReaderSwitchProps> = ({
     setView({ pdfId: view.pdfId, nonce: Date.now(), initialPage: Math.max(1, currentPage), resume: null })
   }
 
-  const switchToClassic = () => {
-    if (!onSwitchVersion) return
-    if (!confirmDiscard('You have unsaved PDF highlights/notes. Switch to the Classic reader without saving?')) return
-    flushPosition(true)
-    onSwitchVersion()
-  }
-
   const runNotice = async <T,>(fn: () => Promise<T>, ok: string | ((result: T) => string), failPrefix: string) => {
     setSaveErr(null)
     try {
@@ -649,9 +641,6 @@ export const ReaderShell: React.FC<ReaderProps & ReaderSwitchProps> = ({
           <span className="text-xs font-medium text-stone-200 truncate max-w-[280px]" title={paperTitle}>
             {paperTitle}
           </span>
-          <span className="px-1.5 py-0.5 rounded bg-indigo-950 border border-indigo-800 text-indigo-300 text-[10px] font-semibold shrink-0">
-            Reader v2 · beta
-          </span>
           {pdfs.length > 1 && (
             <div className="flex items-center gap-1 pl-2 border-l border-stone-800 overflow-x-auto no-scrollbar">
               {pdfs.map((p) => (
@@ -736,11 +725,6 @@ export const ReaderShell: React.FC<ReaderProps & ReaderSwitchProps> = ({
           >
             {panelOpen ? <PanelRightClose className="w-3.5 h-3.5" /> : <PanelRightOpen className="w-3.5 h-3.5" />}
           </button>
-          {onSwitchVersion && (
-            <button onClick={switchToClassic} title="Switch back to the Classic reader" className={`${iconBtn} px-2 text-xs`}>
-              Classic
-            </button>
-          )}
           <button onClick={handleClose} title="Close reader (Esc)" className="p-1.5 rounded-md hover:bg-stone-800 text-stone-400 hover:text-white">
             <X className="w-4 h-4" />
           </button>

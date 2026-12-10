@@ -63,7 +63,6 @@ export type ParentMessage =
   | { type: 'RF_SAVE_PDF'; force?: boolean; expectedSha256?: string }
   | { type: 'RF_GOTO'; page: number; top?: number | null; user?: boolean }
   | { type: 'RF_SET_APPEARANCE'; mode: ReaderAppearance }
-  | { type: 'RF_SET_NIGHT'; night: boolean }
   | { type: 'RF_SET_CATALOG'; figureLabels: string[] }
 
 /**
