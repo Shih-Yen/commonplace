@@ -1,0 +1,24 @@
+/*
+ * Page appearance for the PDF.js viewer, loaded by /pdfjs-bridge.js.
+ *
+ * PDF.js's viewer.html sets a Content-Security-Policy with style-src 'self', which blocks
+ * inline <style> elements. These rules therefore live in this same-origin file, and the
+ * bridge switches them by toggling classes on the viewer's <html> element.
+ */
+
+/* Night: invert the rendered page canvas only (filtering .canvasWrapper too would invert twice). */
+html.rf-night #viewer .page canvas {
+  filter: invert(0.88) hue-rotate(180deg) contrast(0.95);
+}
+
+/* Sepia: warm the page canvas and the viewer chrome to match the app's sepia theme. */
+html.rf-sepia #viewer .page canvas {
+  filter: sepia(0.32) saturate(1.15) brightness(0.97) contrast(0.96);
+}
+html.rf-sepia {
+  --body-bg-color: #e4dccb;
+  --toolbar-bg-color: #f6f1e6;
+  --sidebar-toolbar-bg-color: #efe8da;
+  --field-bg-color: #fcfaf5;
+  --doorhanger-bg-color: #fcfaf5;
+}
