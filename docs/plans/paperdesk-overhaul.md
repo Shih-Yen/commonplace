@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| **Status** | Draft for review — design only, no app code changed |
-| **Branch** | `feat/paperdesk-overhaul` (from `main` @ `be37b76`) |
+| **Status** | Approved (Antigravity review, 2026-12-09) with the tweaks folded in below. Phase 0 in progress on `feat/pd0-safety`. |
+| **Branch** | Design: `feat/paperdesk-overhaul` (from `main` @ `be37b76`), merged to `main`. Each phase then gets its own short branch (§5). |
 | **Audited** | [`boyden/PaperDesk`](https://github.com/boyden/PaperDesk) @ `e301d84` (2026-11-24), shallow clone, static read only (nothing from it was installed or executed) |
 | **Roadmap item** | `docs/ROADMAP.md` → *Major Initiative — AI-Powered PDF Reader & Browser Clipper Overhaul* |
 | **Target release** | `v1.1.0` (MINOR: backward-compatible features + additive schema) |
@@ -223,7 +223,7 @@ The import works even when the PDF is paywalled: the metadata is imported, and t
 | Native App Plan B | The button and the `open-native` / `sync-annotations` endpoints are unchanged. New: if the file changed on disk (e.g., saved in Preview), a v2 save returns 409 and offers **Reload from disk** or **Overwrite**. | Manual: edit in Preview, then save in v2 → conflict prompt; Sync Notes still works. |
 | Extension 100% optional and backward-compatible | `useExtensionBridge.ts` stays silent with no extension. The new `RF_IMPORT_DONE` is just one more ignored message type. The new `/api/ext/v1/*` endpoints are only called by the extension. The middleware allows extension origins. The old popup buttons (armed capture, auto-attach, Quick Inbox) keep working against the same endpoints. | Run the v2 reader and the Library on 8766 in a browser profile **without** the extension: no console errors. Load the old 1.0.0 extension against the new server: arming still works. |
 | Personal `config/*.yaml`, `.env`, `data/`, `pdfs/` stay gitignored and untouched | Nothing in this plan edits `.gitignore` entries for these or reads/writes them outside the running server's own `ROOT_DIR`. Testing uses a separate worktree whose `data/` and `pdfs/` are its own: a DB snapshot plus **copy-on-write clones**, never symlinks (§6). | `git status` stays clean of these paths. `scripts/test-server.sh` refuses to start against the main checkout's DB. |
-| `is_read = 1` is never set programmatically | Browser import goes through `upsert_papers_batch`, which never sets `is_read` (`backend/ingest/writer.py:22-25`). Resume position writes only `paper_pdfs.last_*`. Ask, figures and references are read-only on `papers`. | `tests/test_invariants.py`: (a) a static scan over `backend/**/*.py` fails if any SQL literal assigns `is_read` outside the allowlisted user-driven handlers `update_paper` and `update_digest`; (b) behavioral: import a paper, save a position, ask a question → `is_read` stays 0. |
+| `is_read = 1` is never set programmatically | Browser import goes through `upsert_papers_batch`, which never sets `is_read` (`backend/ingest/writer.py:22-25`). Resume position writes only `paper_pdfs.last_*`. Ask, figures and references are read-only on `papers`. | `tests/test_invariants.py`: (a) a static scan over `backend/**/*.py` fails if any SQL literal writes `is_read` outside an allowlist: the user-driven handlers `update_paper` and `update_digest`, and the one-time legacy importer `backend/migrate/import_vault.py`, which carries over read flags the user already set in their old vault; (b) behavioral: import a paper, save a position, ask a question → `is_read` stays 0. |
 | `$0` local-first operation | All new AI is behind the existing `synthesize_answer_optional` with **additive** kwargs. With no keys it returns `mode: "handoff"` and a copyable prompt. Nothing is sent without an explicit click: no auto-translate, no auto-ask. Figures and references are fully offline (PyMuPDF). Browser-import lookups use the same free OpenAlex/arXiv APIs as `rf lookup`. | pytest with no `.env` → `/api/papers/{slug}/ask` returns handoff. A socket guard asserts no outbound connections in the default test run. |
 | CLI flags and `docs/SCHEMAS.md` contracts preserved | No existing `./rf` flag or JSON field changes. Additions are listed below. | `tests/test_cli_contract.py` (smoke): `rf --help` subcommands are a superset of v1.0.0's. |
 
@@ -236,7 +236,7 @@ The only contract additions:
 
 ## 5. Phased plan
 
-Each phase is independently shippable, keeps `main` runnable, and lands in a few focused commits. **Recommendation:** merge this design doc first, then run each phase on its own short branch off `main` (`feat/pd0-safety`, `feat/pd1-reader-shell`, `feat/pd2-browser-import`, `feat/pd3-paper-intel`, `feat/pd4-release`), per the GitHub-flow policy in `docs/ROADMAP.md`. Reader v2 stays opt-in on `main` until Phase 4, so partial merges never change the default experience.
+Each phase is independently shippable, keeps `main` runnable, and lands in a few focused commits. **Decided (review):** merge this design doc to `main` first, then run each phase on its own short branch off `main` (`feat/pd0-safety`, `feat/pd1-reader-shell`, `feat/pd2-browser-import`, `feat/pd3-paper-intel`, `feat/pd4-release`), per the GitHub-flow policy in `docs/ROADMAP.md`. All of them are worked in the `../research-feed-pd` worktree. Reader v2 stays opt-in on `main` until Phase 4, so partial merges never change the default experience.
 
 ### Phase 0 — Safety rails and test harness (no user-visible change)
 
@@ -257,15 +257,16 @@ Add:
   - stub `embed_single_*` and `lookup_metadata`;
   - install a socket guard that allows only loopback.
 - Tests: `tests/test_security.py`, `tests/test_schema.py`, `tests/test_invariants.py`, `tests/test_smoke.py` (init, upload/replace PDF, FTS annotation hit, BibTeX export).
-- `tests/fixtures/schema_v1_0_0.sql` and `tests/fixtures/annotated.pdf` (a tiny synthetic PDF with one highlight, generated by a script in `tests/fixtures/make_fixtures.py`).
+- `tests/fixtures/schema_v1_0_0.sql`: a frozen dump of today's schema, written once by `tests/fixtures/make_fixtures.py`. Test PDFs, including one with a highlight, are generated at runtime with PyMuPDF, so no binary fixtures are committed.
 - `backend/requirements-dev.txt` (`pytest`).
 
 Modify:
-- `backend/api/main.py`: register the middleware right after the CORS middleware (keep `allow_origin_regex` for extensions as is).
+- `backend/api/main.py`: register `LocalOnlyMiddleware` **before** `CORSMiddleware` in code. Starlette makes the last-added middleware the outermost, so this keeps CORS outermost and the 403s from `local_only` still carry CORS headers for allowed extension origins. Otherwise they would show up as opaque network errors when debugging the extension. Keep `allow_origin_regex` for extensions as is.
 - `frontend/vite.config.ts`: proxy target `http://127.0.0.1:${process.env.RF_API_PORT || 8765}` for `/api` and `/pdfs`.
 - `extension/manifest.json`: add `http://127.0.0.1:8766/*` and `http://localhost:8766/*` to `host_permissions` and the `content_scripts.matches` (dev/test port).
 - `extension/popup.js`: read `rfApiBase` from `storage.local` instead of the hardcoded `API_BASE` (`popup.js:2`); add a small "Server" field, defaulting to `http://127.0.0.1:8765`.
 - `extension/background.js`: build the Commonplace-tab URL patterns (`:79`) and the self-exclusion regexes (`:91`, `:313`) from the configured base instead of hardcoding `8765`.
+- **Both extension files** validate `rfApiBase` against `^http://(127\.0\.0\.1|localhost):\d+$` and fall back to the default otherwise, so PDF bytes and requests can never be sent off loopback.
 
 **Acceptance:**
 - A cross-site `fetch(…, {method:'POST', body: FormData})` from another origin gets 403.
@@ -305,14 +306,15 @@ Modify:
   - `PUT /api/papers/{slug}/pdfs/{pdf_id}/position` `{page, top, sha256?}`. It writes only the `paper_pdfs.last_*` columns and ignores a stale SHA.
   - `get_paper` returns the new fields.
   - `upload_paper_pdf` computes and stores `content_sha256` on every write.
+  - **Lazy backfill:** rows that existed before the migration start with `content_sha256 = ''`. `get_paper` (and reader open) computes and persists the hash for any such row whose file exists, so the Preview-edit 409 check works on the *first* edit instead of only after a later save.
   - `upload_paper_pdf` accepts an optional `expected_sha256` Form field and returns 409 `{conflict:"modified_on_disk", current_sha256}` on a mismatch.
   - `sync_paper_pdf_annotations` refreshes `content_sha256`.
 - `backend/api/helpers.py`: `extract_pdf_annotations` adds `rect: [x0,y0,x1,y1]` per item (additive).
 
-Optional cheap wins that fit this phase (ROADMAP wishlist: *Reveal in Finder & Save As*):
-- `POST /api/papers/{slug}/pdfs/{pdf_id}/reveal` (`open -R` / `xdg-open` on the parent directory);
+**Reveal in Finder & Save As** (ROADMAP wishlist item, which you asked for; included in this phase):
+- `POST /api/papers/{slug}/pdfs/{pdf_id}/reveal` (`open -R` on macOS; `xdg-open` on the parent directory on Linux);
 - `GET …/download` with a clean `FirstAuthor_Year_Slug.pdf` `Content-Disposition`;
-- buttons in the v2 toolbar and in PaperModal's attachment rows.
+- buttons in the v2 toolbar, the Classic toolbar and PaperModal's attachment rows.
 
 **Acceptance (in the 8766 instance):**
 - Every PDF that opens in Classic also opens in v2.
@@ -364,6 +366,12 @@ Modify (extension):
 Add (backend):
 - `backend/api/routes_ext.py`: an `APIRouter` with prefix `/api/ext/v1`, included from `main.py` **before** the SPA catch-all:
   - `POST /resolve` and `POST /import` (contracts in Appendix A);
+  - `POST /resolve-pdf` (multipart: `file` + `page` JSON) for **raw PDF tabs with no identifiers**, such as ScienceDirect, Wiley or other publisher PDF tabs with no DOI/arXiv ID in the URL:
+    - The extension fetches the bytes with `fetch-pdf.js`.
+    - The server reads Page-1 DOI, arXiv ID and title with the same extractor `/api/pdfs/auto-attach` uses, then continues through the normal resolve pipeline.
+    - The DOI is taken from Page 1 only, so a DOI from the reference list can't be picked by mistake.
+    - The extension keeps the bytes and attaches them after import, with no second download.
+    - `blob:` PDF tabs can't be fetched from the service worker. For those, the popup says so and points to **Auto-Match & Attach**.
   - `lookup_metadata` runs in `run_in_threadpool` with a timeout;
   - candidates are ranked with the existing `_annotate_library_and_rank()` (`backend/ingest/external_search.py:469`), which already provides exact match, semantic near-duplicates and `suggested_topics`.
 - `backend/ingest/page_meta.py`:
@@ -373,6 +381,7 @@ Add (backend):
   - `titles_agree()`;
   - `sanitize_source_url()`: drops query params like `token|sig|signature|key|session|expires|X-Amz-*|Policy|Key-Pair-Id`, and drops the whole URL when it is a pre-signed link.
 - `backend/ingest/import_prep.py`: `prepare_import_item(raw, *, topics, queue_deep_read, source_channel, tracked_researchers)`, moved verbatim out of `external_import` (`backend/api/main.py:1404-1487`). `external_import` then calls it with `"external-search"`, and its behavior stays byte-identical (pytest snapshot).
+- `backend/ingest/pdf_identify.py`: `identify_pdf(content) -> {doi, arxiv_id, meta_title, title_probe, page1_text}`, moved out of `auto_attach_pdf` (`backend/api/main.py:1251-1301`). Both `/api/pdfs/auto-attach` (behavior unchanged) and `/api/ext/v1/resolve-pdf` use it.
 
 Modify (backend):
 - `backend/ingest/sources.py::lookup_metadata`: add a PMID/PMCID branch through OpenAlex (`/works/pmid:<id>`, `/works/pmcid:<id>`). This is additive; `rf lookup` gains the capability and its CLI is unchanged.
@@ -394,7 +403,7 @@ Import rules (server):
 - `upsert_papers_batch` commits internally, so the ledger row is written right after it. If the process crashes in between, a retry is still safe because the dedup re-check returns `existing`.
 
 **Acceptance:**
-- Import works and dedups correctly from: a Nature/Cell-style article page, an arXiv abs page, an arXiv PDF tab, a PubMed page, a `doi.org` redirect, a paywalled page without access (metadata only, with a clear PDF message) and an existing paper (no field overwrite).
+- Import works and dedups correctly from: a Nature/Cell-style article page, an arXiv abs page, an arXiv PDF tab, a raw publisher PDF tab with no identifiers in its URL (resolved from Page 1), a PubMed page, a `doi.org` redirect, a paywalled page without access (metadata only, with a clear PDF message) and an existing paper (no field overwrite).
 - Double-clicking Import or retrying never creates duplicates.
 - The old Arm / Auto-attach / Inbox flows still work.
 - Commonplace without the extension is unaffected.
@@ -421,6 +430,8 @@ Import rules (server):
 
 The detector runs in a single-worker `ProcessPoolExecutor` so CPU-heavy PDFs never stall the API (PaperDesk measured a 211 s scan on a 30 MB PDF before isolating its worker), with a per-PDF time budget. Existing papers are untouched unless the user runs the new opt-in `./rf refigure --slug X | --all`.
 
+**Worker import discipline:** macOS starts pool workers with `spawn`, which re-imports the target module in a fresh interpreter. `backend/pdf/figures.py` therefore imports **only the standard library and `pymupdf`**: never `backend.db.embeddings`, `fastembed`, FastAPI or `backend.api.*`. Otherwise every worker would pay the ~300 MB ONNX/FastAPI import cost. The DB writes (`pdf_figures`) happen back in the API process. A test asserts that importing `backend.pdf.figures` in a fresh interpreter does not load `fastembed` or `fastapi` into `sys.modules`.
+
 **3b. References + citation cards.** Add `backend/pdf/references.py`:
 - find the References/Bibliography heading and stop at Appendix/Acknowledgments;
 - order lines by column and split entries (numbered `[n]`/`n.` or author-year, using hanging indents);
@@ -443,7 +454,7 @@ The bridge's `RF_LINK_CLICK` resolves an internal destination to `{page, x, y}`.
 - **Sending:** only on an explicit **Ask** click. Before sending to a remote provider, the panel shows one line: *"Sends ~N pages to <provider>"*. Answers are not persisted in v1; **Save to Personal Notes** appends one on click.
 - The selection popover's **Ask** pre-fills `selection` and the question box; it never auto-sends.
 
-Modify `backend/api/helpers.py::synthesize_answer_optional` with **additive keyword arguments**, leaving the current defaults and `/api/ask` behavior unchanged:
+Modify `backend/api/helpers.py::synthesize_answer_optional` with **additive keyword arguments**, leaving the current defaults and `/api/ask` behavior unchanged. Build on the multi-provider fallback loop already on `main` (`07d61e5`: `RF_ASK_PROVIDER` ordering, per-provider error collection, `RF_*_MODEL` overrides) rather than adding a second loop:
 - `system_prompt: str | None = None`;
 - `max_tokens: int = 1400`;
 - `cacheable_context: bool = False`. For Anthropic this sends the context as its own content block with `cache_control: {"type":"ephemeral"}` before the question.
@@ -460,7 +471,7 @@ Modify `backend/api/helpers.py::synthesize_answer_optional` with **additive keyw
 ### Phase 4 — Hardening, default flip, docs, release
 
 - **Flip `readerVersion` to `'v2'`** once the parity checklist (Phase 1 acceptance plus a week of daily use) passes. Keep the **Classic** toggle for at least one minor release.
-- **Optional: extension pairing.**
+- **Optional, deferred (review decision): extension pairing.** Phase 0's Host + Origin + Sec-Fetch-Site checks already stop web CSRF for a single-user local app, so pairing is only worth doing if other installed extensions become a concern.
   - Settings → **Connect browser extension** shows an 8-character code (10-minute TTL, 5 attempts).
   - The extension redeems it from its origin; the server stores `{origin, sha256(secret)}` in `ext_connections` and returns the secret once.
   - `/api/ext/v1/*` then requires `Authorization: Bearer` from the bound origin.
@@ -485,37 +496,59 @@ Only if the iframe blocks something we want, such as card overlays inside the pa
 
 ### 6.1 One-time setup: a separate worktree
 
-```bash
-git switch main
-```
-
-The live service runs from the main checkout, so keep that checkout on `main`.
+The live service runs from the main checkout, so keep that checkout on `main`. Create the worktree on the phase branch:
 
 ```bash
-git worktree add ../research-feed-pd feat/paperdesk-overhaul
+git worktree add -b feat/pd0-safety ../research-feed-pd main
 ```
 
-A per-phase branch works the same way.
+Later phases switch the same worktree to a new branch off `main` (`git switch -c feat/pd1-reader-shell main`).
+
+Each worktree has its own `node_modules`, `public/pdfjs` and `dist`. On APFS, cloning them from the main checkout avoids a network install and uses no extra disk up front (same lockfile and PDF.js version):
 
 ```bash
-cd ../research-feed-pd/frontend && npm ci && ../scripts/install-pdfjs.sh && npm run build
+cp -cR ../research-feed/frontend/node_modules frontend/node_modules
 ```
 
-Each worktree has its own `node_modules`, `public/pdfjs` and `dist`.
+```bash
+cp -cR ../research-feed/frontend/public/pdfjs frontend/public/pdfjs
+```
 
-Python: reuse the main checkout's `.venv` by absolute path (same `requirements.txt`). If a phase adds Python dependencies, create `../research-feed-pd/.venv` instead.
+```bash
+cd frontend && npm run build
+```
+
+The alternative is `npm ci && ../scripts/install-pdfjs.sh` in `frontend/`.
+
+Python: the worktree gets its own small `.venv` that reuses the main checkout's packages through a `.pth` file and adds the dev-only `pytest`, so the live server's `.venv` is never modified:
+
+```bash
+"$(../research-feed/.venv/bin/python -c 'import sys; print(sys.base_prefix)')/bin/python3" -m venv .venv
+```
+
+```bash
+.venv/bin/python -c 'import site; print(site.getsitepackages()[0])'
+```
+
+Write the main checkout's `site-packages` path (from `../research-feed/.venv/bin/python -c 'import site; print(site.getsitepackages()[0])'`) into a file named `main-venv.pth` inside the new venv's `site-packages`, then:
+
+```bash
+.venv/bin/python -m pip install -r backend/requirements-dev.txt
+```
+
+If a phase adds runtime dependencies, install them into this worktree `.venv` the same way. The main `.venv` only changes when the phase merges.
 
 ### 6.2 Launch: `scripts/test-server.sh` (added in Phase 0)
 
 What the script does, in order:
 
 1. Refuse if the port is `8765`, or if the port is already in use.
-2. Refuse if `git rev-parse --show-toplevel` is the **first entry** of `git worktree list` (the main checkout) unless `--allow-main` is passed.
+2. Refuse if `git rev-parse --show-toplevel` is the **first entry** of `git worktree list` (the main checkout). There is no override, because in the main checkout the test server would share the live `pdfs/`.
 3. `DB=${RF_DB_PATH:-<worktree>/data/test.db}`. Refuse if `realpath $DB` equals `<main>/data/research.db`.
 4. If the DB is missing, take a consistent read-only snapshot with SQLite's online backup API: `sqlite3 <main>/data/research.db ".backup '<worktree>/data/test.db'"`. Our DB is about 108 MB; the source is only read.
 5. If `<worktree>/pdfs` is missing, run `cp -cR <main>/pdfs <worktree>/pdfs`. On APFS this makes copy-on-write clones: instant, with no extra disk used up front for ~3.7 GB. Saves in the test reader then modify only the clone. On Linux use `cp -R --reflink=auto`. If cloning is unavailable, copy a sample of about 20 PDFs. **Never symlink `pdfs/`**: an in-place annotated save would write through the link to your real files.
 6. Export `RF_DB_PATH="$DB"` and `RF_CLOUD_BACKUP_DIR="<worktree>/data/cloud-backup-test"`. **Required:** by default, `./rf backup` and the GUI **Backup** button write `research-latest.db` into the real iCloud backup folder (`backend/config.py` `ICLOUD_BACKUP_DIR`), so a test-instance backup would overwrite your real cloud snapshot.
-7. Do not copy `.env`, so the instance runs in `$0` handoff mode. To test the optional LLM path, create `<worktree>/.env` containing only a test key; it is gitignored.
+7. Do not copy `.env`, and unset `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `OLLAMA_URL` and `RF_ASK_PROVIDER` from the shell, so the instance runs in `$0` handoff mode. `--keep-llm-env` keeps them. To test the optional LLM path, create `<worktree>/.env` containing only a test key; it is gitignored. The script also pins `RF_ROOT_DIR` to the worktree, so an inherited value can't point it at the main checkout.
 8. Start the server:
 
    ```bash
@@ -543,8 +576,10 @@ cd ../research-feed-pd/frontend && RF_API_PORT=8766 npm run dev -- --port 5174
 ### 6.5 Automated tests
 
 ```bash
-cd ../research-feed-pd && <venv>/bin/python -m pytest -q tests/
+.venv/bin/python -m pytest -q tests/
 ```
+
+Run it from the worktree root.
 
 What `tests/conftest.py` enforces:
 - **Temp root:** `RF_ROOT_DIR` points to a temp directory, so `.env`, the DB, `pdfs/` and `config/` are all temporary.
@@ -571,21 +606,25 @@ Phase 0 adds this endpoint to `main`. Before that, check `/api/stats`. Either wa
 
 ---
 
-## 7. Risks & open questions for review
+## 7. Risks & open questions
 
+**Decided in review (2026-12-09):**
+- **Branching:** merge this doc to `main`, then one short branch per phase off `main`, worked in `../research-feed-pd`.
+- **Skipped scope:** translation/dictionary, conversation compaction, web search, streaming and MCP are out.
+- **Extension pairing:** optional and deferred (Phase 4); the Phase 0 middleware covers web CSRF.
+- **Main checkout:** back on `main`; the live 8765 service runs from it.
+
+**Still open:**
 1. **License ask:** should we contact the PaperDesk author for an MIT/Apache grant on `viewer/`, `figures.py` and `references.py`? Recommended, but not blocking; the plan assumes "no".
-2. **Branching:** per-phase short branches merged to `main` (recommended, per policy), or one long-lived `feat/paperdesk-overhaul`?
-3. **PDF.js internals:** Reader v2 relies on `viewer.html` internals (`PDFViewerApplication`, `AppOptions`, `webviewerloaded`), which can change between PDF.js versions. Mitigations:
+2. **PDF.js internals:** Reader v2 relies on `viewer.html` internals (`PDFViewerApplication`, `AppOptions`, `webviewerloaded`), which can change between PDF.js versions. Mitigations:
    - `scripts/install-pdfjs.sh` pins `RF_PDFJS_VERSION`;
    - every bridge hook feature-detects and fails soft to Classic behavior.
-4. **Figure-detector tuning:** the heuristics are layout-dependent. Mitigations:
+3. **Figure-detector tuning:** the heuristics are layout-dependent. Mitigations:
    - keep the XObject fallback;
    - `./rf refigure` is opt-in;
    - the 20-PDF acceptance set is committed as a list of slugs or DOIs, not as PDFs.
-5. **Security middleware vs. existing callers:** curl and agent automations send no `Origin` and pass. Browser bookmarklets or other local tools that POST cross-origin would now get 403, which is intended. Flag in release notes.
-6. **Full-text search:** should PDF page text ever join `papers_fts`? **Not in this plan.** It would change ranking and require an FTS schema change. If we want it later, it should be a separate `pdf_text_fts` table.
-7. **Scope we deliberately skip:** translation/dictionary, conversation compaction, web search, streaming, MCP. Confirm.
-8. **The local checkout is currently on `feat/paperdesk-overhaul`.** It is still identical to `main` apart from this document. Switch it back to `main` before any code work, as in §6.1.
+4. **Security middleware vs. existing callers:** curl and agent automations send no `Origin` and pass. Browser bookmarklets or other local tools that POST cross-origin would now get 403, which is intended. Flag in release notes.
+5. **Full-text search:** should PDF page text ever join `papers_fts`? **Not in this plan.** It would change ranking and require an FTS schema change. If we want it later, it should be a separate `pdf_text_fts` table.
 
 ---
 
