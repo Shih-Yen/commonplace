@@ -82,6 +82,23 @@ export interface PdfFigureItem {
   rules_version?: string
 }
 
+/** A figure in the paper's figure catalog, by its catalog key (pdf_figures primary key). */
+export interface KeyFigureRef {
+  pdf_id: number
+  page: number
+  label: string
+}
+
+/**
+ * Where the paper page's key figures come from: picked automatically, chosen in the reader,
+ * hand-curated (e.g. by a deep read) or an older automatic capture ("legacy").
+ */
+export interface KeyFiguresState {
+  source: 'auto' | 'user' | 'curated' | 'legacy' | ''
+  items: KeyFigureRef[]
+  max: number
+}
+
 export interface PdfReferenceItem {
   pdf_id: number
   idx: number

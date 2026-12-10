@@ -1053,10 +1053,15 @@ export const PaperModal: React.FC<Props> = ({ slug, onClose, onOpenPaper, onOpen
               </label>
             </div>
 
-            {/* Extracted Figures */}
+            {/* Key Figures (choose them with the star in the reader's Figures tab) */}
             {paper.figures.length > 0 && (
               <div>
-                <h2 className="text-xs font-semibold uppercase tracking-wider text-stone-500 mb-2">Extracted Figures</h2>
+                <div className="flex items-baseline justify-between gap-2 mb-2">
+                  <h2 className="text-xs font-semibold uppercase tracking-wider text-stone-500">Key Figures</h2>
+                  {paper.pdfs && paper.pdfs.length > 0 && (
+                    <span className="text-[11px] text-stone-400">Change with ★ in the reader&apos;s Figures tab</span>
+                  )}
+                </div>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                   {paper.figures.map((fig) => (
                     <a key={fig} href={`/${fig}`} target="_blank" rel="noreferrer">

@@ -17,6 +17,8 @@ Designed for researchers who want high-signal daily literature briefings, full-t
 </p>
 
 > 📖 **See all screens & workflows:** Browse the illustrated tab-by-tab **[User Guide (`docs/USER_GUIDE.md`)](docs/USER_GUIDE.md)** (Library, In-App PDF Reader, Key Labs, Cross-Topic Concept Bridges & Local Graph, Living Surveys, and OpenAlex Journal Settings).
+>
+> 🆕 **New in v1.1.0:** a new in-app PDF reader (figures, references, *Ask this paper*), accurate Key Figures, and one-click import from any browser tab. See the **[Changelog](CHANGELOG.md)**.
 
 ---
 
@@ -28,8 +30,9 @@ Designed for researchers who want high-signal daily literature briefings, full-t
 - **Embedding-Gated Concept Graph:** Automatic concept resolution (`CONCEPT_AUTO_REUSE_THRESHOLD = 0.85`) prevents synonym fragmentation and surfaces hub concepts + merge hygiene suggestions.
 - **Emerging Signals & Primer Pages:** Detects multi-group convergence inside your scope and breakout *Horizon* trends outside your scope, generating readable blog-style Primer pages you can promote into active topics in one click.
 - **Modular Scheduled Agent Pipelines:** Full specs for 4 staggered automations — `rf-daily-feed`, `rf-inbox-sweep`, `rf-deep-read-sweep`, and optional `rf-linkedin-sweep` — reproducible in Google Antigravity, Claude Code / Cowork, or cron ([`automations/README.md`](automations/README.md)).
-- **In-App PDF Reader & Multi-PDF Library:** Pre-built Mozilla PDF.js viewer (`scripts/install-pdfjs.sh`) with highlights, sticky notes, Night Page mode, and `Cmd+S` in-place save that auto-indexes embedded annotations into FTS5 search — plus 1-click **Native App** Plan B and multi-PDF attachment management (Main Paper, Supplements, Rebuttals).
-- **Optional Cross-Browser PDF Catcher Extension ([`extension/`](extension/README.md)):** Standard Manifest V3 extension for **Edge, Chrome, and Safari** (`scripts/build-safari-extension.sh`) that catches paywalled institutional PDFs directly into your library with zero `~/Downloads` clutter and 1-click Page-1 DOI/arXiv auto-matching. 100% optional and backward-compatible when uninstalled.
+- **In-App PDF Reader & Multi-PDF Library:** Mozilla's pre-built PDF.js viewer (`scripts/install-pdfjs.sh`) with highlights, sticky notes and `Cmd+S` in-place save that indexes embedded annotations into FTS5 search. A side panel adds **Highlights**, **Outline**, **Figures** (caption-anchored figures and tables with a zoomable, pinnable figure window), **References** (bibliography entries badged *In Library* or importable) and **Ask this paper** (page-cited answers from the paper's notes and full text, or a `$0` copy-paste handoff to your agent). The reader resumes where you left off, follows the app theme, and warns before overwriting a PDF edited elsewhere. Plus **Reveal in Finder**, **Save As** with a clean `FirstAuthor_Year_slug.pdf` name, 1-click **Native App** Plan B, and multi-PDF attachments (Main Paper, Supplements, Rebuttals).
+- **Accurate Key Figures:** Each paper's Key Figures come from the same caption-anchored detection as the reader (Figure 1 first, tables last, never stray embedded image tiles). Choose your own with ★ in the reader's Figures tab; hand-picked sets are never overwritten.
+- **Optional Cross-Browser PDF Catcher Extension ([`extension/`](extension/README.md)):** Standard Manifest V3 extension for **Edge, Chrome, and Safari** (`scripts/build-safari-extension.sh`) that **imports the paper you are viewing in one click** (DOI / arXiv / PubMed / bioRxiv / page metadata, duplicate check and topic suggestions, PDF attached when available) and catches paywalled institutional PDFs directly into your library with zero `~/Downloads` clutter and 1-click Page-1 DOI/arXiv auto-matching. 100% optional and backward-compatible when uninstalled.
 - **PI & Lab Intelligence:** Corresponding/senior author & affiliation tracking, per-topic **Key Labs** Hall of Fame with embedding-gated discovery and multi-topic pinning, buzzword-proof author polling, and **Lab Pivot Radar**.
 - **Living Surveys & Scoped Citation Export:** On-demand synthesis memos (`skills/write-survey/SKILL.md` + `./rf save-survey`) tapping into your curated library + external search, plus 1-click scoped **BibTeX (`.bib`) · RIS (`.ris` for EndNote/Zotero) · CSL-JSON (`.json`)** exports on any Collection, Plan, Topic, Survey, or Search filter.
 - **Settings & Tracked Journals:** Domain-agnostic live OpenAlex journal search, pause/resume/edit controls, and gitignored personal `config/*.yaml` mirrored automatically on every `./rf backup`.
@@ -101,9 +104,9 @@ Commonplace ships with a web app manifest (`frontend/public/manifest.webmanifest
 
 > **Tip:** Pair Step 4 (`./scripts/install-service.sh`) with Step 5 so clicking the **Commonplace** icon in your Dock/Taskbar opens your library immediately after a reboot. If you also load the optional PDF Catcher extension (Step 6) in the same browser profile, it works automatically inside the installed app window too.
 
-### 6. Install the Optional PDF Catcher Browser Plugin (For Paywalled Papers)
+### 6. Install the Optional Browser Extension (Import from Any Page, Catch Paywalled PDFs)
 
-Commonplace works 100% cleanly without any browser extension (you can always drag-and-drop PDFs into any paper or queue row). If you read paywalled journal PDFs through your university VPN/SSO and want 1-click **Open & Catch PDF** with zero `~/Downloads` clutter:
+Commonplace works 100% cleanly without any browser extension (you can always drag-and-drop PDFs into any paper or queue row). Install it if you want to **import the paper you are viewing in one click** from its toolbar button, or 1-click **Open & Catch PDF** for paywalled journal PDFs read through your university VPN/SSO, with zero `~/Downloads` clutter:
 
 - **Edge:** Open `edge://extensions` → enable **Developer mode** → click **Load unpacked** → select the [`extension/`](extension/) folder → refresh `http://127.0.0.1:8765`.
 - **Chrome:** Open `chrome://extensions` → enable **Developer mode** → click **Load unpacked** → select [`extension/`](extension/) → refresh `http://127.0.0.1:8765`.
@@ -170,14 +173,16 @@ See **[`automations/README.md`](automations/README.md)** and **[`automations/sch
 ```text
 commonplace/
 ├── rf                             # Portable CLI wrapper (`./rf <command>`)
+├── CHANGELOG.md                   # Release notes per version
 ├── backend/
 │   ├── config.py                  # Auto-resolved paths & env overrides
 │   ├── cli.py                     # CLI entrypoint (`rf`)
 │   ├── api/                       # FastAPI server + static SPA serving + optional Ask My Library
 │   ├── db/                        # SQLite schema, FTS5 sync, fastembed ONNX vectors, concept graph
+│   ├── pdf/                       # PyMuPDF analysis: caption-anchored figures, key figures, bibliography, page text
 │   └── ingest/                    # OpenAlex/arXiv/PubMed fetchers, ranker, provenance, atomic writer
 ├── frontend/                      # Vite + React + TypeScript + Tailwind + KaTeX + Mozilla PDF.js + PWA
-├── extension/                     # Optional Manifest V3 PDF Catcher plugin (Edge, Chrome, Safari)
+├── extension/                     # Optional Manifest V3 import & PDF Catcher plugin (Edge, Chrome, Safari)
 ├── config/
 │   ├── quality-heuristics.md      # 3-tier credibility & anti-slop rubric
 │   ├── examples/pathology/        # Concise computational-pathology example configs
@@ -218,4 +223,7 @@ Details: [`docs/plans/paperdesk-overhaul.md`](docs/plans/paperdesk-overhaul.md) 
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE).
+
+- **PyMuPDF:** Commonplace depends on [PyMuPDF](https://pymupdf.readthedocs.io/) (`pymupdf` in `backend/requirements.txt`) for PDF analysis. It is installed from PyPI under its own license (AGPL-3.0, or a commercial license from Artifex), not vendored in this repository. If you redistribute Commonplace inside a larger product, check that PyMuPDF's license fits your use. *(Not legal advice.)*
+- **Acknowledgment:** the reader's side panel (figures, references, Ask this paper) and the browser import were inspired by the behavior and UX of [boyden/PaperDesk](https://github.com/boyden/PaperDesk). PaperDesk publishes no license, so **no PaperDesk code, styles, strings or assets are used here**; everything was written independently (clean-room protocol: [`docs/plans/paperdesk-overhaul.md`](docs/plans/paperdesk-overhaul.md), Appendix B). Third-party libraries come from upstream under their own licenses.

@@ -22,7 +22,7 @@ import {
 } from 'lucide-react'
 import { api } from '../../api'
 import { formatAnnotationsBlock, formatQuote, formatSelectionBlock } from '../../lib/annotations'
-import { PaperPdfAttachment, PdfFigureItem, PdfReferenceItem } from '../../types'
+import { KeyFigureRef, KeyFiguresState, PaperPdfAttachment, PdfFigureItem, PdfReferenceItem } from '../../types'
 import { AskFocusContext, AskPanel } from './AskPanel'
 import { CitationCard } from './CitationCard'
 import { figureKey, FiguresPanel } from './FiguresPanel'
@@ -30,17 +30,17 @@ import { FigureViewer } from './FigureViewer'
 import { HighlightsPanel } from './HighlightsPanel'
 import { OutlinePanel } from './OutlinePanel'
 import { PinnedFigureStrip } from './PinnedFigureStrip'
-import { ReaderProps, ReaderSwitchProps } from './readerProps'
+import { ReaderProps } from './readerProps'
 import { ReferencesPanel } from './ReferencesPanel'
 import { ResumePrompt, ResumeState } from './ResumePrompt'
 import { SelectionPopover } from './SelectionPopover'
 import { LinkClickEvent, OutlineItem, ReaderAppearance, useViewerBridge, ViewerMessage, ViewerSelection } from './useViewerBridge'
 
 /**
- * Reader v2 (opt-in): a reading layout around the same PDF.js viewer and the same
- * in-place save path as the Classic reader, plus a Highlights / Outline side panel,
- * server-side resume, a selection popover, appearance modes and save-conflict detection.
- * Design: docs/plans/paperdesk-overhaul.md, Phase 1.
+ * The in-app PDF reader: Mozilla's PDF.js viewer with in-place save, plus a side panel
+ * (Highlights, Outline, Figures, References, Ask), server-side resume, a selection
+ * popover, app-theme appearance and save-conflict detection. It replaced the Classic
+ * reader (retired 2026-12-10). Design: docs/plans/paperdesk-overhaul.md.
  */
 
 const PANEL_DEFAULT = 320
@@ -135,7 +135,7 @@ function planView(pdfId: number, pos: SavedPosition | null): ViewSpec {
 const iconBtn =
   'p-1.5 rounded-md border bg-stone-800 border-stone-700 text-stone-300 hover:bg-stone-700 hover:text-white transition inline-flex items-center'
 
-export const ReaderShell: React.FC<ReaderProps & ReaderSwitchProps> = ({
+export const ReaderShell: React.FC<ReaderProps> = ({
   paperSlug,
   paperTitle,
   pdfs,
@@ -144,7 +144,6 @@ export const ReaderShell: React.FC<ReaderProps & ReaderSwitchProps> = ({
   onSaved,
   onAppendNotes,
   onOpenPaper,
-  onSwitchVersion,
 }) => {
   const pdfsRef = useRef(pdfs)
   pdfsRef.current = pdfs
@@ -180,6 +179,8 @@ export const ReaderShell: React.FC<ReaderProps & ReaderSwitchProps> = ({
   const [allPaperFigures, setAllPaperFigures] = useState<PdfFigureItem[]>([])
   const [figuresLoading, setFiguresLoading] = useState(false)
   const [figureNotice, setFigureNotice] = useState<string | null>(null)
+  const [keyFigures, setKeyFigures] = useState<KeyFiguresState | null>(null)
+  const [keyFiguresBusy, setKeyFiguresBusy] = useState(false)
   const [openFigure, setOpenFigure] = useState<PdfFigureItem | null>(null)
   const [pinnedFigKey, setPinnedFigKey] = useState<string | null>(() => lsGet(`rf-pinned-figure:${view.pdfId}`))
   const [references, setReferences] = useState<PdfReferenceItem[]>([])
@@ -297,6 +298,7 @@ export const ReaderShell: React.FC<ReaderProps & ReaderSwitchProps> = ({
         const allFigs: PdfFigureItem[] = res.all_paper_figures || figs
         setPdfFigures(figs)
         setAllPaperFigures(allFigs)
+        setKeyFigures(res.key_figures || null)
         send({ type: 'RF_SET_CATALOG', figureLabels: allFigs.map((f) => f.label) })
         const savedPin = lsGet(`rf-pinned-figure:${activePdf.id}`)
         if (savedPin && !allFigs.some((f) => figureKey(f) === savedPin)) {
@@ -311,6 +313,41 @@ export const ReaderShell: React.FC<ReaderProps & ReaderSwitchProps> = ({
     },
     [paperSlug, activePdf?.id, send],
   )
+
+  // Key figures shown on the paper page: star figures here to choose them (stored server-side).
+  const saveKeyFigures = async (body: { items?: KeyFigureRef[]; auto?: boolean }) => {
+    setKeyFiguresBusy(true)
+    try {
+      const res = await api.setKeyFigures(paperSlug, body)
+      setKeyFigures(res.key_figures)
+      onSaved()
+    } catch (e) {
+      setFigureNotice(`Could not update key figures: ${e instanceof Error ? e.message : String(e)}`)
+    } finally {
+      setKeyFiguresBusy(false)
+    }
+  }
+
+  const toggleKeyFigure = (fig: PdfFigureItem) => {
+    if (!keyFigures || keyFiguresBusy) return
+    const refKey = (r: KeyFigureRef) => `${r.pdf_id}:${r.page}:${r.label}`
+    const current = keyFigures.source === 'auto' || keyFigures.source === 'user' ? keyFigures.items : []
+    const isKey = current.some((r) => refKey(r) === figureKey(fig))
+    if (!isKey && keyFigures.source === 'curated') {
+      if (!confirm("This paper's key figures were hand-picked (for example in a deep read). Replace them with your choice here?")) return
+    }
+    const next = isKey
+      ? current.filter((r) => refKey(r) !== figureKey(fig))
+      : [...current, { pdf_id: fig.pdf_id, page: fig.page, label: fig.label }]
+    if (next.length > keyFigures.max) {
+      setFigureNotice(`Up to ${keyFigures.max} key figures: unstar one first.`)
+      return
+    }
+    // Keep the catalog's order (primary PDF first, then page) on the paper page.
+    const order = new Map(catalogList.map((f, i) => [figureKey(f), i]))
+    next.sort((a, b) => (order.get(refKey(a)) ?? 1e9) - (order.get(refKey(b)) ?? 1e9))
+    saveKeyFigures({ items: next })
+  }
 
   const loadReferences = useCallback(
     async (refresh = false) => {
@@ -493,13 +530,6 @@ export const ReaderShell: React.FC<ReaderProps & ReaderSwitchProps> = ({
     setView({ pdfId: view.pdfId, nonce: Date.now(), initialPage: Math.max(1, currentPage), resume: null })
   }
 
-  const switchToClassic = () => {
-    if (!onSwitchVersion) return
-    if (!confirmDiscard('You have unsaved PDF highlights/notes. Switch to the Classic reader without saving?')) return
-    flushPosition(true)
-    onSwitchVersion()
-  }
-
   const runNotice = async <T,>(fn: () => Promise<T>, ok: string | ((result: T) => string), failPrefix: string) => {
     setSaveErr(null)
     try {
@@ -649,9 +679,6 @@ export const ReaderShell: React.FC<ReaderProps & ReaderSwitchProps> = ({
           <span className="text-xs font-medium text-stone-200 truncate max-w-[280px]" title={paperTitle}>
             {paperTitle}
           </span>
-          <span className="px-1.5 py-0.5 rounded bg-indigo-950 border border-indigo-800 text-indigo-300 text-[10px] font-semibold shrink-0">
-            Reader v2 · beta
-          </span>
           {pdfs.length > 1 && (
             <div className="flex items-center gap-1 pl-2 border-l border-stone-800 overflow-x-auto no-scrollbar">
               {pdfs.map((p) => (
@@ -736,11 +763,6 @@ export const ReaderShell: React.FC<ReaderProps & ReaderSwitchProps> = ({
           >
             {panelOpen ? <PanelRightClose className="w-3.5 h-3.5" /> : <PanelRightOpen className="w-3.5 h-3.5" />}
           </button>
-          {onSwitchVersion && (
-            <button onClick={switchToClassic} title="Switch back to the Classic reader" className={`${iconBtn} px-2 text-xs`}>
-              Classic
-            </button>
-          )}
           <button onClick={handleClose} title="Close reader (Esc)" className="p-1.5 rounded-md hover:bg-stone-800 text-stone-400 hover:text-white">
             <X className="w-4 h-4" />
           </button>
@@ -910,6 +932,10 @@ export const ReaderShell: React.FC<ReaderProps & ReaderSwitchProps> = ({
                     onOpenFigure={setOpenFigure}
                     onPinFigure={togglePinFigure}
                     onLocateFigure={locateFigure}
+                    keyFigures={keyFigures}
+                    keyFiguresBusy={keyFiguresBusy}
+                    onToggleKeyFigure={toggleKeyFigure}
+                    onResetKeyFigures={() => saveKeyFigures({ auto: true })}
                   />
                 )}
                 {panelTab === 'refs' && (

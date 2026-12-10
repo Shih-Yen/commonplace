@@ -8,14 +8,16 @@
  *      and POSTs them straight back to `/api/papers/<slug>/pdf` (in-place overwrite +
  *      automatic PyMuPDF annotation indexing into SQLite FTS5).
  *   2. Live dirty-state notification to the parent modal when unsaved annotations exist.
- *   3. Optional dark-mode page invert filter for comfortable night reading.
+ *   3. Night / sepia page appearance that follows the app theme (rules in /pdfjs-bridge.css).
  *
- * Reader v2 (viewer URL has `rfV2=1`; docs/plans/paperdesk-overhaul.md §3.1) adds:
+ * The reader (ReaderShell) always opens the viewer with `rfV2=1`, which enables
+ * (docs/plans/paperdesk-overhaul.md §3.1):
  *   - save-conflict detection: the hash of the bytes PDF.js opened is sent as
  *     `expected_sha256`; HTTP 409 -> RF_SAVE_RESULT {conflict: true}
  *   - RF_PAGE_CHANGED / RF_SELECTION / RF_OUTLINE out, RF_GOTO / RF_SET_APPEARANCE in
  *   - PDF.js's floating "Highlight" button for text selections
- * Without `rfV2=1` (Classic reader) behavior is exactly as before.
+ * Without `rfV2=1` only in-place save and dirty-state notifications run (the Classic
+ * reader that opened the viewer that way was retired on 2026-12-10).
  */
 (function () {
   const params = new URLSearchParams(window.location.search);
@@ -151,8 +153,6 @@
     if (e.origin !== window.location.origin || !e.data) return;
     if (e.data.type === 'RF_SAVE_PDF') {
       saveToLibrary({ force: e.data.force === true });
-    } else if (e.data.type === 'RF_SET_NIGHT') {
-      applyNightFilter(Boolean(e.data.night));
     } else if (isV2 && e.data.type === 'RF_SET_APPEARANCE') {
       applyAppearance(e.data.mode);
     } else if (isV2 && e.data.type === 'RF_GOTO') {

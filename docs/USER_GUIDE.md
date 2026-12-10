@@ -72,9 +72,30 @@ Click any paper anywhere in the app to open the slide-over **Paper Detail** draw
 - **Inline Confidence Editing:** Click the pencil icon beside the Confidence badge to adjust `High / Medium / Low` and your rationale anytime.
 - **Pin PI to Key Labs:** Click **Pin to Key Labs** beside the senior/corresponding author to pin (or unpin) that PI across one or more active topics in one multi-select picker.
 - **Multi-PDF Management:** Attach a primary PDF (`Main Paper`) plus any number of labeled supplemental PDFs (`Supplement`, `Rebuttal`, `Appendix`). Inline-rename labels, replace files in-place, promote any attachment to primary, or delete from disk.
-- **In-App Mozilla PDF.js Reader (Primary):** Click **Read PDF** to open Mozilla's full PDF.js viewer right inside Commonplace (highlights, FreeText notes, drawing, outline, thumbnails, and a **Night Page** invert toggle). Pressing **`Cmd+S`** (or clicking **Save to Library**) writes your annotated PDF directly back in-place and automatically indexes all embedded highlights and sticky notes into FTS5 search.
+- **Reveal & Save As:** Each attachment row has **Reveal** (shows the file in Finder) and **Save As** (downloads a copy named `FirstAuthor_Year_slug.pdf`, handy for colleagues or an external LLM).
+- **Key Figures:** The paper page shows up to 4 **Key Figures**. They are picked automatically when a PDF is added, from the same caption-anchored detection the reader uses: main-text figures by number (Figure 1 is usually the overview), then supplementary figures, then tables. Partial crops and repeated appendix labels are skipped. To choose different ones, star them in the reader's **Figures** tab (see below); your choice is never overwritten by automatic refreshes, and hand-picked sets from deep reads are kept too.
 - **Native App Plan B:** Click **Native App** to open the actual file on disk in macOS Preview (or your OS default PDF app). After saving in Preview, click **Sync Notes** to extract highlights via PyMuPDF and optionally append them to **Personal Notes**.
-- **Optional Browser PDF Catcher:** If the [`extension/`](../extension/README.md) plugin is installed, **`Open & Catch PDF`** buttons appear automatically — opening the publisher page in a focused side-by-side companion window using your institutional SSO/VPN session, uploading the PDF straight into Commonplace, erasing the redundant `~/Downloads` copy *only after upload succeeds*, and snapping focus back to Commonplace.
+- **Optional browser extension:** If the [`extension/`](../extension/README.md) plugin is installed:
+  - **Import to Library** from its toolbar popup on any article, DOI, arXiv, bioRxiv or PubMed page (or an open PDF tab). It resolves the metadata, checks your library for duplicates, suggests topics and attaches the PDF when it can, without going through the Inbox.
+  - **`Open & Catch PDF`** buttons appear on papers without a PDF. They open the publisher page in a side-by-side window with your institutional SSO/VPN session, upload the PDF straight into Commonplace, delete the redundant `~/Downloads` copy *only after the upload succeeds*, and bring Commonplace back to the front.
+
+### In-App Reader
+
+Click **Read PDF** to open Mozilla's full PDF.js viewer inside Commonplace (highlights, FreeText notes, drawing, search, thumbnails), with a resizable side panel:
+
+- **Saving:** **`Cmd+S`** (or **Save**) writes your annotated PDF back in place and indexes its highlights and sticky notes for search. If the file changed on disk after you opened it (for example, edited in Preview), the reader says so and offers **Reload from disk** or **Overwrite with this version**, so nothing is lost silently.
+- **Resume:** The reader remembers your page per PDF and offers to resume there next time. Opening a paper never marks it as read.
+- **Appearance:** The reader follows the app theme (**Light · Warm Paper · Dark**); the header switches it for the whole app.
+- **Highlights:** Every highlight and note saved in the PDF, with jump-to-page and **Append to Notes** (copies them into **Personal Notes**). **Sync Notes** re-reads notes added in another app.
+- **Outline:** The PDF's table of contents, with the current section highlighted as you scroll.
+- **Figures:** Caption-anchored figures and tables (**Rescan** re-detects them).
+  - Click a card to open a floating, zoomable figure window with previous/next and **Ask about this figure**.
+  - **Pin** keeps one figure in a strip while you read the text about it; the crosshair jumps to it in the PDF.
+  - **★** marks a figure as a Key Figure on the paper page (up to 4). The line above the list says where the current Key Figures came from, with **Reset to automatic** after you choose your own.
+- **References:** The paper's bibliography. Entries already in your library are badged *In Library*; others can be resolved and imported in one click. Clicking an in-text citation shows its reference card.
+- **Ask this paper:** Ask about methods, proofs or assumptions. Answers are grounded in the paper's notes and page-tagged full text and cite pages as `[p. N]`; you can limit the page range or attach a selected passage or figure. A provider menu picks the configured LLM. Without an LLM key (or by choice), **$0 Copy** puts the grounded context and your question on the clipboard for Antigravity or Claude.
+- **Selecting text** shows a small popover to append the passage to Personal Notes or ask about it.
+- The header also has **Reveal in Finder**, **Save As** (downloads the last saved version, so save first to include new highlights), **Native App** and a PDF switcher for papers with several attachments.
 
 ![In-App Mozilla PDF.js Reader with Highlight Sync](assets/screenshots/03-pdf-reader.png)
 

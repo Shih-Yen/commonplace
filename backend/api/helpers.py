@@ -281,61 +281,27 @@ def export_csl_json(papers: list[sqlite3.Row | dict[str, Any]]) -> str:
 
 
 def extract_pdf_figures(pdf_path: Path, slug: str, max_figs: int = 2) -> list[str]:
-    """Extract up to max_figs composite figures (caption-anchored first, XObject raster fallback)."""
-    out_dir = IMAGES_DIR / slug
-    out_dir.mkdir(parents=True, exist_ok=True)
-    saved: list[str] = []
+    """Pick up to max_figs key figures by caption-anchored detection, without the DB catalog.
 
+    For callers without a DB connection (deep-read sweeps). The API uses
+    backend.pdf.key_figures.refresh_key_figures, which shares the reader's figure catalog.
+    Never falls back to raw embedded images: those are often single tiles of a composite.
+    """
+    from backend.pdf.figures import detect_figures_isolated
+    from backend.pdf.key_figures import rank_key_figures, write_key_images
+
+    tmp_dir = IMAGES_DIR / slug / "_detected"
+    shutil.rmtree(tmp_dir, ignore_errors=True)
     try:
-        from backend.pdf.figures import detect_figures_isolated
-
-        cat_dir = out_dir / "_detected"
-        detected = detect_figures_isolated(str(pdf_path), str(cat_dir))
-        if detected:
-            for idx, item in enumerate(detected[:max_figs], start=1):
-                src = cat_dir / item["image_filename"]
-                if src.is_file():
-                    dst = out_dir / f"fig{idx}.png"
-                    shutil.copy2(src, dst)
-                    saved.append(f"pdfs/images/{slug}/fig{idx}.png")
-            shutil.rmtree(cat_dir, ignore_errors=True)
-            if saved:
-                return saved
-        shutil.rmtree(cat_dir, ignore_errors=True)
-    except Exception:
-        pass
-
-    try:
-        import fitz  # PyMuPDF
-    except ImportError:
-        return []
-
-    try:
-        doc = fitz.open(str(pdf_path))
-        candidates: list[tuple[int, int, bytes, str]] = []
-        seen_xref: set[int] = set()
-        for page_num in range(min(len(doc), 15)):
-            page = doc[page_num]
-            for info in page.get_images(full=True):
-                xref = info[0]
-                if xref in seen_xref:
-                    continue
-                seen_xref.add(xref)
-                base = doc.extract_image(xref)
-                w, h = base.get("width", 0), base.get("height", 0)
-                img_bytes = base.get("image", b"")
-                ext = base.get("ext", "png")
-                if w >= 300 and h >= 220 and len(img_bytes) >= 25_000:
-                    candidates.append((w * h, page_num, img_bytes, ext))
-        doc.close()
-        candidates.sort(key=lambda x: (-x[0], x[1]))
-        for idx, (_, _, img_bytes, ext) in enumerate(candidates[:max_figs], start=1):
-            fname = f"fig{idx}.{ext}"
-            (out_dir / fname).write_bytes(img_bytes)
-            saved.append(f"pdfs/images/{slug}/{fname}")
+        detected = detect_figures_isolated(str(pdf_path), str(tmp_dir))
+        for item in detected:
+            item["image_path"] = f"pdfs/images/{slug}/_detected/{item['image_filename']}"
+        picks = rank_key_figures(detected, max_figs)
+        return write_key_images(slug, picks) if picks else []
     except Exception:
         return []
-    return saved
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
 
 
 def _pdf_space_rect(rect: Any, page: Any) -> list[float]:

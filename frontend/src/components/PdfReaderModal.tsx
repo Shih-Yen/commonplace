@@ -1,46 +1,26 @@
-import React, { useState } from 'react'
-import { ClassicPdfReader } from './ClassicPdfReader'
+import React, { useEffect } from 'react'
 import { ReaderShell } from './reader/ReaderShell'
 import { ReaderProps } from './reader/readerProps'
 
-export type ReaderVersion = 'classic' | 'v2'
+/** Preference key of the retired Classic/v2 reader switch; removed on first open. */
+const LEGACY_READER_VERSION_KEY = 'rf-reader-version'
 
-const READER_VERSION_KEY = 'rf-reader-version'
-
-function readReaderVersion(): ReaderVersion {
-  try {
-    return localStorage.getItem(READER_VERSION_KEY) === 'v2' ? 'v2' : 'classic'
-  } catch {
-    return 'classic'
-  }
-}
-
-/**
- * In-app PDF reader. Classic stays the default; Reader v2 is opt-in (a local
- * preference toggled from either reader's toolbar) until it graduates.
- */
+/** In-app PDF reader (the Classic reader was retired on 2026-12-10). */
 export const PdfReaderModal: React.FC<ReaderProps> = (props) => {
-  const [version, setVersion] = useState<ReaderVersion>(readReaderVersion)
-
-  const switchTo = (next: ReaderVersion) => {
+  useEffect(() => {
     try {
-      localStorage.setItem(READER_VERSION_KEY, next)
+      localStorage.removeItem(LEGACY_READER_VERSION_KEY)
     } catch {
-      // preference just won't persist
+      // storage unavailable: nothing to clean up
     }
-    setVersion(next)
-  }
+  }, [])
 
   // The reader is rendered inside the host modal's click-to-close backdrop, and React
   // events bubble through the component tree: without this, any click in the reader's
   // toolbar or panel would also close the host (PaperModal).
   return (
     <div onClick={(e) => e.stopPropagation()}>
-      {version === 'v2' ? (
-        <ReaderShell {...props} onSwitchVersion={() => switchTo('classic')} />
-      ) : (
-        <ClassicPdfReader {...props} onSwitchVersion={() => switchTo('v2')} />
-      )}
+      <ReaderShell {...props} />
     </div>
   )
 }
