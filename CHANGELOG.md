@@ -2,6 +2,23 @@
 
 All notable changes to Commonplace. Versions follow [Semantic Versioning](https://semver.org/); the format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.2.0] — 2026-12-10
+
+Papers you import yourself now get the same treatment as Quick Inbox saves.
+
+### Changed
+- **Imports are starred and queued for a deep read by default**, so the next deep-read sweep writes their AI summary, key claims and assessment (Quick Inbox saves already worked this way). This covers the browser extension's **Import to Library** (new **Star** checkbox; **Star** and **Queue deep-read** start ticked), External Search (**Add & Deep-Read** is now the main button, **Add only** the alternative) and imports from the reader's References tab and citation cards.
+
+### Added
+- **Deep read queued** banner on the paper page: says the AI summary and assessment arrive with the next deep-read sweep, and when the summary is still the abstract or the confidence score is automatic.
+- **Deep-read now ($0)** on that banner copies a prompt for Antigravity or Claude to deep-read the paper right away with the same skill as the sweep, or shows it for copying by hand if the browser blocks the clipboard (`GET /api/papers/{slug}/deep-read-prompt`).
+- `./rf queue-imports [--dry-run]` queues deep reads for earlier imports that never got one (skips downvoted papers, non-papers and anything already queued, deferred or done; never stars).
+- Roadmap: clickable topics and plans in **Topics & Plans**.
+
+### Upgrade notes
+- Reload the unpacked extension so it picks up version 1.2.0 (the server also stars imports from older extension builds, but only 1.2.0 ticks **Queue deep-read** by default).
+- Optional: `./rf queue-imports --dry-run`, then `./rf queue-imports`, to queue earlier imports.
+
 ## [1.1.0] — 2026-12-10
 
 A new in-app PDF reader, accurate Key Figures, and one-click paper import from the browser. The reader and import ideas were inspired by [boyden/PaperDesk](https://github.com/boyden/PaperDesk) and written independently (no PaperDesk code is used; see [`docs/plans/paperdesk-overhaul.md`](docs/plans/paperdesk-overhaul.md)).
@@ -52,5 +69,6 @@ Initial public release of Commonplace: structured editorial briefings, 3-tier cr
 
 > Earlier `v2.x` tags belong to the private *Research Feed* history before the public restart at 1.0.0 and are not part of this changelog.
 
+[1.2.0]: https://github.com/Shih-Yen/commonplace/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/Shih-Yen/commonplace/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/Shih-Yen/commonplace/releases/tag/v1.0.0

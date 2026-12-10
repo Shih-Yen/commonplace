@@ -43,6 +43,8 @@ export const PaperModal: React.FC<Props> = ({ slug, onClose, onOpenPaper, onOpen
   const [notes, setNotes] = useState('')
   const [savingNotes, setSavingNotes] = useState(false)
   const [copiedBib, setCopiedBib] = useState(false)
+  const [deepReadPromptState, setDeepReadPromptState] = useState<'idle' | 'copied' | 'error'>('idle')
+  const [deepReadPrompt, setDeepReadPrompt] = useState<string | null>(null)
   const [uploading, setUploading] = useState(false)
   const [pdfNotice, setPdfNotice] = useState<string | null>(null)
   const [syncingPdfId, setSyncingPdfId] = useState<number | null>(null)
@@ -110,6 +112,22 @@ export const PaperModal: React.FC<Props> = ({ slug, onClose, onOpenPaper, onOpen
   // Latest notes (incl. unsaved textarea edits), so back-to-back appends from the reader don't drop text.
   const notesRef = useRef(notes)
   notesRef.current = notes
+
+  // Prefetch the "Deep-read now" prompt for queued papers (see copyDeepReadPrompt below).
+  const queuedSlug = paper?.deep_read_status === 'pending' ? paper.slug : null
+  useEffect(() => {
+    setDeepReadPrompt(null)
+    setDeepReadPromptState('idle')
+    if (!queuedSlug) return
+    let cancelled = false
+    api
+      .deepReadPrompt(queuedSlug)
+      .then((res) => !cancelled && setDeepReadPrompt(res.prompt))
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [queuedSlug])
 
   if (!slug) return null
 
@@ -250,6 +268,23 @@ export const PaperModal: React.FC<Props> = ({ slug, onClose, onOpenPaper, onOpen
     navigator.clipboard.writeText(paper.bibtex)
     setCopiedBib(true)
     setTimeout(() => setCopiedBib(false), 1800)
+  }
+
+  // $0 "Deep-read now": copy a prompt for a desktop agent instead of waiting for the scheduled sweep.
+  // The prompt is fetched ahead of the click so the copy runs inside the click itself (Safari
+  // refuses clipboard writes that follow an await); if the copy is refused anyway, the prompt is
+  // shown for copying by hand.
+  const copyDeepReadPrompt = async () => {
+    if (!paper) return
+    try {
+      const text = deepReadPrompt ?? (await api.deepReadPrompt(paper.slug)).prompt
+      if (!deepReadPrompt) setDeepReadPrompt(text)
+      await navigator.clipboard.writeText(text)
+      setDeepReadPromptState('copied')
+      setTimeout(() => setDeepReadPromptState('idle'), 4000)
+    } catch {
+      setDeepReadPromptState('error')
+    }
   }
 
   const handleSaveConfidence = async () => {
@@ -688,6 +723,48 @@ export const PaperModal: React.FC<Props> = ({ slug, onClose, onOpenPaper, onOpen
                 )
               )}
             </div>
+
+            {/* Queued deep read: say what is still to come (imports start with the abstract and an automatic score) */}
+            {paper.deep_read_status === 'pending' && (
+              <div className="bg-sky-50/80 border border-sky-200 rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+                <div className="min-w-0 flex-1">
+                  <div className="font-semibold text-sky-900">Deep read queued</div>
+                  <div className="text-sky-800/90 mt-0.5">
+                    The next deep-read sweep adds the AI summary, key claims and assessment.
+                    {!!paper.abstract &&
+                      !!paper.summary &&
+                      paper.abstract.trim().startsWith(paper.summary.trim().slice(0, 300)) &&
+                      ' Until then, the summary is the abstract.'}
+                    {(paper.confidence_reason || '').startsWith('Auto-screened') &&
+                      ' The confidence score is automatic (venue, authors, citations).'}
+                  </div>
+                </div>
+                <button
+                  onClick={copyDeepReadPrompt}
+                  className="shrink-0 px-2.5 py-1 rounded-md border border-sky-300 bg-white hover:bg-sky-100/60 text-sky-900 font-medium flex items-center gap-1.5"
+                  title="Copy a prompt that asks Antigravity or Claude to deep-read this paper now, with the same skill as the sweep ($0)"
+                >
+                  {deepReadPromptState === 'copied' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                  {deepReadPromptState === 'copied'
+                    ? 'Copied: paste into your agent'
+                    : deepReadPromptState === 'error' && !deepReadPrompt
+                      ? 'Could not load the prompt'
+                      : 'Deep-read now ($0)'}
+                </button>
+                {deepReadPromptState === 'error' && deepReadPrompt && (
+                  <div className="basis-full">
+                    <div className="text-sky-900 mb-1">The browser blocked copying. Copy the prompt below and paste it into Antigravity or Claude:</div>
+                    <textarea
+                      readOnly
+                      value={deepReadPrompt}
+                      rows={8}
+                      onFocus={(e) => e.currentTarget.select()}
+                      className="w-full font-mono text-[11px] leading-snug p-2 rounded-md border border-sky-200 bg-white text-stone-800"
+                    />
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* Deferred Deep-Read status banner with Cancel / Re-queue controls */}
             {paper.deep_read_status === 'deferred' && (

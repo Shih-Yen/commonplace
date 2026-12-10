@@ -541,6 +541,7 @@ ext.runtime.onMessage.addListener((msg, sender, sendResponse) => {
               metadata: msg.metadata || {},
               topic_slugs: msg.topic_slugs || [],
               queue_deep_read: Boolean(msg.queue_deep_read),
+              star: msg.star !== false,
               source_url: msg.source_url || '',
             }),
           });

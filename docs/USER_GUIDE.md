@@ -51,7 +51,8 @@ Each digest is structured for a 6–10 minute high-signal scan rather than an en
 
 ### External Literature Split-View
 - Click **External Search** to open a side-by-side pane querying **OpenAlex**, **arXiv**, and **PubMed** simultaneously.
-- Every external result runs through **4-way duplicate detection** (DOI, arXiv ID, normalized title, and ONNX semantic near-duplicate) and **deterministic credibility screening** before 1-click import into your library (optionally assigning a Topic and queueing for Deep-Read).
+- Every external result runs through **4-way duplicate detection** (DOI, arXiv ID, normalized title, and ONNX semantic near-duplicate) and **deterministic credibility screening** before 1-click import into your library (optionally assigning a Topic).
+- **Add & Deep-Read** (the main button) stars the paper and queues a full deep read, like a Quick Inbox save, so it gets the AI summary and assessment. **Add only** just adds it.
 
 ### Scoped Citation Export (`.bib` · `.ris` · `.json`)
 - Click **`Export Citations (N) ▾`** in the results bar to export **only the papers matching your active filter** (e.g., one Collection, Starred papers, a Topic, a Research Plan, a Search query, or the full library):
@@ -74,9 +75,10 @@ Click any paper anywhere in the app to open the slide-over **Paper Detail** draw
 - **Multi-PDF Management:** Attach a primary PDF (`Main Paper`) plus any number of labeled supplemental PDFs (`Supplement`, `Rebuttal`, `Appendix`). Inline-rename labels, replace files in-place, promote any attachment to primary, or delete from disk.
 - **Reveal & Save As:** Each attachment row has **Reveal** (shows the file in Finder) and **Save As** (downloads a copy named `FirstAuthor_Year_slug.pdf`, handy for colleagues or an external LLM).
 - **Key Figures:** The paper page shows up to 4 **Key Figures**. They are picked automatically when a PDF is added, from the same caption-anchored detection the reader uses: main-text figures by number (Figure 1 is usually the overview), then supplementary figures, then tables. Partial crops and repeated appendix labels are skipped. To choose different ones, star them in the reader's **Figures** tab (see below); your choice is never overwritten by automatic refreshes, and hand-picked sets from deep reads are kept too.
+- **Deep read queued:** While a paper waits for the deep-read sweep, a banner says what is still to come. Papers you import yourself (browser extension, External Search, reader references) start with the abstract as their summary and an automatic confidence score; the deep read replaces both. **Deep-read now ($0)** copies a prompt for Antigravity or Claude to deep-read the paper right away with the same skill as the sweep.
 - **Native App Plan B:** Click **Native App** to open the actual file on disk in macOS Preview (or your OS default PDF app). After saving in Preview, click **Sync Notes** to extract highlights via PyMuPDF and optionally append them to **Personal Notes**.
 - **Optional browser extension:** If the [`extension/`](../extension/README.md) plugin is installed:
-  - **Import to Library** from its toolbar popup on any article, DOI, arXiv, bioRxiv or PubMed page (or an open PDF tab). It resolves the metadata, checks your library for duplicates, suggests topics and attaches the PDF when it can, without going through the Inbox.
+  - **Import to Library** from its toolbar popup on any article, DOI, arXiv, bioRxiv or PubMed page (or an open PDF tab). It resolves the metadata, checks your library for duplicates, suggests topics and attaches the PDF when it can, without going through the Inbox. **Star** and **Queue deep-read** are on by default, so the paper gets the same AI summary and assessment as a Quick Inbox save.
   - **`Open & Catch PDF`** buttons appear on papers without a PDF. They open the publisher page in a side-by-side window with your institutional SSO/VPN session, upload the PDF straight into Commonplace, delete the redundant `~/Downloads` copy *only after the upload succeeds*, and bring Commonplace back to the front.
 
 ### In-App Reader
@@ -92,7 +94,7 @@ Click **Read PDF** to open Mozilla's full PDF.js viewer inside Commonplace (high
   - Click a card to open a floating, zoomable figure window with previous/next and **Ask about this figure**.
   - **Pin** keeps one figure in a strip while you read the text about it; the crosshair jumps to it in the PDF.
   - **★** marks a figure as a Key Figure on the paper page (up to 4). The line above the list says where the current Key Figures came from, with **Reset to automatic** after you choose your own.
-- **References:** The paper's bibliography. Entries already in your library are badged *In Library*; others can be resolved and imported in one click. Clicking an in-text citation shows its reference card.
+- **References:** The paper's bibliography. Entries already in your library are badged *In Library*; others can be resolved and imported in one click (starred and queued for a deep read). Clicking an in-text citation shows its reference card.
 - **Ask this paper:** Ask about methods, proofs or assumptions. Answers are grounded in the paper's notes and page-tagged full text and cite pages as `[p. N]`; you can limit the page range or attach a selected passage or figure. A provider menu picks the configured LLM. Without an LLM key (or by choice), **$0 Copy** puts the grounded context and your question on the clipboard for Antigravity or Claude.
 - **Selecting text** shows a small popover to append the passage to Personal Notes or ask about it.
 - The header also has **Reveal in Finder**, **Save As** (downloads the last saved version, so save first to include new highlights), **Native App** and a PDF switcher for papers with several attachments.

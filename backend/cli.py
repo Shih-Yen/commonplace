@@ -318,6 +318,45 @@ def cmd_queue(args: argparse.Namespace) -> None:
     print(json.dumps([dict(r) for r in rows], indent=2))
 
 
+# Channels where a paper is added directly by the user, without an agent sweep writing its notes.
+IMPORT_CHANNELS = ("browser-import", "external-search", "reader-citation")
+
+
+def cmd_queue_imports(args: argparse.Namespace) -> None:
+    """Queue deep reads for imported papers that never got one (browser extension, External
+    Search, reader references), so they get the AI summary and assessment like Quick Inbox saves.
+
+    Skips downvoted papers, non-papers and anything already queued, deferred or deep-read.
+    Never stars papers (starring is a taste signal; new imports are starred when saved).
+    """
+    conn = init_db()
+    try:
+        marks = ",".join("?" for _ in IMPORT_CHANNELS)
+        rows = conn.execute(
+            f"""
+            SELECT id, slug, source_channel FROM papers
+            WHERE source_channel IN ({marks}) AND deep_read_status = 'none'
+              AND COALESCE(user_feedback, 0) >= 0 AND COALESCE(is_non_paper, 0) = 0
+            ORDER BY date_added ASC
+            """,
+            IMPORT_CHANNELS,
+        ).fetchall()
+        if rows and not args.dry_run:
+            conn.executemany(
+                "UPDATE papers SET deep_read_status = 'pending', deferred_reason = '', updated_at = datetime('now') WHERE id = ?",
+                [(r["id"],) for r in rows],
+            )
+            conn.commit()
+        print(json.dumps({
+            "ok": True,
+            "dry_run": bool(args.dry_run),
+            "queued": len(rows),
+            "papers": [{"slug": r["slug"], "source_channel": r["source_channel"]} for r in rows],
+        }))
+    finally:
+        conn.close()
+
+
 def cmd_inbox_list(_args: argparse.Namespace) -> None:
     conn = get_conn()
     rows = conn.execute("SELECT * FROM inbox_items WHERE status = 'pending' ORDER BY id ASC").fetchall()
@@ -577,6 +616,13 @@ def main() -> None:
     qp = sub.add_parser("queue")
     qp.add_argument("--limit", type=int, default=10)
     qp.set_defaults(func=cmd_queue)
+
+    qi = sub.add_parser(
+        "queue-imports",
+        help="Queue deep reads for imported papers (browser, External Search, reader references) that never got one",
+    )
+    qi.add_argument("--dry-run", action="store_true", help="Only list the papers that would be queued")
+    qi.set_defaults(func=cmd_queue_imports)
 
     sub.add_parser("inbox-list").set_defaults(func=cmd_inbox_list)
 

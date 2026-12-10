@@ -68,6 +68,8 @@ export const api = {
     req<any>(`/api/papers/${encodeURIComponent(slug)}/pdfs/${pdfId}/sync-annotations`, { method: 'POST' }),
   paperPdfFigures: (slug: string, pdfId: number, refresh = false) =>
     req<any>(`/api/papers/${encodeURIComponent(slug)}/pdfs/${pdfId}/figures${refresh ? '?refresh=1' : ''}`),
+  deepReadPrompt: (slug: string) =>
+    req<{ slug: string; prompt: string }>(`/api/papers/${encodeURIComponent(slug)}/deep-read-prompt`),
   setKeyFigures: (slug: string, body: { items?: KeyFigureRef[]; auto?: boolean }) =>
     req<{ ok: boolean; figures: string[]; key_figures: KeyFiguresState }>(
       `/api/papers/${encodeURIComponent(slug)}/key-figures`,
@@ -96,6 +98,7 @@ export const api = {
     metadata: any
     topic_slugs?: string[]
     queue_deep_read?: boolean
+    star?: boolean
     source_url?: string
     source_channel?: string
   }) => req<any>('/api/ext/v1/import', { method: 'POST', body: JSON.stringify(body) }),
@@ -110,7 +113,7 @@ export const api = {
     window?: 'any' | '3y' | '1y' | '90d'
     limit?: number
   }) => req<any>('/api/external/search', { method: 'POST', body: JSON.stringify(body) }),
-  externalImport: (body: { items: any[]; topic_slug?: string | null; queue_deep_read?: boolean }) =>
+  externalImport: (body: { items: any[]; topic_slug?: string | null; queue_deep_read?: boolean; star?: boolean }) =>
     req<any>('/api/external/import', { method: 'POST', body: JSON.stringify(body) }),
 
   concepts: (q = '', tier = 'hub', limit = 80, offset = 0) =>

@@ -266,7 +266,8 @@ Used optionally by `extension/` to resolve the active browser tab against the li
 
 - `POST /api/ext/v1/resolve` — normalizes page/URL identifiers (`doi`, `arxiv_id`, `pmid`, `pmcid`, `biorxiv_id`), checks exact library matches (`exists`) and semantic/title near-duplicates (`possible_duplicate`), resolves metadata via OpenAlex/arXiv, scores confidence, and suggests active topics (`new` | `unresolved`).
 - `POST /api/ext/v1/resolve-pdf` — multipart fallback (`file` + `page` JSON) for raw PDF tabs lacking URL identifiers; extracts Page-1 identifiers/title via `backend/ingest/pdf_identify.py` and runs the same resolve pipeline.
-- `POST /api/ext/v1/import` — enforces `request_id` idempotency (`ext_import_requests`), never overwrites already-existing library entries (`status: "existing"`), writes new entries via `upsert_papers_batch` with `source_channel = "browser-import"` (`is_read = 0`), and returns the upload path for optional PDF attachment (`POST /api/papers/{slug}/pdf` with sanitized `source_url`).
+- `POST /api/ext/v1/import` — enforces `request_id` idempotency (`ext_import_requests`), never overwrites already-existing library entries (`status: "existing"`), writes new entries via `upsert_papers_batch` with `source_channel = "browser-import"` (or `"reader-citation"` from the reader's References tab; `is_read = 0`), and returns the upload path for optional PDF attachment (`POST /api/papers/{slug}/pdf` with sanitized `source_url`). Body: `request_id`, `metadata`, `topic_slugs`, `queue_deep_read` (default `false`; the extension sends `true` unless unticked), `star` (default `true`, like Quick Inbox saves), `source_url`, `source_channel`.
+- `POST /api/external/import` (External Search) — `{"items": [...], "topic_slug", "queue_deep_read", "star"}`; **Add & Deep-Read** sends both flags `true`, **Add only** sends `false`.
 
 ---
 
@@ -290,6 +291,7 @@ Used by the in-app reader (`frontend/src/components/reader/`). All routes are lo
 - `GET /api/papers/{slug}/pdfs/{pdf_id}/references[?refresh=1]` — parsed bibliography (`backend/pdf/references.py`, cached in `pdf_references`) with `doi` / `arxiv_id` and `paper_id` when the entry is already in the library.
 - `POST /api/papers/{slug}/ask` — `{"question", "pdf_id"?, "pages"?: [start, end], "selection"?, "figure"?, "notes_only"?, "provider": "auto", "mode": "auto" | "handoff"}`. Grounds the answer in the paper's notes plus page-tagged PDF text (`pdf_page_text`). Returns `mode` = `answer`, `handoff` (a `$0` prompt to paste into an agent, no LLM call), or `too_long` (with `suggestions`: `notes_only`, `page_range`, `handoff`).
 - `GET /api/ask/status?provider=auto` — which LLM providers are configured.
+- `GET /api/papers/{slug}/deep-read-prompt` — `{"slug", "prompt"}`: a `$0` prompt asking a desktop agent to deep-read this paper now with `skills/deep-read-sweep/SKILL.md` and save it via `rf save-deep-read` (the **Deep-read now** button).
 
 **Tables added in v1.1.0**
 

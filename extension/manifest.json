@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Commonplace PDF Catcher",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Import papers directly from any browser tab and catch paywalled institutional PDFs into your local Commonplace library — cross-browser (Edge, Chrome, Safari).",
   "permissions": [
     "downloads",

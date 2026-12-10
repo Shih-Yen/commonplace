@@ -46,7 +46,8 @@ export const CitationCard: React.FC<Props> = ({
         request_id: reqId,
         metadata: resolved.metadata,
         topic_slugs: (resolved.suggested_topics || []).slice(0, 2).map((t: any) => t.slug),
-        queue_deep_read: false,
+        queue_deep_read: true,
+        star: true,
         source_channel: 'reader-citation',
       })
       if (imp.slug) onImported(reference.idx, imp.slug)
@@ -114,6 +115,7 @@ export const CitationCard: React.FC<Props> = ({
             <button
               onClick={handleImport}
               disabled={importing}
+              title="Starred and queued for a deep read, like Quick Inbox saves"
               className="px-2 py-1 rounded bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 text-white text-[11px] inline-flex items-center gap-1"
             >
               {importing ? <Loader2 className="w-3 h-3 animate-spin" /> : <Download className="w-3 h-3" />}

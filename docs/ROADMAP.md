@@ -91,6 +91,7 @@ The overhaul (Active To-Do §5) shipped in v1.1.0. Left for later, each only if 
 ### Search, Organization & Customization
 - **Traditional Fielded Advanced Search (EndNote-style):** Complement Hybrid/Semantic search with structured field queries (`Author`, `Title`, `Venue`, `Year range`, `DOI / arXiv`, `Dataset`, `Notes/Highlights`, boolean `AND / OR / NOT`) in **Search & Library**.
 - **Topic Search Bar:** Quick filter/search input in **Topics & Plans** (and Library's Topics sidebar) to navigate smoothly as the topic list grows.
+- **Clickable Topics & Plans (Open Their Papers):** Topic and plan cards in **Topics & Plans** can't be clicked, so seeing a topic's papers means switching to **Search & Library** and picking it in the side pane. Make each card (name or a *Papers (N)* link) open **Search & Library** already filtered to that topic or plan. The Library already supports `topic` and `plan` filters, and `App.tsx` already opens it with a topic preset (the External Search seed), so this is mostly wiring. *(Requested 2026-12-10.)*
 - **Archive / Delete Papers & Topics:** Clean archive (soft-hide from active views while preserving history/links) and permanent delete options with confirmation for both papers and topics.
 - **Customizable Workflow Collections / Tags *(Needs Design Check)*:** Replace or generalize hardcoded default workflow collections (like `"Cite in Grant"`, which may not fit every researcher) with user-editable, creatable, renamable, and deletable custom collections/tag sets in the UI.
 
@@ -109,7 +110,7 @@ Now that **Commonplace** is published publicly (`Shih-Yen/commonplace`), all fut
    - Build new features or multi-step refactors on a short-lived branch (`feat/<name>`, `fix/<name>`), test locally (using `./rf backup` or an isolated port `8766` + temporary `RF_DB_PATH` for risky DB changes), then merge cleanly into `main` and delete the branch.
 2. **Semantic Versioning (`vMAJOR.MINOR.PATCH`) via Git Tags & Releases:**
    - `vX.Y.Z` tags on `main` mark stable releases (`PATCH` = bug fixes, `MINOR` = backward-compatible features, `MAJOR` = breaking CLI/API/schema changes; optional `vX.Y.0-beta.1` tags for pre-releases).
-   - Keep versions synced in `backend/api/main.py`, `frontend/package.json` and `extension/manifest.json` (currently `1.1.0`), and record each release in [`CHANGELOG.md`](../CHANGELOG.md).
+   - Keep versions synced in `backend/api/main.py`, `frontend/package.json` and `extension/manifest.json` (currently `1.2.0`), and record each release in [`CHANGELOG.md`](../CHANGELOG.md).
 3. **Backward Compatibility & Additive Migrations:**
    - SQLite schema updates in `init_db()` must be additive and idempotent (`CREATE TABLE IF NOT EXISTS`, `ALTER TABLE ... ADD COLUMN ... DEFAULT ...`) so existing users' `data/research.db` upgrades cleanly on restart.
    - Preserve `./rf` CLI flags and `docs/SCHEMAS.md` JSON contracts for external agent automations, and keep optional integrations (browser extension, Gmail/Notion, LLM keys) gracefully degrading when absent.

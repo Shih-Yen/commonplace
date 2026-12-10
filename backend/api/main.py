@@ -67,7 +67,7 @@ from backend.pdf.references import sync_pdf_references
 
 load_dotenv(ROOT_DIR / ".env")
 
-app = FastAPI(title="Commonplace", version="1.1.0")
+app = FastAPI(title="Commonplace", version="1.2.0")
 # Order matters: Starlette wraps each added middleware around the previous ones, so
 # LocalOnlyMiddleware (Host/Origin guard, backend/api/security.py) is added first and
 # CORSMiddleware stays outermost; 403s from the guard still carry CORS headers.
@@ -270,6 +270,7 @@ class ExternalImportReq(BaseModel):
     items: list[dict[str, Any]]
     topic_slug: str | None = None
     queue_deep_read: bool = False
+    star: bool = False
 
 
 def _slugify(text: str) -> str:
@@ -600,6 +601,43 @@ def list_or_search_papers(
         return search_papers(conn, query=q, filters=filters, mode=mode, sort=sort, limit=limit, offset=offset)
     finally:
         conn.close()
+
+
+@app.get("/api/papers/{slug}/deep-read-prompt")
+def deep_read_prompt(slug: str) -> dict[str, Any]:
+    """A `$0` prompt asking a desktop agent (Antigravity, Claude) to deep-read this paper now,
+    with the same skill as the scheduled deep-read sweep, instead of waiting for the sweep."""
+    conn = get_conn()
+    try:
+        p = conn.execute(
+            "SELECT slug, title, doi, arxiv_id, url, pdf_path FROM papers WHERE slug = ?", (slug,)
+        ).fetchone()
+    finally:
+        conn.close()
+    if not p:
+        raise HTTPException(404, "Paper not found")
+    root = str(ROOT_DIR)
+    ids = [f"- {name}: {p[col]}" for name, col in (("DOI", "doi"), ("arXiv", "arxiv_id"), ("URL", "url")) if p[col]]
+    pdf_line = (
+        f"- Local PDF: {root}/{p['pdf_path']}"
+        if p["pdf_path"] and (ROOT_DIR / p["pdf_path"]).is_file()
+        else "- No local PDF yet: use Step A to find the full text, and defer the paper if there is none."
+    )
+    lines = [
+        "Deep-read one paper in my Commonplace library now.",
+        "",
+        f"Follow {root}/skills/deep-read-sweep/SKILL.md, Phase 2 (Steps A-D), for this paper only instead of the queue:",
+        f"- slug: {p['slug']}",
+        f"- title: {p['title']}",
+        *ids,
+        pdf_line,
+        "",
+        "Save it with:",
+        f"{root}/rf save-deep-read --slug {p['slug']} --file /tmp/rf_dr/dr_{p['slug']}.json",
+        "",
+        "Never set is_read, and never write a deep read from the abstract alone.",
+    ]
+    return {"slug": p["slug"], "prompt": "\n".join(lines)}
 
 
 @app.get("/api/papers/{slug}")
@@ -1856,6 +1894,8 @@ def external_import(req: ExternalImportReq) -> dict[str, Any]:
                 tracked_researchers=tracked_researchers,
             )
             if item:
+                if req.star:
+                    item["is_starred"] = 1
                 prepared.append(item)
         if not prepared:
             return {"ok": True, "added": 0, "updated": 0, "slugs": []}

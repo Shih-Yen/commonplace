@@ -18,7 +18,7 @@ Designed for researchers who want high-signal daily literature briefings, full-t
 
 > 📖 **See all screens & workflows:** Browse the illustrated tab-by-tab **[User Guide (`docs/USER_GUIDE.md`)](docs/USER_GUIDE.md)** (Library, In-App PDF Reader, Key Labs, Cross-Topic Concept Bridges & Local Graph, Living Surveys, and OpenAlex Journal Settings).
 >
-> 🆕 **New in v1.1.0:** a new in-app PDF reader (figures, references, *Ask this paper*), accurate Key Figures, and one-click import from any browser tab. See the **[Changelog](CHANGELOG.md)**.
+> 🆕 **New in v1.1–1.2:** a new in-app PDF reader (figures, references, *Ask this paper*), accurate Key Figures, one-click import from any browser tab, and imported papers now get the same AI deep read as Quick Inbox saves. See the **[Changelog](CHANGELOG.md)**.
 
 ---
 
@@ -152,6 +152,7 @@ See **[`automations/README.md`](automations/README.md)** and **[`automations/sch
 ./rf lookup "2405.07987"               # Resolve arXiv ID / DOI / title against OpenAlex & check dedup
 ./rf resolve-concept "conformal risk"  # Embedding-gated concept resolution (reuse / review / create)
 ./rf queue --limit 10                  # Prioritized pending deep-read queue
+./rf queue-imports [--dry-run]         # Queue deep reads for imported papers that never got one
 ./rf upsert-papers --file papers.json  # Atomic paper upsert + FTS5 + ONNX embeddings
 ./rf save-digest --file digest.json    # Atomic structured v2 digest save
 ./rf save-survey --file survey.json    # Atomic living survey upsert + cited-paper linking + FTS/ONNX
@@ -163,6 +164,7 @@ See **[`automations/README.md`](automations/README.md)** and **[`automations/sch
 ./rf convergence --days 60             # Detect in-scope multi-group convergence clusters
 ./rf horizon --days 14                 # Detect out-of-scope breakout trends (HF Papers + flagships)
 ./rf hygiene                           # Recompute concept hub tiers & merge suggestions
+./rf refigure --all [--dry-run]        # Re-detect figures & re-pick automatic Key Figures
 ./rf backup                            # Consistent SQLite online backup (+ optional cloud mirror)
 ```
 
