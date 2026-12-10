@@ -564,7 +564,9 @@ def _annotate_library_and_rank(
         possible_dup = None
         if not it["in_library"] and sim_mat is not None and len(p_meta) > 0:
             row_sims = sim_mat[i]
-            top_p = np.argsort(-row_sims)[:3]
+            # Look past the very nearest few: papers that share boilerplate abstracts can crowd out
+            # the real title match.
+            top_p = np.argsort(-row_sims)[:10]
             nt_ext = _norm_title(it.get("title") or "")
             for pi in top_p:
                 emb_sim = float(row_sims[pi])
