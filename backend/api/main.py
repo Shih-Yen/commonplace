@@ -30,6 +30,7 @@ from backend.api.helpers import (
     extract_pdf_figures,
     file_sha256,
     format_bibtex,
+    get_ask_provider_status,
     pdf_download_filename,
     run_safe_backup,
     synthesize_answer_optional,
@@ -59,6 +60,9 @@ from backend.ingest.pdf_identify import identify_pdf
 from backend.ingest.provenance import classify_venue_tier
 from backend.ingest.writer import _extract_cited_paper_slugs, save_survey, upsert_papers_batch
 from backend.migrate.import_vault import export_yaml_configs
+from backend.pdf.catalog import list_paper_figures, sync_pdf_figures
+from backend.pdf.page_text import ensure_pdf_page_text, estimate_tokens, find_unverifiable_pages
+from backend.pdf.references import sync_pdf_references
 
 load_dotenv(ROOT_DIR / ".env")
 
@@ -1087,16 +1091,20 @@ async def upload_paper_pdf(
                 (new_label, orig_name, len(content), json.dumps(anns), ann_text, new_sha, kept_source_url, replace_pdf_id),
             )
             figs: list[str] = []
-            if erow["is_primary"] and not skip_figures:
-                img_dir = IMAGES_DIR / slug
-                if img_dir.exists():
-                    for old_f in img_dir.glob("*"):
-                        old_f.unlink(missing_ok=True)
-                figs = extract_pdf_figures(dest, slug, max_figs=2)
-                conn.execute(
-                    "UPDATE papers SET figures_json = ?, updated_at = datetime('now') WHERE id = ?",
-                    (json.dumps(figs), pid),
-                )
+            if not skip_figures:
+                conn.execute("DELETE FROM pdf_figures WHERE pdf_id = ?", (replace_pdf_id,))
+                conn.execute("DELETE FROM pdf_references WHERE pdf_id = ?", (replace_pdf_id,))
+                if erow["is_primary"]:
+                    img_dir = IMAGES_DIR / slug
+                    if img_dir.exists():
+                        for old_f in img_dir.glob("*"):
+                            if old_f.is_file():
+                                old_f.unlink(missing_ok=True)
+                    figs = extract_pdf_figures(dest, slug, max_figs=2)
+                    conn.execute(
+                        "UPDATE papers SET figures_json = ?, updated_at = datetime('now') WHERE id = ?",
+                        (json.dumps(figs), pid),
+                    )
             sync_paper_fts(conn, pid)
             conn.commit()
             return {
@@ -1492,6 +1500,231 @@ async def auto_attach_pdf(
 
 
 # ---- Ask My Library ----
+@app.get("/api/papers/{slug}/pdfs/{pdf_id}/figures")
+def get_paper_pdf_figures(slug: str, pdf_id: int, refresh: bool = False) -> dict[str, Any]:
+    """Detect/return caption-anchored figures & tables for this PDF plus all PDFs on the paper."""
+    conn = get_conn()
+    try:
+        paper, prow, target = _paper_pdf_target(conn, slug, pdf_id)
+        if not target.is_file():
+            raise HTTPException(404, "PDF file not found on disk")
+        figs = sync_pdf_figures(conn, pdf_id=prow["id"], slug=slug, pdf_path=target, refresh=refresh)
+        all_figs = list_paper_figures(conn, paper["id"])
+        return {"pdf_id": prow["id"], "figures": figs, "all_paper_figures": all_figs}
+    finally:
+        conn.close()
+
+
+@app.get("/api/papers/{slug}/pdfs/{pdf_id}/references")
+def get_paper_pdf_references(slug: str, pdf_id: int, refresh: bool = False) -> dict[str, Any]:
+    """Parse/return bibliography entries for this PDF with matches to library papers."""
+    conn = get_conn()
+    try:
+        _paper, prow, target = _paper_pdf_target(conn, slug, pdf_id)
+        if not target.is_file():
+            raise HTTPException(404, "PDF file not found on disk")
+        refs = sync_pdf_references(conn, pdf_id=prow["id"], pdf_path=target, refresh=refresh)
+        return {"pdf_id": prow["id"], "references": refs}
+    finally:
+        conn.close()
+
+
+# ---- Ask My Library & Ask This Paper ----
+class PaperAskReq(BaseModel):
+    question: str
+    pdf_id: int | None = None
+    pages: list[int] | None = None
+    selection: dict[str, Any] | None = None
+    figure: dict[str, Any] | None = None
+    notes_only: bool = False
+    provider: str = "auto"
+    mode: str = "auto"
+
+
+@app.get("/api/ask/status")
+def ask_provider_status(provider: str = "auto") -> dict[str, Any]:
+    return get_ask_provider_status(provider)
+
+
+@app.post("/api/papers/{slug}/ask")
+async def ask_paper(slug: str, req: PaperAskReq) -> dict[str, Any]:
+    """Answer a question grounded in a paper's notes + page-tagged PDF full text (`$0` handoff when no key)."""
+    question = (req.question or "").strip()
+    if not question:
+        raise HTTPException(400, "Question is required")
+
+    conn = get_conn()
+    try:
+        paper = conn.execute("SELECT * FROM papers WHERE slug = ?", (slug,)).fetchone()
+        if not paper:
+            raise HTTPException(404, "Paper not found")
+
+        prow = None
+        if req.pdf_id is not None:
+            prow = conn.execute(
+                "SELECT * FROM paper_pdfs WHERE id = ? AND paper_id = ?",
+                (req.pdf_id, paper["id"]),
+            ).fetchone()
+            if not prow:
+                raise HTTPException(404, "PDF not found")
+        else:
+            prow = conn.execute(
+                "SELECT * FROM paper_pdfs WHERE paper_id = ? ORDER BY is_primary DESC, id ASC LIMIT 1",
+                (paper["id"],),
+            ).fetchone()
+
+        notes_lines = [
+            f"### Paper Metadata & Notes: {paper['title']}",
+            f"- Slug: `{paper['slug']}`",
+            f"- Authors: {paper['authors'] or 'Unknown'} | Venue: {paper['venue'] or 'Unknown'} | Date: {paper['pub_date'] or ''}",
+        ]
+        if paper["summary"]:
+            notes_lines.append(f"- Summary: {paper['summary']}")
+        claims = json.loads(paper["key_claims_json"] or "[]")
+        if claims:
+            notes_lines.append("- Key claims:\n  - " + "\n  - ".join(str(c) for c in claims))
+        for fld, lbl in [
+            ("methods", "Methods"),
+            ("results", "Results"),
+            ("limitations", "Limitations"),
+            ("key_takeaway", "Key Takeaway"),
+            ("lemma", "Lemma"),
+            ("user_notes", "Personal Notes"),
+        ]:
+            if paper[fld]:
+                notes_lines.append(f"- {lbl}: {paper[fld]}")
+
+        if prow and prow["annotations_json"]:
+            anns = json.loads(prow["annotations_json"] or "[]")
+            if anns:
+                ann_str = "; ".join(
+                    f"[p. {a.get('page', '?')}] \"{a.get('quote', '')}\" {a.get('note', '')}".strip()
+                    for a in anns[:30]
+                )
+                notes_lines.append(f"- PDF Highlights: {ann_str}")
+
+        if req.selection and req.selection.get("text"):
+            sel_pg = req.selection.get("page") or "?"
+            notes_lines.append(f"\n### Highlighted Passage ([p. {sel_pg}])\n\"{req.selection['text']}\"")
+        if req.figure and req.figure.get("label"):
+            fig_pg = req.figure.get("page") or "?"
+            notes_lines.append(
+                f"\n### Focused Figure ({req.figure['label']}, [p. {fig_pg}])\nCaption: {req.figure.get('caption') or ''}"
+            )
+
+        included_pages: list[int] = []
+        total_pages = 0
+        page_blocks: list[str] = []
+
+        if prow and not req.notes_only:
+            target = (ROOT_DIR / prow["file_path"]).resolve()
+            if target.is_file() and target.is_relative_to(PDF_DIR.resolve()):
+                sha = prow["content_sha256"] or file_sha256(target)
+                all_pages = ensure_pdf_page_text(conn, pdf_id=prow["id"], pdf_path=target, content_sha256=sha)
+                total_pages = len(all_pages)
+                if req.pages and len(req.pages) == 2:
+                    p_start = max(1, int(req.pages[0]))
+                    p_end = max(p_start, int(req.pages[1]))
+                    selected = [(pno, txt) for pno, txt in all_pages if p_start <= pno <= p_end]
+                else:
+                    selected = all_pages
+                for pno, txt in selected:
+                    included_pages.append(pno)
+                    if txt:
+                        page_blocks.append(f"[p. {pno}] {txt}")
+
+        context_md = "\n".join(notes_lines)
+        if page_blocks:
+            context_md += "\n\n### Full PDF Text (page-tagged)\n" + "\n\n".join(page_blocks)
+
+        handoff_prompt = (
+            f"Answer this question strictly using the paper context below. Cite specific pages as `[p. N]` when "
+            f"referencing PDF text, bold decisive numbers, and note any missing evidence.\n\n"
+            f"Question: {question}\n\n{context_md}"
+        )
+
+        # Offline budget check (never truncate silently)
+        status_info = get_ask_provider_status(req.provider)
+        prov_name = status_info.get("provider")
+        default_ctx = 100_000
+        if prov_name == "ollama":
+            try:
+                default_ctx = int(os.environ.get("RF_OLLAMA_NUM_CTX", "32768"))
+            except ValueError:
+                default_ctx = 32768
+        try:
+            ctx_tokens = max(20, int(os.environ.get("RF_ASK_CONTEXT_TOKENS", str(default_ctx))))
+        except ValueError:
+            ctx_tokens = default_ctx
+
+        max_ans_tokens = 1400
+        effective_limit = max(10, int(ctx_tokens * 0.9) - (max_ans_tokens if ctx_tokens >= 4000 else 0))
+        est = estimate_tokens(context_md)
+
+        if req.mode != "handoff" and est > effective_limit:
+            return {
+                "question": question,
+                "mode": "too_long",
+                "provider": prov_name,
+                "estimate": est,
+                "limit": effective_limit,
+                "total_pages": total_pages,
+                "included_pages": included_pages,
+                "answer": None,
+                "unverifiable_pages": [],
+                "suggestions": ["notes_only", "page_range", "handoff"],
+                "handoff_prompt": handoff_prompt,
+            }
+
+        if req.mode == "handoff":
+            return {
+                "question": question,
+                "mode": "handoff",
+                "provider": None,
+                "answer": None,
+                "error": None,
+                "included_pages": included_pages,
+                "total_pages": total_pages,
+                "unverifiable_pages": [],
+                "handoff_prompt": handoff_prompt,
+            }
+
+        paper_sys = (
+            "You are a technical research reading assistant. Answer the user's question strictly from the provided "
+            "paper notes and page-tagged PDF text. Always cite page numbers using `[p. N]` format (never invent page "
+            "numbers outside the context), bold key quantitative metrics, and state gaps honestly."
+        )
+        synth = await synthesize_answer_optional(
+            question,
+            context_md,
+            provider=req.provider,
+            system_prompt=paper_sys,
+            max_tokens=max_ans_tokens,
+            cacheable_context=True,
+        )
+        ans = synth.get("answer")
+        allowed = set(included_pages)
+        if req.selection and isinstance(req.selection.get("page"), int):
+            allowed.add(req.selection["page"])
+        if req.figure and isinstance(req.figure.get("page"), int):
+            allowed.add(req.figure["page"])
+        unverifiable = find_unverifiable_pages(ans or "", allowed) if ans else []
+
+        return {
+            "question": question,
+            "mode": synth["mode"],
+            "provider": synth.get("provider"),
+            "answer": ans,
+            "error": synth.get("error"),
+            "included_pages": included_pages,
+            "total_pages": total_pages,
+            "unverifiable_pages": unverifiable,
+            "handoff_prompt": handoff_prompt,
+        }
+    finally:
+        conn.close()
+
+
 @app.post("/api/ask")
 async def ask_library(req: AskReq) -> dict[str, Any]:
     conn = get_conn()

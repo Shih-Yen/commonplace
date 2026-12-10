@@ -2,30 +2,39 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertTriangle,
   AppWindow,
+  BookOpen,
   Check,
   Coffee,
   Download,
   FileText,
   FolderOpen,
   Highlighter,
+  Image as ImageIcon,
   ListTree,
   Loader2,
   Moon,
   PanelRightClose,
   PanelRightOpen,
   Save,
+  Sparkles,
   Sun,
   X,
 } from 'lucide-react'
 import { api } from '../../api'
 import { formatAnnotationsBlock, formatQuote, formatSelectionBlock } from '../../lib/annotations'
-import { PaperPdfAttachment } from '../../types'
+import { PaperPdfAttachment, PdfFigureItem, PdfReferenceItem } from '../../types'
+import { AskFocusContext, AskPanel } from './AskPanel'
+import { CitationCard } from './CitationCard'
+import { figureKey, FiguresPanel } from './FiguresPanel'
+import { FigureViewer } from './FigureViewer'
 import { HighlightsPanel } from './HighlightsPanel'
 import { OutlinePanel } from './OutlinePanel'
+import { PinnedFigureStrip } from './PinnedFigureStrip'
 import { ReaderProps, ReaderSwitchProps } from './readerProps'
+import { ReferencesPanel } from './ReferencesPanel'
 import { ResumePrompt, ResumeState } from './ResumePrompt'
 import { SelectionPopover } from './SelectionPopover'
-import { OutlineItem, ReaderAppearance, useViewerBridge, ViewerMessage, ViewerSelection } from './useViewerBridge'
+import { LinkClickEvent, OutlineItem, ReaderAppearance, useViewerBridge, ViewerMessage, ViewerSelection } from './useViewerBridge'
 
 /**
  * Reader v2 (opt-in): a reading layout around the same PDF.js viewer and the same
@@ -47,7 +56,18 @@ const LS = {
   appearance: 'rf-reader-appearance',
 }
 
-type PanelTab = 'highlights' | 'outline'
+type PanelTab = 'highlights' | 'outline' | 'figures' | 'refs' | 'ask'
+
+function normalizeFigText(raw: string): string {
+  const m = raw.match(/^(Supplementary\s+Fig(?:ure)?\.?|Extended\s+Data\s+Fig(?:ure)?\.?|Fig(?:ure)?\.?|Table)\s*(S?\d+[a-z]?)/i)
+  if (!m) return ''
+  const p = m[1].toLowerCase().replace(/\s+/g, ' ').trim()
+  const n = m[2].replace(/^s/i, 'S')
+  if (p.startsWith('table')) return `Table ${n}`
+  if (p.startsWith('supp')) return `Supplementary Fig. ${n}`
+  if (p.startsWith('ext')) return `Extended Data Fig. ${n}`
+  return `Figure ${n}`
+}
 
 function lsGet(key: string): string | null {
   try {
@@ -124,6 +144,7 @@ export const ReaderShell: React.FC<ReaderProps & ReaderSwitchProps> = ({
   onClose,
   onSaved,
   onAppendNotes,
+  onOpenPaper,
   onSwitchVersion,
 }) => {
   const pdfsRef = useRef(pdfs)
@@ -143,7 +164,10 @@ export const ReaderShell: React.FC<ReaderProps & ReaderSwitchProps> = ({
   const [syncing, setSyncing] = useState(false)
   const [appearance, setAppearance] = useState<ReaderAppearance>(initialAppearance)
   const [panelOpen, setPanelOpen] = useState(() => lsGet(LS.panelOpen) !== '0')
-  const [panelTab, setPanelTab] = useState<PanelTab>(() => (lsGet(LS.panelTab) === 'outline' ? 'outline' : 'highlights'))
+  const [panelTab, setPanelTab] = useState<PanelTab>(() => {
+    const saved = lsGet(LS.panelTab)
+    return saved === 'outline' || saved === 'figures' || saved === 'refs' || saved === 'ask' ? saved : 'highlights'
+  })
   const [panelWidth, setPanelWidth] = useState(() => clampWidth(Number(lsGet(LS.panelWidth)) || PANEL_DEFAULT))
   const [dragging, setDragging] = useState(false)
   const [outline, setOutline] = useState<OutlineItem[] | null>(null)
@@ -152,10 +176,27 @@ export const ReaderShell: React.FC<ReaderProps & ReaderSwitchProps> = ({
   const [currentTop, setCurrentTop] = useState<number | null>(null)
   const [viewerSize, setViewerSize] = useState({ width: 0, height: 0 })
 
+  // Phase 3: Figures, References, Citation Card, Floating Window, Pinning & Ask
+  const [pdfFigures, setPdfFigures] = useState<PdfFigureItem[]>([])
+  const [allPaperFigures, setAllPaperFigures] = useState<PdfFigureItem[]>([])
+  const [figuresLoading, setFiguresLoading] = useState(false)
+  const [figureNotice, setFigureNotice] = useState<string | null>(null)
+  const [openFigure, setOpenFigure] = useState<PdfFigureItem | null>(null)
+  const [pinnedFigKey, setPinnedFigKey] = useState<string | null>(() => lsGet(`rf-pinned-figure:${view.pdfId}`))
+  const [references, setReferences] = useState<PdfReferenceItem[]>([])
+  const [refsLoading, setRefsLoading] = useState(false)
+  const [activeCitation, setActiveCitation] = useState<PdfReferenceItem | null>(null)
+  const [askFocus, setAskFocus] = useState<AskFocusContext | null>(null)
+
   const iframeRef = useRef<HTMLIFrameElement | null>(null)
   const viewerAreaRef = useRef<HTMLDivElement | null>(null)
 
   const activePdf = pdfs.find((p) => p.id === view.pdfId) || pdfs[0]
+  const catalogList = allPaperFigures.length > 0 ? allPaperFigures : pdfFigures
+  const pinnedFigure = useMemo(
+    () => (pinnedFigKey ? catalogList.find((f) => figureKey(f) === pinnedFigKey) || null : null),
+    [catalogList, pinnedFigKey],
+  )
 
   // ---- Resume position: throttled saves while reading, flushed on close/switch ----
   const pendingPos = useRef<{ pdfId: number; page: number; top?: number | null } | null>(null)
@@ -189,6 +230,7 @@ export const ReaderShell: React.FC<ReaderProps & ReaderSwitchProps> = ({
     switch (msg.type) {
       case 'RF_VIEWER_READY':
         send({ type: 'RF_SET_APPEARANCE', mode: appearance })
+        send({ type: 'RF_SET_CATALOG', figureLabels: catalogList.map((f) => f.label) })
         if (resume?.mode === 'auto' && resume.top != null) {
           send({ type: 'RF_GOTO', page: resume.page, top: resume.top, user: false })
         }
@@ -240,8 +282,128 @@ export const ReaderShell: React.FC<ReaderProps & ReaderSwitchProps> = ({
       case 'RF_OUTLINE':
         setOutline(Array.isArray(msg.items) ? msg.items : [])
         break
+      case 'RF_LINK_CLICK':
+        handleLinkClick(msg)
+        break
     }
   })
+
+  const loadFigures = useCallback(
+    async (refresh = false) => {
+      if (!activePdf) return
+      setFiguresLoading(true)
+      try {
+        const res = await api.paperPdfFigures(paperSlug, activePdf.id, refresh)
+        const figs: PdfFigureItem[] = res.figures || []
+        const allFigs: PdfFigureItem[] = res.all_paper_figures || figs
+        setPdfFigures(figs)
+        setAllPaperFigures(allFigs)
+        send({ type: 'RF_SET_CATALOG', figureLabels: allFigs.map((f) => f.label) })
+        const savedPin = lsGet(`rf-pinned-figure:${activePdf.id}`)
+        if (savedPin && !allFigs.some((f) => figureKey(f) === savedPin)) {
+          lsSet(`rf-pinned-figure:${activePdf.id}`, '')
+          setPinnedFigKey(null)
+        }
+      } catch {
+        setPdfFigures([])
+      } finally {
+        setFiguresLoading(false)
+      }
+    },
+    [paperSlug, activePdf?.id, send],
+  )
+
+  const loadReferences = useCallback(
+    async (refresh = false) => {
+      if (!activePdf) return
+      setRefsLoading(true)
+      try {
+        const res = await api.paperPdfReferences(paperSlug, activePdf.id, refresh)
+        setReferences(res.references || [])
+      } catch {
+        setReferences([])
+      } finally {
+        setRefsLoading(false)
+      }
+    },
+    [paperSlug, activePdf?.id],
+  )
+
+  const handleLinkClick = (msg: LinkClickEvent) => {
+    const matchByLabelText = (rawText: string): PdfFigureItem | null => {
+      const norm = normalizeFigText(rawText)
+      if (!norm) return null
+      const exact = catalogList.find((f) => f.label.toLowerCase() === norm.toLowerCase())
+      if (exact) return exact
+      const base = norm.replace(/[a-z]$/i, '')
+      return catalogList.find((f) => f.label.toLowerCase() === base.toLowerCase()) || null
+    }
+
+    if (msg.kind === 'text_mention') {
+      const hit = matchByLabelText(msg.text)
+      if (hit) {
+        setOpenFigure(hit)
+      } else {
+        setPanelOpen(true)
+        setPanelTab('figures')
+        setFigureNotice(`Could not match "${msg.text}" to a detected figure in the catalog.`)
+      }
+      return
+    }
+
+    // Internal link: 1) check figure label text or destination hitting a figure box
+    const byText = matchByLabelText(msg.text)
+    if (byText) {
+      setOpenFigure(byText)
+      return
+    }
+    if (msg.page > 0) {
+      const byBox = catalogList.find((f) => {
+        if (f.pdf_id !== activePdf?.id || f.page !== msg.page || f.bbox.length !== 4) return false
+        const [x0, y0, x1, y1] = f.bbox
+        const yHit = msg.y == null || (msg.y >= y0 - 24 && msg.y <= y1 + 48)
+        const xHit = msg.x == null || (msg.x >= x0 - 24 && msg.x <= x1 + 24)
+        return yHit && xHit
+      })
+      if (byBox) {
+        setOpenFigure(byBox)
+        return
+      }
+    }
+    if (/^(?:Supplementary\s+Fig|Extended\s+Data\s+Fig|Fig(?:ure)?|Table)\b/i.test(msg.text || '')) {
+      setPanelOpen(true)
+      setPanelTab('figures')
+      setFigureNotice(`Could not match "${msg.text}" in the figure catalog.`)
+      return
+    }
+
+    // 2) Check bibliography entries near destination
+    if (msg.page > 0 && references.length > 0) {
+      const samePage = references.filter((r) => r.page === msg.page && r.bbox.length === 4)
+      let hitRef: PdfReferenceItem | null = null
+      if (msg.y != null) {
+        const yTol = 26 // ~3% of standard 792pt page height
+        const colMatches = samePage.filter((r) => {
+          const [x0, y0, x1, y1] = r.bbox
+          const yClose = msg.y! >= y0 - yTol && msg.y! <= y1 + yTol
+          const xClose = msg.x == null || (msg.x >= x0 - 40 && msg.x <= x1 + 40)
+          return yClose && xClose
+        })
+        if (colMatches.length > 0) hitRef = colMatches[0]
+      }
+      if (!hitRef && samePage.length > 0 && /^\[?\d+\]?$/.test((msg.text || '').trim())) {
+        const num = (msg.text || '').replace(/[^\d]/g, '')
+        hitRef = references.find((r) => r.label.replace(/[^\d]/g, '') === num) || null
+      }
+      if (hitRef) {
+        setActiveCitation(hitRef)
+        return
+      }
+    }
+
+    // 3) Default internal PDF jump (TOC, sections, equations)
+    if (msg.page > 0) goto(msg.page, msg.y ?? null)
+  }
 
   // A new view (other PDF, reload) starts from a clean slate.
   useEffect(() => {
@@ -253,6 +415,12 @@ export const ReaderShell: React.FC<ReaderProps & ReaderSwitchProps> = ({
     setSelection(null)
     setCurrentPage(view.initialPage)
     setCurrentTop(null)
+    setOpenFigure(null)
+    setActiveCitation(null)
+    setFigureNotice(null)
+    setPinnedFigKey(lsGet(`rf-pinned-figure:${view.pdfId}`) || null)
+    loadFigures(false)
+    loadReferences(false)
   }, [view])
 
   useEffect(() => {
@@ -376,6 +544,21 @@ export const ReaderShell: React.FC<ReaderProps & ReaderSwitchProps> = ({
     )
   }
 
+  const togglePinFigure = (fig: PdfFigureItem) => {
+    const key = figureKey(fig)
+    const next = pinnedFigKey === key ? null : key
+    setPinnedFigKey(next)
+    if (activePdf) lsSet(`rf-pinned-figure:${activePdf.id}`, next || '')
+  }
+
+  const locateFigure = (fig: PdfFigureItem) => {
+    if (activePdf && fig.pdf_id !== activePdf.id) {
+      switchPdf(fig.pdf_id)
+      return
+    }
+    goto(fig.page, fig.bbox.length === 4 ? fig.bbox[3] : null)
+  }
+
   // ---- Keyboard (parent window; the bridge handles ⌘S inside the viewer) ----
   const keyHandler = useRef<(e: KeyboardEvent) => void>(() => {})
   keyHandler.current = (e: KeyboardEvent) => {
@@ -384,6 +567,8 @@ export const ReaderShell: React.FC<ReaderProps & ReaderSwitchProps> = ({
       triggerSave()
     } else if (e.key === 'Escape') {
       if (selection) setSelection(null)
+      else if (activeCitation) setActiveCitation(null)
+      else if (openFigure && pinnedFigKey !== figureKey(openFigure)) setOpenFigure(null)
       else handleClose()
     }
   }
@@ -595,7 +780,47 @@ export const ReaderShell: React.FC<ReaderProps & ReaderSwitchProps> = ({
               bounds={viewerSize}
               onCopy={() => handleCopyQuote(selection)}
               onAddToNotes={onAppendNotes ? () => handleAddSelectionToNotes(selection) : undefined}
+              onAsk={() => {
+                setAskFocus({ selection: { page: selection.page, text: selection.text } })
+                setPanelOpen(true)
+                setPanelTab('ask')
+                setSelection(null)
+              }}
               onDismiss={() => setSelection(null)}
+            />
+          )}
+          {openFigure && (
+            <FigureViewer
+              figure={openFigure}
+              figures={catalogList}
+              bounds={viewerSize}
+              isPinned={pinnedFigKey === figureKey(openFigure)}
+              onSelectFigure={setOpenFigure}
+              onPinToggle={togglePinFigure}
+              onLocate={locateFigure}
+              onAsk={(fig) => {
+                setAskFocus({ figure: { label: fig.label, caption: fig.caption, page: fig.page } })
+                setPanelOpen(true)
+                setPanelTab('ask')
+              }}
+              onClose={() => setOpenFigure(null)}
+            />
+          )}
+          {activeCitation && (
+            <CitationCard
+              reference={activeCitation}
+              onGotoReference={(r) => {
+                setActiveCitation(null)
+                if (r.page > 0) goto(r.page, r.bbox?.[3] ?? null)
+              }}
+              onOpenLibraryPaper={onOpenPaper}
+              onImported={(idx, impSlug) => {
+                setReferences((prev) =>
+                  prev.map((r) => (r.idx === idx ? { ...r, paper_slug: impSlug, paper_title: r.text.slice(0, 80) } : r)),
+                )
+                setActiveCitation((prev) => (prev && prev.idx === idx ? { ...prev, paper_slug: impSlug } : prev))
+              }}
+              onDismiss={() => setActiveCitation(null)}
             />
           )}
         </div>
@@ -617,11 +842,22 @@ export const ReaderShell: React.FC<ReaderProps & ReaderSwitchProps> = ({
               className="w-1.5 shrink-0 cursor-col-resize bg-stone-900 hover:bg-indigo-600/60 focus-visible:bg-indigo-500 outline-none transition-colors"
             />
             <aside style={{ width: panelWidth }} className="shrink-0 bg-stone-950 border-l border-stone-800 flex flex-col min-h-0 text-stone-200">
+              {pinnedFigure && (
+                <PinnedFigureStrip
+                  figure={pinnedFigure}
+                  onExpand={() => setOpenFigure(pinnedFigure)}
+                  onLocate={() => locateFigure(pinnedFigure)}
+                  onUnpin={() => togglePinFigure(pinnedFigure)}
+                />
+              )}
               <div role="tablist" aria-label="Reader panels" className="shrink-0 flex border-b border-stone-800">
                 {(
                   [
-                    { id: 'highlights', label: `Highlights${annCount ? ` (${annCount})` : ''}`, icon: <Highlighter className="w-3.5 h-3.5" /> },
-                    { id: 'outline', label: 'Outline', icon: <ListTree className="w-3.5 h-3.5" /> },
+                    { id: 'highlights', label: annCount ? `Notes (${annCount})` : 'Notes', icon: <Highlighter className="w-3 h-3" /> },
+                    { id: 'outline', label: 'Outline', icon: <ListTree className="w-3 h-3" /> },
+                    { id: 'figures', label: catalogList.length ? `Figs (${catalogList.length})` : 'Figs', icon: <ImageIcon className="w-3 h-3" /> },
+                    { id: 'refs', label: references.length ? `Refs (${references.length})` : 'Refs', icon: <BookOpen className="w-3 h-3" /> },
+                    { id: 'ask', label: 'Ask', icon: <Sparkles className="w-3 h-3" /> },
                   ] as { id: PanelTab; label: string; icon: React.ReactNode }[]
                 ).map((t) => (
                   <button
@@ -629,7 +865,7 @@ export const ReaderShell: React.FC<ReaderProps & ReaderSwitchProps> = ({
                     role="tab"
                     aria-selected={panelTab === t.id}
                     onClick={() => setPanelTab(t.id)}
-                    className={`flex-1 px-3 py-2 text-xs font-medium inline-flex items-center justify-center gap-1.5 border-b-2 transition ${
+                    className={`flex-1 px-1.5 py-2 text-[11px] font-medium inline-flex items-center justify-center gap-1 border-b-2 transition whitespace-nowrap ${
                       panelTab === t.id ? 'border-indigo-500 text-white' : 'border-transparent text-stone-400 hover:text-stone-200'
                     }`}
                   >
@@ -638,7 +874,7 @@ export const ReaderShell: React.FC<ReaderProps & ReaderSwitchProps> = ({
                 ))}
               </div>
               <div role="tabpanel" className="flex-1 min-h-0">
-                {panelTab === 'highlights' ? (
+                {panelTab === 'highlights' && (
                   <HighlightsPanel
                     pdf={activePdf}
                     dirty={dirty}
@@ -647,8 +883,46 @@ export const ReaderShell: React.FC<ReaderProps & ReaderSwitchProps> = ({
                     onSync={handleSync}
                     onAppendAll={onAppendNotes ? handleAppendAll : undefined}
                   />
-                ) : (
+                )}
+                {panelTab === 'outline' && (
                   <OutlinePanel items={outline} currentPage={currentPage} currentTop={currentTop} onGoto={goto} />
+                )}
+                {panelTab === 'figures' && (
+                  <FiguresPanel
+                    figures={catalogList}
+                    loading={figuresLoading}
+                    notice={figureNotice}
+                    pinnedKey={pinnedFigKey}
+                    onDismissNotice={() => setFigureNotice(null)}
+                    onRefresh={() => loadFigures(true)}
+                    onOpenFigure={setOpenFigure}
+                    onPinFigure={togglePinFigure}
+                    onLocateFigure={locateFigure}
+                  />
+                )}
+                {panelTab === 'refs' && (
+                  <ReferencesPanel
+                    references={references}
+                    loading={refsLoading}
+                    onRefresh={() => loadReferences(true)}
+                    onGoto={goto}
+                    onOpenLibraryPaper={onOpenPaper}
+                    onImportedRef={(idx, impSlug) => {
+                      setReferences((prev) =>
+                        prev.map((r) => (r.idx === idx ? { ...r, paper_slug: impSlug, paper_title: r.text.slice(0, 80) } : r)),
+                      )
+                    }}
+                  />
+                )}
+                {panelTab === 'ask' && (
+                  <AskPanel
+                    paperSlug={paperSlug}
+                    pdfId={activePdf.id}
+                    currentPage={currentPage}
+                    focusContext={askFocus}
+                    onClearFocus={() => setAskFocus(null)}
+                    onAppendNotes={onAppendNotes}
+                  />
                 )}
               </div>
             </aside>

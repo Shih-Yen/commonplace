@@ -404,6 +404,7 @@ class ExtImportReq(BaseModel):
     topic_slugs: list[str] = []
     queue_deep_read: bool = False
     source_url: str = ""
+    source_channel: str = "browser-import"
 
 
 @router.post("/resolve")
@@ -527,11 +528,12 @@ def import_from_extension(req: ExtImportReq) -> dict[str, Any]:
             }
         )
         tracked = load_tracked_researchers(conn)
+        chosen_channel = req.source_channel if req.source_channel in {"browser-import", "reader-citation"} else "browser-import"
         item = prepare_import_item(
             raw_meta,
             topics=[str(t).strip() for t in req.topic_slugs if str(t).strip()],
             queue_deep_read=bool(req.queue_deep_read),
-            source_channel="browser-import",
+            source_channel=chosen_channel,
             tracked_researchers=tracked,
         )
         if not item:

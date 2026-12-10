@@ -348,6 +348,40 @@ CREATE TABLE IF NOT EXISTS ext_import_requests (
     created_at TEXT DEFAULT (datetime('now'))
 );
 
+CREATE TABLE IF NOT EXISTS pdf_figures (
+    pdf_id INTEGER NOT NULL REFERENCES paper_pdfs(id) ON DELETE CASCADE,
+    page INTEGER NOT NULL,
+    label TEXT NOT NULL,
+    kind TEXT DEFAULT 'figure',
+    caption TEXT DEFAULT '',
+    bbox_json TEXT DEFAULT '[]',
+    image_path TEXT DEFAULT '',
+    rules_version TEXT DEFAULT '',
+    created_at TEXT DEFAULT (datetime('now')),
+    PRIMARY KEY (pdf_id, label, page)
+);
+
+CREATE TABLE IF NOT EXISTS pdf_references (
+    pdf_id INTEGER NOT NULL REFERENCES paper_pdfs(id) ON DELETE CASCADE,
+    idx INTEGER NOT NULL,
+    label TEXT DEFAULT '',
+    text TEXT DEFAULT '',
+    doi TEXT DEFAULT '',
+    arxiv_id TEXT DEFAULT '',
+    page INTEGER DEFAULT 0,
+    bbox_json TEXT DEFAULT '[]',
+    paper_id INTEGER REFERENCES papers(id) ON DELETE SET NULL,
+    PRIMARY KEY (pdf_id, idx)
+);
+
+CREATE TABLE IF NOT EXISTS pdf_page_text (
+    pdf_id INTEGER NOT NULL REFERENCES paper_pdfs(id) ON DELETE CASCADE,
+    page INTEGER NOT NULL,
+    content_sha256 TEXT DEFAULT '',
+    text TEXT DEFAULT '',
+    PRIMARY KEY (pdf_id, page)
+);
+
 CREATE TABLE IF NOT EXISTS embeddings (
     entity_type TEXT NOT NULL,
     entity_id INTEGER NOT NULL,

@@ -157,6 +157,8 @@
       applyAppearance(e.data.mode);
     } else if (isV2 && e.data.type === 'RF_GOTO') {
       gotoLocation(e.data);
+    } else if (isV2 && e.data.type === 'RF_SET_CATALOG') {
+      catalogLabels = Array.isArray(e.data.figureLabels) ? e.data.figureLabels.map(String) : [];
     }
   });
 
@@ -396,10 +398,139 @@
     }
   }
 
+  function normalizeMentionLabel(prefix, num) {
+    const p = String(prefix || '').toLowerCase().replace(/\s+/g, ' ').trim();
+    const n = String(num || '').replace(/^s/i, 'S');
+    if (p.startsWith('table')) return `Table ${n}`;
+    if (p.startsWith('supp')) return `Supplementary Fig. ${n}`;
+    if (p.startsWith('ext')) return `Extended Data Fig. ${n}`;
+    return `Figure ${n}`;
+  }
+
+  let catalogLabels = [];
+
+  function caretAtPoint(x, y) {
+    if (document.caretPositionFromPoint) {
+      const pos = document.caretPositionFromPoint(x, y);
+      if (pos && pos.offsetNode) return { node: pos.offsetNode, offset: pos.offset };
+    }
+    if (document.caretRangeFromPoint) {
+      const range = document.caretRangeFromPoint(x, y);
+      if (range && range.startContainer) return { node: range.startContainer, offset: range.startOffset };
+    }
+    return null;
+  }
+
+  function matchKnownFigureAtClick(e) {
+    if (!catalogLabels.length) return '';
+    const caret = caretAtPoint(e.clientX, e.clientY);
+    if (!caret || caret.node.nodeType !== 3) return '';
+    const str = caret.node.nodeValue || '';
+    const offset = caret.offset;
+    const winStart = Math.max(0, offset - 36);
+    const winEnd = Math.min(str.length, offset + 36);
+    const slice = str.slice(winStart, winEnd);
+    const localOff = offset - winStart;
+    const re = /(Supplementary\s+Fig(?:ure)?\.?|Extended\s+Data\s+Fig(?:ure)?\.?|Fig(?:ure)?\.?|Table)\s*(S?\d+[a-z]?)/gi;
+    let m;
+    while ((m = re.exec(slice)) !== null) {
+      if (localOff >= m.index - 1 && localOff <= m.index + m[0].length + 1) {
+        const norm = normalizeMentionLabel(m[1], m[2]);
+        const base = norm.replace(/[a-z]$/, '');
+        const lowerSet = new Set(catalogLabels.map((l) => l.toLowerCase()));
+        if (lowerSet.has(norm.toLowerCase())) return norm;
+        if (lowerSet.has(base.toLowerCase())) return base;
+        return m[0];
+      }
+    }
+    return '';
+  }
+
+  function watchLinks(app) {
+    const viewer = document.getElementById('viewer') || document;
+    viewer.addEventListener(
+      'click',
+      async function (e) {
+        if (e.button !== 0 || e.altKey) return;
+        const sel = window.getSelection();
+        if (sel && !sel.isCollapsed && sel.toString().trim().length > 0) return;
+
+        const target = e.target;
+        const link = target && target.closest ? target.closest('.annotationLayer a') : null;
+        if (link) {
+          const href = link.getAttribute('href') || '';
+          if (!link.classList.contains('internalLink') && /^(?:https?:|mailto:|tel:)/i.test(href)) return;
+          e.preventDefault();
+          e.stopPropagation();
+          let page = 0;
+          let x = null;
+          let y = null;
+          try {
+            const doc = app.pdfDocument;
+            if (href.startsWith('#')) {
+              const raw = decodeURIComponent(href.slice(1));
+              const pm = raw.match(/^(?:page=)(\d+)/i);
+              if (pm) {
+                page = Number(pm[1]) || 0;
+              } else if (doc) {
+                let dest = null;
+                if (raw.startsWith('[')) {
+                  try { dest = JSON.parse(raw); } catch (_) {}
+                }
+                if (!dest) dest = await doc.getDestination(raw);
+                if (Array.isArray(dest) && dest.length) {
+                  const ref = dest[0];
+                  if (ref && typeof ref === 'object') page = (await doc.getPageIndex(ref)) + 1;
+                  else if (Number.isInteger(ref)) page = ref + 1;
+                  const kind = dest[1] && dest[1].name;
+                  if (kind === 'XYZ') {
+                    if (typeof dest[2] === 'number') x = Math.round(dest[2] * 10) / 10;
+                    if (typeof dest[3] === 'number') y = Math.round(dest[3] * 10) / 10;
+                  } else if ((kind === 'FitH' || kind === 'FitBH') && typeof dest[2] === 'number') {
+                    y = Math.round(dest[2] * 10) / 10;
+                  } else if (kind === 'FitR') {
+                    if (typeof dest[2] === 'number') x = Math.round(dest[2] * 10) / 10;
+                    if (typeof dest[5] === 'number') y = Math.round(dest[5] * 10) / 10;
+                  }
+                }
+              }
+            }
+          } catch (_) {}
+          postToParent({
+            type: 'RF_LINK_CLICK',
+            kind: 'internal_link',
+            page: page,
+            x: x,
+            y: y,
+            text: (link.textContent || '').replace(/\s+/g, ' ').trim(),
+            altKey: false,
+          });
+          return;
+        }
+
+        const inText = target && target.closest ? target.closest('.textLayer') : null;
+        if (inText) {
+          const hit = matchKnownFigureAtClick(e);
+          if (hit) {
+            postToParent({
+              type: 'RF_LINK_CLICK',
+              kind: 'text_mention',
+              page: Number(inText.closest('#viewer .page')?.getAttribute('data-page-number')) || 0,
+              text: hit,
+              altKey: false,
+            });
+          }
+        }
+      },
+      true,
+    );
+  }
+
   function startV2(app) {
     baseShaPromise = computeSha(app);
     watchPosition(app);
     watchSelection();
+    watchLinks(app);
     sendOutline(app);
   }
 

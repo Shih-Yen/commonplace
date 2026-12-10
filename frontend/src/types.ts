@@ -68,6 +68,55 @@ export interface PdfReadingPosition {
   sha256?: string
 }
 
+export interface PdfFigureItem {
+  pdf_id: number
+  pdf_label?: string
+  is_primary?: boolean
+  page: number
+  label: string
+  kind: 'figure' | 'table' | string
+  caption: string
+  bbox: number[]
+  image_path: string
+  image_url: string
+  rules_version?: string
+}
+
+export interface PdfReferenceItem {
+  pdf_id: number
+  idx: number
+  label: string
+  text: string
+  doi: string
+  arxiv_id: string
+  page: number
+  bbox: number[]
+  paper_id: number | null
+  paper_slug?: string | null
+  paper_title?: string | null
+}
+
+export interface AskStatus {
+  has_provider: boolean
+  provider: string | null
+  model: string | null
+}
+
+export interface PaperAskResponse {
+  question: string
+  mode: 'synthesized' | 'handoff' | 'too_long'
+  provider?: string | null
+  answer?: string | null
+  error?: string | null
+  estimate?: number
+  limit?: number
+  total_pages?: number
+  included_pages: number[]
+  unverifiable_pages?: number[]
+  suggestions?: string[]
+  handoff_prompt: string
+}
+
 export interface PaperPdfAttachment {
   id: number
   label: string

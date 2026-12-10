@@ -23,6 +23,16 @@ export interface OutlineItem {
   top?: number | null
 }
 
+export interface LinkClickEvent {
+  type: 'RF_LINK_CLICK'
+  kind: 'internal_link' | 'text_mention'
+  page: number
+  x?: number | null
+  y?: number | null
+  text: string
+  altKey?: boolean
+}
+
 export type ViewerMessage =
   | { type: 'RF_VIEWER_READY'; numPages?: number; fingerprint?: string }
   | { type: 'RF_DIRTY_STATE'; dirty: boolean }
@@ -47,12 +57,14 @@ export type ViewerMessage =
     }
   | { type: 'RF_SELECTION'; selection: ViewerSelection | null }
   | { type: 'RF_OUTLINE'; items: OutlineItem[] }
+  | LinkClickEvent
 
 export type ParentMessage =
   | { type: 'RF_SAVE_PDF'; force?: boolean; expectedSha256?: string }
   | { type: 'RF_GOTO'; page: number; top?: number | null; user?: boolean }
   | { type: 'RF_SET_APPEARANCE'; mode: ReaderAppearance }
   | { type: 'RF_SET_NIGHT'; night: boolean }
+  | { type: 'RF_SET_CATALOG'; figureLabels: string[] }
 
 /**
  * Subscribe to messages from *this* iframe only (same origin and same source window),
