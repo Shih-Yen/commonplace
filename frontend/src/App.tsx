@@ -28,6 +28,7 @@ export default function App() {
   const [targetConceptSlug, setTargetConceptSlug] = useState<string | null>(null)
   const [targetProposalId, setTargetProposalId] = useState<number | null>(null)
   const [externalSeed, setExternalSeed] = useState<{ query: string; topicSlug?: string } | null>(null)
+  const [libraryFilterSeed, setLibraryFilterSeed] = useState<{ topic?: string; plan?: string } | null>(null)
   const [paperMutationTick, setPaperMutationTick] = useState(0)
 
   useEffect(() => {
@@ -79,6 +80,13 @@ export default function App() {
     setOpenPaperSlug(null)
     setTargetProposalId(proposalId)
     setTab('topics')
+  }
+
+  // Topics & Plans → Search & Library, filtered to one topic or plan.
+  const handleOpenLibraryFiltered = (filters: { topic?: string; plan?: string }) => {
+    setOpenPaperSlug(null)
+    setLibraryFilterSeed(filters)
+    setTab('library')
   }
 
   const handleSearchTopicExternal = (topicSlug: string, query: string) => {
@@ -227,6 +235,8 @@ export default function App() {
             onStatsChange={refreshStats}
             initialExternalSeed={externalSeed}
             onClearInitialExternalSeed={() => setExternalSeed(null)}
+            initialFilters={libraryFilterSeed}
+            onClearInitialFilters={() => setLibraryFilterSeed(null)}
           />
         )}
         {tab === 'concepts' && (
@@ -243,6 +253,7 @@ export default function App() {
             onClearInitialProposal={() => setTargetProposalId(null)}
             onOpenPaper={setOpenPaperSlug}
             onSearchTopicExternal={handleSearchTopicExternal}
+            onOpenLibraryFiltered={handleOpenLibraryFiltered}
             onStatsChange={refreshStats}
           />
         )}

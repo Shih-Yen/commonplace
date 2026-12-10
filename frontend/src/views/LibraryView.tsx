@@ -29,6 +29,15 @@ interface Props {
   onClearInitialConcept?: () => void
   initialExternalSeed?: { query: string; topicSlug?: string } | null
   onClearInitialExternalSeed?: () => void
+  initialFilters?: { topic?: string; plan?: string } | null
+  onClearInitialFilters?: () => void
+}
+
+// Case-insensitive match on a topic's or plan's name (and description, if any).
+export const matchesTopicQuery = (item: { name?: string; description?: string }, q: string) => {
+  const needle = q.trim().toLowerCase()
+  if (!needle) return true
+  return `${item.name || ''} ${item.description || ''}`.toLowerCase().includes(needle)
 }
 
 export const LibraryView: React.FC<Props> = ({
@@ -39,11 +48,14 @@ export const LibraryView: React.FC<Props> = ({
   onClearInitialConcept,
   initialExternalSeed,
   onClearInitialExternalSeed,
+  initialFilters,
+  onClearInitialFilters,
 }) => {
   const [query, setQuery] = useState('')
   const [mode, setMode] = useState<'hybrid' | 'semantic' | 'keyword'>('hybrid')
   const [sort, setSort] = useState('date_added')
-  const [filters, setFilters] = useState<Record<string, any>>({})
+  // Start with the Topics & Plans filter (if any) so the first search is already the filtered one.
+  const [filters, setFilters] = useState<Record<string, any>>(() => (initialFilters ? { ...initialFilters } : {}))
   const [facets, setFacets] = useState<any>(null)
   const [results, setResults] = useState<{ total: number; items: PaperSummary[]; mode: string }>({
     total: 0,
@@ -62,6 +74,7 @@ export const LibraryView: React.FC<Props> = ({
   // External Split-View state
   const [externalOpen, setExternalOpen] = useState(false)
   const [externalSeedQuery, setExternalSeedQuery] = useState('')
+  const [topicQuery, setTopicQuery] = useState('')
 
   useEffect(() => {
     api.facets().then(setFacets)
@@ -73,6 +86,15 @@ export const LibraryView: React.FC<Props> = ({
       onClearInitialConcept?.()
     }
   }, [initialConcept])
+
+  // Opened from Topics & Plans: show just that topic's (or plan's) papers.
+  useEffect(() => {
+    if (initialFilters) {
+      setQuery('')
+      setFilters({ ...initialFilters })
+      onClearInitialFilters?.()
+    }
+  }, [initialFilters])
 
   useEffect(() => {
     if (initialExternalSeed) {
@@ -213,7 +235,16 @@ export const LibraryView: React.FC<Props> = ({
         {facets?.topics && (
           <div className="space-y-1">
             <div className="font-semibold text-stone-500 uppercase tracking-wider text-[11px]">Research Topics</div>
-            {facets.topics.map((t: any) => (
+            {facets.topics.length + (facets.plans?.length || 0) > 8 && (
+              <input
+                value={topicQuery}
+                onChange={(e) => setTopicQuery(e.target.value)}
+                placeholder="Filter topics & plans…"
+                aria-label="Filter topics and plans"
+                className="w-full border border-stone-200 rounded-md px-2 py-1 bg-white text-stone-700"
+              />
+            )}
+            {facets.topics.filter((t: any) => matchesTopicQuery(t, topicQuery) || filters.topic === t.slug).map((t: any) => (
               <button
                 key={t.slug}
                 onClick={() => setFilter('topic', t.slug)}
@@ -237,7 +268,7 @@ export const LibraryView: React.FC<Props> = ({
             <div className="font-semibold text-stone-500 uppercase tracking-wider text-[11px]">
               Research Plans (Optional)
             </div>
-            {facets.plans.map((p: any) => (
+            {facets.plans.filter((p: any) => matchesTopicQuery(p, topicQuery) || filters.plan === p.slug).map((p: any) => (
               <button
                 key={p.slug}
                 onClick={() => setFilter('plan', p.slug)}
