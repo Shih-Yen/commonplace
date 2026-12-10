@@ -100,10 +100,10 @@ def test_caption_anchored_figure_detector_and_extract_wrapper(tmp_path: Path, mo
     assert pix.width >= 600
     assert pix.height >= 200
 
-    # extract_pdf_figures wrapper produces standard pdfs/images/<slug>/fig1.png
+    # extract_pdf_figures wrapper writes a label-named key figure (pdfs/images/<slug>/key1_figure_1.png)
     slug = f"fig-wrap-{uuid.uuid4().hex[:6]}"
     paths = extract_pdf_figures(pdf_file, slug, max_figs=2)
-    assert paths == [f"pdfs/images/{slug}/fig1.png"]
+    assert paths == [f"pdfs/images/{slug}/key1_figure_1.png"]
 
 
 def test_figures_api_cache_and_invalidation(

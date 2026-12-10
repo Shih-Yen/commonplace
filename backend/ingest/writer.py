@@ -363,6 +363,9 @@ def save_deep_read(conn: sqlite3.Connection, slug: str, data: dict[str, Any]) ->
             body_md = ?,
             pdf_path = COALESCE(NULLIF(?, ''), pdf_path),
             figures_json = CASE WHEN ? != '[]' THEN ? ELSE figures_json END,
+            -- A different figure set from the deep read replaces any recorded key-figure source
+            -- (SET expressions see the old row, so figures_json here is the previous value).
+            key_figures_json = CASE WHEN ? != '[]' AND ? != figures_json THEN '' ELSE key_figures_json END,
             deep_read_status = 'complete',
             deep_read_date = ?,
             deferred_reason = '',
@@ -382,6 +385,8 @@ def save_deep_read(conn: sqlite3.Connection, slug: str, data: dict[str, Any]) ->
             (data.get("confidence_reason") or "").strip(),
             data.get("body_md") or "",
             data.get("pdf_path") or "",
+            json.dumps(data.get("figures") or []),
+            json.dumps(data.get("figures") or []),
             json.dumps(data.get("figures") or []),
             json.dumps(data.get("figures") or []),
             today,

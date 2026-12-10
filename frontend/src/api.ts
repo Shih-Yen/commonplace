@@ -1,3 +1,5 @@
+import type { KeyFigureRef, KeyFiguresState } from './types'
+
 const BASE = ''
 
 async function req<T>(url: string, opts?: RequestInit): Promise<T> {
@@ -66,6 +68,11 @@ export const api = {
     req<any>(`/api/papers/${encodeURIComponent(slug)}/pdfs/${pdfId}/sync-annotations`, { method: 'POST' }),
   paperPdfFigures: (slug: string, pdfId: number, refresh = false) =>
     req<any>(`/api/papers/${encodeURIComponent(slug)}/pdfs/${pdfId}/figures${refresh ? '?refresh=1' : ''}`),
+  setKeyFigures: (slug: string, body: { items?: KeyFigureRef[]; auto?: boolean }) =>
+    req<{ ok: boolean; figures: string[]; key_figures: KeyFiguresState }>(
+      `/api/papers/${encodeURIComponent(slug)}/key-figures`,
+      { method: 'PUT', body: JSON.stringify(body) },
+    ),
   paperPdfReferences: (slug: string, pdfId: number, refresh = false) =>
     req<any>(`/api/papers/${encodeURIComponent(slug)}/pdfs/${pdfId}/references${refresh ? '?refresh=1' : ''}`),
   askStatus: () => req<any>('/api/ask/status'),

@@ -27,7 +27,6 @@ from backend.api.helpers import (
     export_csl_json,
     export_ris,
     extract_pdf_annotations,
-    extract_pdf_figures,
     file_sha256,
     format_bibtex,
     get_ask_provider_status,
@@ -61,6 +60,8 @@ from backend.ingest.provenance import classify_venue_tier
 from backend.ingest.writer import _extract_cited_paper_slugs, save_survey, upsert_papers_batch
 from backend.migrate.import_vault import export_yaml_configs
 from backend.pdf.catalog import list_paper_figures, sync_pdf_figures
+from backend.pdf.key_figures import public_state as key_figures_state
+from backend.pdf.key_figures import refresh_key_figures, set_user_key_figures
 from backend.pdf.page_text import ensure_pdf_page_text, estimate_tokens, find_unverifiable_pages
 from backend.pdf.references import sync_pdf_references
 
@@ -1013,7 +1014,7 @@ def _sync_primary_pdf_to_paper(conn: Any, paper_id: int) -> None:
         )
     else:
         conn.execute(
-            "UPDATE papers SET pdf_path = '', figures_json = '[]', updated_at = datetime('now') WHERE id = ?",
+            "UPDATE papers SET pdf_path = '', figures_json = '[]', key_figures_json = '', updated_at = datetime('now') WHERE id = ?",
             (paper_id,),
         )
 
@@ -1094,19 +1095,15 @@ async def upload_paper_pdf(
             if not skip_figures:
                 conn.execute("DELETE FROM pdf_figures WHERE pdf_id = ?", (replace_pdf_id,))
                 conn.execute("DELETE FROM pdf_references WHERE pdf_id = ?", (replace_pdf_id,))
-                if erow["is_primary"]:
-                    img_dir = IMAGES_DIR / slug
-                    if img_dir.exists():
-                        for old_f in img_dir.glob("*"):
-                            if old_f.is_file():
-                                old_f.unlink(missing_ok=True)
-                    figs = extract_pdf_figures(dest, slug, max_figs=2)
-                    conn.execute(
-                        "UPDATE papers SET figures_json = ?, updated_at = datetime('now') WHERE id = ?",
-                        (json.dumps(figs), pid),
-                    )
             sync_paper_fts(conn, pid)
             conn.commit()
+            if not skip_figures and erow["is_primary"]:
+                # New content: re-detect (shared with the reader's Figures tab) and re-pick
+                # key figures, replacing earlier picks, which described the old file.
+                figs = refresh_key_figures(
+                    conn, paper_id=pid, slug=slug, pdf_id=replace_pdf_id, pdf_path=dest,
+                    refresh_catalog=True, force=True,
+                )["figures"]
             return {
                 "ok": True,
                 "id": replace_pdf_id,
@@ -1175,19 +1172,23 @@ async def upload_paper_pdf(
         figs = []
         new_status = row["deep_read_status"]
         if is_primary:
-            figs = extract_pdf_figures(dest, slug, max_figs=2)
             new_status = "pending" if row["deep_read_status"] in ("deferred", "none") else row["deep_read_status"]
             conn.execute(
                 """
                 UPDATE papers
-                SET pdf_path = ?, figures_json = CASE WHEN ? != '[]' THEN ? ELSE figures_json END,
-                    deferred_reason = '', deep_read_status = ?, updated_at = datetime('now')
+                SET pdf_path = ?, deferred_reason = '', deep_read_status = ?, updated_at = datetime('now')
                 WHERE id = ?
                 """,
-                (rel_path, json.dumps(figs), json.dumps(figs), new_status, pid),
+                (rel_path, new_status, pid),
             )
         sync_paper_fts(conn, pid)
         conn.commit()
+        if is_primary:
+            # Caption-anchored detection, shared with the reader's Figures tab. Keeps key
+            # figures chosen in the reader or hand-curated, and the current set if nothing is found.
+            figs = refresh_key_figures(
+                conn, paper_id=pid, slug=slug, pdf_id=new_id, pdf_path=dest, refresh_catalog=True
+            )["figures"]
         return {
             "ok": True,
             "id": new_id,
@@ -1510,7 +1511,57 @@ def get_paper_pdf_figures(slug: str, pdf_id: int, refresh: bool = False) -> dict
             raise HTTPException(404, "PDF file not found on disk")
         figs = sync_pdf_figures(conn, pdf_id=prow["id"], slug=slug, pdf_path=target, refresh=refresh)
         all_figs = list_paper_figures(conn, paper["id"])
-        return {"pdf_id": prow["id"], "figures": figs, "all_paper_figures": all_figs}
+        return {
+            "pdf_id": prow["id"],
+            "figures": figs,
+            "all_paper_figures": all_figs,
+            "key_figures": key_figures_state(conn, paper["id"], slug),
+        }
+    finally:
+        conn.close()
+
+
+class KeyFigureRef(BaseModel):
+    pdf_id: int
+    page: int
+    label: str
+
+
+class KeyFiguresUpdate(BaseModel):
+    # Either the figures to show on the paper page (in order), or auto=true to re-pick automatically.
+    items: list[KeyFigureRef] = []
+    auto: bool = False
+
+
+@app.put("/api/papers/{slug}/key-figures")
+def put_key_figures(slug: str, body: KeyFiguresUpdate) -> dict[str, Any]:
+    """Choose the paper's key figures from its detected figures, or reset to automatic picks."""
+    conn = get_conn()
+    try:
+        paper = conn.execute("SELECT id FROM papers WHERE slug = ?", (slug,)).fetchone()
+        if not paper:
+            raise HTTPException(404, "Paper not found")
+        pid = paper["id"]
+        if body.auto:
+            prow = conn.execute(
+                "SELECT id FROM paper_pdfs WHERE paper_id = ? ORDER BY is_primary DESC, id ASC LIMIT 1", (pid,)
+            ).fetchone()
+            if not prow:
+                raise HTTPException(400, "This paper has no PDF to pick figures from")
+            _, _, target = _paper_pdf_target(conn, slug, prow["id"])
+            if not target.is_file():
+                raise HTTPException(404, "PDF file not found on disk")
+            figures = refresh_key_figures(
+                conn, paper_id=pid, slug=slug, pdf_id=prow["id"], pdf_path=target, force=True
+            )["figures"]
+        else:
+            try:
+                figures = set_user_key_figures(
+                    conn, paper_id=pid, slug=slug, items=[i.model_dump() for i in body.items]
+                )
+            except ValueError as e:
+                raise HTTPException(400, str(e))
+        return {"ok": True, "figures": figures, "key_figures": key_figures_state(conn, pid, slug)}
     finally:
         conn.close()
 

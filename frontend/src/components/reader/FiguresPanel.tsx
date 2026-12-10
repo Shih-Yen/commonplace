@@ -1,6 +1,6 @@
 import React from 'react'
-import { AlertCircle, Crosshair, Image as ImageIcon, Loader2, Pin, RefreshCw } from 'lucide-react'
-import { PdfFigureItem } from '../../types'
+import { AlertCircle, Crosshair, Image as ImageIcon, Loader2, Pin, RefreshCw, Star } from 'lucide-react'
+import { KeyFiguresState, PdfFigureItem } from '../../types'
 
 interface Props {
   figures: PdfFigureItem[]
@@ -12,6 +12,18 @@ interface Props {
   onOpenFigure: (fig: PdfFigureItem) => void
   onPinFigure: (fig: PdfFigureItem) => void
   onLocateFigure: (fig: PdfFigureItem) => void
+  /** Key figures shown on the paper page; null hides the star controls. */
+  keyFigures?: KeyFiguresState | null
+  keyFiguresBusy?: boolean
+  onToggleKeyFigure?: (fig: PdfFigureItem) => void
+  onResetKeyFigures?: () => void
+}
+
+const KEY_SOURCE_TEXT: Record<string, string> = {
+  auto: 'picked automatically',
+  user: 'chosen by you',
+  curated: 'hand-picked earlier (★ here replaces them)',
+  legacy: 'from an older automatic capture',
 }
 
 export function figureKey(fig: PdfFigureItem): string {
@@ -28,7 +40,16 @@ export const FiguresPanel: React.FC<Props> = ({
   onOpenFigure,
   onPinFigure,
   onLocateFigure,
+  keyFigures,
+  keyFiguresBusy,
+  onToggleKeyFigure,
+  onResetKeyFigures,
 }) => {
+  const keySet = new Set(
+    keyFigures && (keyFigures.source === 'auto' || keyFigures.source === 'user')
+      ? keyFigures.items.map((r) => `${r.pdf_id}:${r.page}:${r.label}`)
+      : [],
+  )
   return (
     <div className="h-full flex flex-col">
       <div className="p-2.5 border-b border-stone-800 flex items-center justify-between gap-2 shrink-0">
@@ -45,6 +66,25 @@ export const FiguresPanel: React.FC<Props> = ({
           Rescan
         </button>
       </div>
+
+      {keyFigures && onToggleKeyFigure && figures.length > 0 && (
+        <div className="px-2.5 py-1.5 border-b border-stone-800 text-[11px] text-stone-400 flex items-center justify-between gap-2 shrink-0">
+          <span className="min-w-0">
+            <Star className="w-3 h-3 inline -mt-0.5 mr-1 text-amber-400" fill="currentColor" />
+            Key figures on the paper page: {KEY_SOURCE_TEXT[keyFigures.source] || 'none yet'}
+          </span>
+          {keyFigures.source !== 'auto' && onResetKeyFigures && (
+            <button
+              onClick={onResetKeyFigures}
+              disabled={keyFiguresBusy}
+              className="shrink-0 text-indigo-300 hover:text-indigo-200 disabled:opacity-40"
+              title="Replace the paper page's key figures with automatic picks from this paper's figures"
+            >
+              {keyFigures.source === 'user' ? 'Reset to automatic' : 'Use automatic picks'}
+            </button>
+          )}
+        </div>
+      )}
 
       {notice && (
         <div className="m-2.5 p-2 rounded-lg bg-amber-950/70 border border-amber-800 text-[11px] text-amber-200 flex items-start gap-2">
@@ -71,6 +111,7 @@ export const FiguresPanel: React.FC<Props> = ({
         {figures.map((fig) => {
           const key = figureKey(fig)
           const isPinned = pinnedKey === key
+          const isKey = keySet.has(key)
           return (
             <div
               key={key}
@@ -98,6 +139,19 @@ export const FiguresPanel: React.FC<Props> = ({
                     {fig.pdf_label && !fig.is_primary ? ` · ${fig.pdf_label}` : ''}
                   </button>
                   <div className="flex items-center gap-1 shrink-0">
+                    {keyFigures && onToggleKeyFigure && (
+                      <button
+                        onClick={() => onToggleKeyFigure(fig)}
+                        disabled={keyFiguresBusy}
+                        aria-pressed={isKey}
+                        className={`p-1 rounded hover:bg-stone-800 disabled:opacity-40 ${
+                          isKey ? 'text-amber-400' : 'text-stone-400 hover:text-stone-100'
+                        }`}
+                        title={isKey ? 'Remove from the paper page\'s key figures' : 'Show as a key figure on the paper page'}
+                      >
+                        <Star className="w-3 h-3" fill={isKey ? 'currentColor' : 'none'} />
+                      </button>
+                    )}
                     <button
                       onClick={() => onLocateFigure(fig)}
                       className="p-1 rounded hover:bg-stone-800 text-stone-400 hover:text-stone-100"

@@ -464,6 +464,9 @@ def init_db(db_path: Path | str | None = None) -> sqlite3.Connection:
         ("senior_author", "TEXT DEFAULT ''"),
         ("senior_author_role", "TEXT DEFAULT ''"),
         ("affiliation", "TEXT DEFAULT ''"),
+        # Where papers.figures_json came from: '' legacy, else {"source": "auto"|"user", "items": [...]}
+        # (backend/pdf/key_figures.py).
+        ("key_figures_json", "TEXT DEFAULT ''"),
     ]:
         if col not in pcols:
             conn.execute(f"ALTER TABLE papers ADD COLUMN {col} {ddl}")

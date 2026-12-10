@@ -22,7 +22,7 @@ import {
 } from 'lucide-react'
 import { api } from '../../api'
 import { formatAnnotationsBlock, formatQuote, formatSelectionBlock } from '../../lib/annotations'
-import { PaperPdfAttachment, PdfFigureItem, PdfReferenceItem } from '../../types'
+import { KeyFigureRef, KeyFiguresState, PaperPdfAttachment, PdfFigureItem, PdfReferenceItem } from '../../types'
 import { AskFocusContext, AskPanel } from './AskPanel'
 import { CitationCard } from './CitationCard'
 import { figureKey, FiguresPanel } from './FiguresPanel'
@@ -179,6 +179,8 @@ export const ReaderShell: React.FC<ReaderProps> = ({
   const [allPaperFigures, setAllPaperFigures] = useState<PdfFigureItem[]>([])
   const [figuresLoading, setFiguresLoading] = useState(false)
   const [figureNotice, setFigureNotice] = useState<string | null>(null)
+  const [keyFigures, setKeyFigures] = useState<KeyFiguresState | null>(null)
+  const [keyFiguresBusy, setKeyFiguresBusy] = useState(false)
   const [openFigure, setOpenFigure] = useState<PdfFigureItem | null>(null)
   const [pinnedFigKey, setPinnedFigKey] = useState<string | null>(() => lsGet(`rf-pinned-figure:${view.pdfId}`))
   const [references, setReferences] = useState<PdfReferenceItem[]>([])
@@ -296,6 +298,7 @@ export const ReaderShell: React.FC<ReaderProps> = ({
         const allFigs: PdfFigureItem[] = res.all_paper_figures || figs
         setPdfFigures(figs)
         setAllPaperFigures(allFigs)
+        setKeyFigures(res.key_figures || null)
         send({ type: 'RF_SET_CATALOG', figureLabels: allFigs.map((f) => f.label) })
         const savedPin = lsGet(`rf-pinned-figure:${activePdf.id}`)
         if (savedPin && !allFigs.some((f) => figureKey(f) === savedPin)) {
@@ -310,6 +313,41 @@ export const ReaderShell: React.FC<ReaderProps> = ({
     },
     [paperSlug, activePdf?.id, send],
   )
+
+  // Key figures shown on the paper page: star figures here to choose them (stored server-side).
+  const saveKeyFigures = async (body: { items?: KeyFigureRef[]; auto?: boolean }) => {
+    setKeyFiguresBusy(true)
+    try {
+      const res = await api.setKeyFigures(paperSlug, body)
+      setKeyFigures(res.key_figures)
+      onSaved()
+    } catch (e) {
+      setFigureNotice(`Could not update key figures: ${e instanceof Error ? e.message : String(e)}`)
+    } finally {
+      setKeyFiguresBusy(false)
+    }
+  }
+
+  const toggleKeyFigure = (fig: PdfFigureItem) => {
+    if (!keyFigures || keyFiguresBusy) return
+    const refKey = (r: KeyFigureRef) => `${r.pdf_id}:${r.page}:${r.label}`
+    const current = keyFigures.source === 'auto' || keyFigures.source === 'user' ? keyFigures.items : []
+    const isKey = current.some((r) => refKey(r) === figureKey(fig))
+    if (!isKey && keyFigures.source === 'curated') {
+      if (!confirm("This paper's key figures were hand-picked (for example in a deep read). Replace them with your choice here?")) return
+    }
+    const next = isKey
+      ? current.filter((r) => refKey(r) !== figureKey(fig))
+      : [...current, { pdf_id: fig.pdf_id, page: fig.page, label: fig.label }]
+    if (next.length > keyFigures.max) {
+      setFigureNotice(`Up to ${keyFigures.max} key figures: unstar one first.`)
+      return
+    }
+    // Keep the catalog's order (primary PDF first, then page) on the paper page.
+    const order = new Map(catalogList.map((f, i) => [figureKey(f), i]))
+    next.sort((a, b) => (order.get(refKey(a)) ?? 1e9) - (order.get(refKey(b)) ?? 1e9))
+    saveKeyFigures({ items: next })
+  }
 
   const loadReferences = useCallback(
     async (refresh = false) => {
@@ -894,6 +932,10 @@ export const ReaderShell: React.FC<ReaderProps> = ({
                     onOpenFigure={setOpenFigure}
                     onPinFigure={togglePinFigure}
                     onLocateFigure={locateFigure}
+                    keyFigures={keyFigures}
+                    keyFiguresBusy={keyFiguresBusy}
+                    onToggleKeyFigure={toggleKeyFigure}
+                    onResetKeyFigures={() => saveKeyFigures({ auto: true })}
                   />
                 )}
                 {panelTab === 'refs' && (

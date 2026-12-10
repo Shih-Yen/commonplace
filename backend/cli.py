@@ -456,10 +456,16 @@ def cmd_lab_pivots(args: argparse.Namespace) -> None:
 
 
 def cmd_refigure(args: argparse.Namespace) -> None:
-    """Re-run caption-anchored figure detection on existing library PDFs."""
-    from backend.api.helpers import extract_pdf_figures
+    """Re-run caption-anchored figure detection on library PDFs and re-pick automatic key figures.
+
+    Key figures chosen in the reader are always kept; hand-curated sets (for example from
+    deep-read sessions) are kept unless --include-curated. --dry-run only reports.
+    """
+    from collections import Counter
+
     from backend.config import ROOT_DIR
     from backend.pdf.catalog import sync_pdf_figures
+    from backend.pdf.key_figures import refresh_key_figures
 
     conn = init_db()
     try:
@@ -473,7 +479,8 @@ def cmd_refigure(args: argparse.Namespace) -> None:
             print("Pass --slug <slug> or --all", file=sys.stderr)
             sys.exit(2)
 
-        updated = 0
+        processed = 0
+        key_figures: Counter[str] = Counter()
         for p in papers:
             prows = conn.execute(
                 "SELECT id, file_path, is_primary FROM paper_pdfs WHERE paper_id = ? ORDER BY is_primary DESC, id ASC",
@@ -482,20 +489,22 @@ def cmd_refigure(args: argparse.Namespace) -> None:
             for pr in prows:
                 fpath = ROOT_DIR / pr["file_path"]
                 if not fpath.is_file():
+                    key_figures["missing_pdf"] += 1
                     continue
-                sync_pdf_figures(conn, pdf_id=pr["id"], slug=p["slug"], pdf_path=fpath, refresh=True)
+                status = ""
                 if pr["is_primary"]:
-                    figs = extract_pdf_figures(fpath, p["slug"], max_figs=2)
-                    conn.execute(
-                        "UPDATE papers SET figures_json = ?, updated_at = datetime('now') WHERE id = ?",
-                        (json.dumps(figs), p["id"]),
-                    )
-                    conn.commit()
-                updated += 1
-        print(json.dumps({"ok": True, "pdfs_processed": updated}))
+                    status = refresh_key_figures(
+                        conn, paper_id=p["id"], slug=p["slug"], pdf_id=pr["id"], pdf_path=fpath,
+                        refresh_catalog=True, include_curated=args.include_curated, dry_run=args.dry_run,
+                    )["status"]
+                    key_figures[status] += 1
+                # Key figures that were kept (or a non-primary PDF) still get a fresh catalog for the reader.
+                if not args.dry_run and status not in ("updated", "cleared", "none"):
+                    sync_pdf_figures(conn, pdf_id=pr["id"], slug=p["slug"], pdf_path=fpath, refresh=True)
+                processed += 1
+        print(json.dumps({"ok": True, "dry_run": bool(args.dry_run), "pdfs_processed": processed, "key_figures": dict(key_figures)}))
     finally:
         conn.close()
-
 
 def main() -> None:
     ap = argparse.ArgumentParser(prog="rf", description="Commonplace CLI")
@@ -626,6 +635,11 @@ def main() -> None:
     rfg = sub.add_parser("refigure", help="Re-run caption-anchored figure detection on existing library PDFs")
     rfg.add_argument("--slug", default="", help="Target a single paper slug")
     rfg.add_argument("--all", action="store_true", help="Re-analyze all library PDFs")
+    rfg.add_argument("--dry-run", action="store_true", help="Only report which papers' key figures would change")
+    rfg.add_argument(
+        "--include-curated", action="store_true",
+        help="Also replace hand-curated key-figure sets (never ones chosen in the reader)",
+    )
     rfg.set_defaults(func=cmd_refigure)
 
     args = ap.parse_args()
