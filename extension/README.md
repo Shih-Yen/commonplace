@@ -33,3 +33,10 @@ Safari packages WebExtensions into a small local Mac app wrapper via Xcode's sta
 ./scripts/build-safari-extension.sh
 ```
 Then build/run once in Xcode and enable **Commonplace PDF Catcher** under *Safari → Settings → Extensions* (note: Safari relies on inline PDF tab capture and the 1-click toolbar button; download cancellation is Chromium-specific).
+
+---
+
+## Server Setting (Test Instances)
+The popup's **Server** field (bottom of the toolbar popup) sets which local Commonplace server the extension talks to. It defaults to `http://127.0.0.1:8765` and only accepts loopback addresses (`http://127.0.0.1:<port>` or `http://localhost:<port>`), so captured PDFs can never be sent off your machine. To try changes against the isolated test server from `scripts/test-server.sh`, load the extension in a separate browser profile and set Server to `http://127.0.0.1:8766`.
+
+The local server only accepts writes from its own page, a local Vite dev server or a browser-extension origin; other websites get `403`.

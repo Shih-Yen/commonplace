@@ -22,3 +22,7 @@ config/sources.yaml
 frontend/node_modules/
 frontend/dist/
 frontend/public/pdfjs/
+
+# Test artifacts (scripts/test-server.sh, pytest)
+data/cloud-backup-test/
+.pytest_cache/

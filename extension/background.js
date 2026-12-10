@@ -4,6 +4,10 @@
  */
 const ext = globalThis.browser || globalThis.chrome;
 const DEFAULT_API_BASE = 'http://127.0.0.1:8765';
+// The Commonplace server must be loopback-only: PDF bytes fetched with the user's
+// publisher session are never sent anywhere else, whatever is stored in rfApiBase.
+const API_BASE_RE = /^http:\/\/(127\.0\.0\.1|localhost):\d{1,5}$/;
+const LOOPBACK_URL_RE = /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?\//i;
 const ARM_TTL_MS = 10 * 60 * 1000; // 10 minutes
 const RECENT_URLS = new Map(); // url -> timestamp (prevent duplicate uploads within 30s)
 
@@ -11,13 +15,24 @@ function getStorage() {
   return ext.storage.session || ext.storage.local;
 }
 
+function normalizeApiBase(value) {
+  const v = typeof value === 'string' ? value.trim().replace(/\/+$/, '') : '';
+  return API_BASE_RE.test(v) ? v : DEFAULT_API_BASE;
+}
+
 async function getApiBase() {
   try {
     const res = await ext.storage.local.get('rfApiBase');
-    return (res && res.rfApiBase) || DEFAULT_API_BASE;
+    return normalizeApiBase(res && res.rfApiBase);
   } catch {
     return DEFAULT_API_BASE;
   }
+}
+
+// Tab URL patterns for the configured Commonplace server (both loopback spellings).
+function commonplaceTabPatterns(base) {
+  const port = new URL(base).port;
+  return [`http://127.0.0.1:${port}/*`, `http://localhost:${port}/*`];
 }
 
 async function getArmState() {
@@ -75,9 +90,7 @@ async function flashSuccessBadge() {
 
 async function notifyRfTabs(payload) {
   try {
-    const tabs = await ext.tabs.query({
-      url: ['http://127.0.0.1:8765/*', 'http://localhost:8765/*'],
-    });
+    const tabs = await ext.tabs.query({ url: commonplaceTabPatterns(await getApiBase()) });
     for (const t of tabs) {
       if (t.id) {
         ext.tabs.sendMessage(t.id, payload).catch(() => {});
@@ -88,7 +101,7 @@ async function notifyRfTabs(payload) {
 
 function isLikelyPdfUrl(url) {
   if (!url || !/^https?:\/\//i.test(url)) return false;
-  if (/^https?:\/\/(127\.0\.0\.1|localhost):8765\//i.test(url)) return false;
+  if (LOOPBACK_URL_RE.test(url)) return false; // never re-capture from a local Commonplace server
   return (
     /\.pdf(\?|#|$)/i.test(url) ||
     /\/pdf\/[^/?#]+/i.test(url) ||
@@ -310,7 +323,7 @@ if (ext.downloads && ext.downloads.onCreated) {
     if (!arm) return;
 
     const url = item.finalUrl || item.url || '';
-    if (!url || /^https?:\/\/(127\.0\.0\.1|localhost):8765\//i.test(url)) return;
+    if (!url || LOOPBACK_URL_RE.test(url)) return;
     if (/^blob:/i.test(url)) return; // blob downloads are tab-scoped; let normal download complete
 
     const looksPdf =
