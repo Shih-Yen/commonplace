@@ -121,6 +121,7 @@ def _offline_stubs() -> Iterator[None]:
     import backend.ingest.sources as sources
 
     original = sources.lookup_metadata
+    _no_network_lookup.__wrapped__ = original  # type: ignore[attr-defined]
     patched = []
     for mod in list(sys.modules.values()):
         if mod is not None and getattr(mod, "lookup_metadata", None) is original:

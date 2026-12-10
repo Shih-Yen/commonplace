@@ -59,7 +59,7 @@ Accepts either a JSON **array** of paper objects or a single paper object. Dedup
 - **`topics`:** List of active topic slugs from `config/topics.yaml` (first slug is marked `is_primary = 1`).
 - **`plans`:** Optional list of active plan slugs from `config/plans.yaml` — populate *only* when a paper genuinely affects a plan.
 - **`concepts`:** List of strings or `{ "name", "note", "overview" }` dicts; passed through the embedding-gated concept resolver (`CONCEPT_AUTO_REUSE_THRESHOLD = 0.85`) to prevent synonym duplication.
-- **`source_channel`:** `"feed"` | `"scholar-alert"` | `"linkedin-email"` | `"notion"` | `"inbox"` | `"linkedin"` | `"external-search"`.
+- **`source_channel`:** `"feed"` | `"scholar-alert"` | `"linkedin-email"` | `"notion"` | `"inbox"` | `"linkedin"` | `"external-search"` | `"browser-import"`.
 - **`queue_deep_read`:** Boolean shorthand for `deep_read_status: "pending"`.
 
 ---
@@ -253,3 +253,13 @@ Each candidate in `shortlist[]` includes deterministic provenance fields pre-com
 - `author_provenance` (`max_h_index`, `max_works_count`, `institutions`, `institution_count`, `senior_author`)
 - `code_check` (when a GitHub URL is present: `repo`, `has_code`, `potemkin_warning`, `code_files_sample`, `stars`)
 - `topic_scores` & `combined_score` (cosine similarity against active `topics` + starred taste boost − downvote penalty)
+
+---
+
+## 6. Local Extension API (`/api/ext/v1`)
+
+Used optionally by `extension/` to resolve the active browser tab against the library and import directly:
+
+- `POST /api/ext/v1/resolve` — normalizes page/URL identifiers (`doi`, `arxiv_id`, `pmid`, `pmcid`, `biorxiv_id`), checks exact library matches (`exists`) and semantic/title near-duplicates (`possible_duplicate`), resolves metadata via OpenAlex/arXiv, scores confidence, and suggests active topics (`new` | `unresolved`).
+- `POST /api/ext/v1/resolve-pdf` — multipart fallback (`file` + `page` JSON) for raw PDF tabs lacking URL identifiers; extracts Page-1 identifiers/title via `backend/ingest/pdf_identify.py` and runs the same resolve pipeline.
+- `POST /api/ext/v1/import` — enforces `request_id` idempotency (`ext_import_requests`), never overwrites already-existing library entries (`status: "existing"`), writes new entries via `upsert_papers_batch` with `source_channel = "browser-import"` (`is_read = 0`), and returns the upload path for optional PDF attachment (`POST /api/papers/{slug}/pdf` with sanitized `source_url`).

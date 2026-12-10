@@ -122,6 +122,27 @@ def test_ingest_and_pdf_flows_never_mark_read(
     assert client.get(f"/api/papers/{slug}").status_code == 200
     assert client.get("/api/papers", params={"q": "Invariant highlight", "mode": "keyword"}).status_code == 200
 
+    # Browser-extension direct import must also leave is_read at 0.
+    ext_imp = client.post(
+        "/api/ext/v1/import",
+        json={
+            "request_id": "inv-ext-import-0001",
+            "metadata": {
+                "title": "Invariant browser import paper",
+                "authors": "Grace Hopper, Ada Lovelace",
+                "venue": "Nature",
+                "pub_date": "2026-06-01",
+                "doi": "10.5555/inv.ext.0001",
+            },
+            "topic_slugs": [],
+            "queue_deep_read": False,
+            "source_url": "https://www.nature.com/articles/inv0001?token=secret",
+        },
+    )
+    assert ext_imp.status_code == 200, ext_imp.text
+    assert ext_imp.json()["status"] == "created"
+    assert _is_read(db, ext_imp.json()["slug"]) == 0
+
     # Re-ingesting the same paper (dedup/update path) must not flip it either.
     make_paper(slug=slug, title=paper["title"], doi=paper["doi"])
     assert _is_read(db, slug) == 0

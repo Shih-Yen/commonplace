@@ -340,6 +340,14 @@ CREATE TABLE IF NOT EXISTS runs (
 );
 CREATE INDEX IF NOT EXISTS idx_runs_started ON runs(started_at DESC);
 
+CREATE TABLE IF NOT EXISTS ext_import_requests (
+    request_id TEXT PRIMARY KEY,
+    paper_id INTEGER,
+    slug TEXT DEFAULT '',
+    status TEXT DEFAULT '',
+    created_at TEXT DEFAULT (datetime('now'))
+);
+
 CREATE TABLE IF NOT EXISTS embeddings (
     entity_type TEXT NOT NULL,
     entity_id INTEGER NOT NULL,
@@ -459,6 +467,7 @@ def init_db(db_path: Path | str | None = None) -> sqlite3.Connection:
         ("last_page", "INTEGER DEFAULT 0"),
         ("last_position_json", "TEXT DEFAULT ''"),
         ("last_opened_at", "TEXT DEFAULT ''"),
+        ("source_url", "TEXT DEFAULT ''"),
     ]:
         if col not in ppcols:
             conn.execute(f"ALTER TABLE paper_pdfs ADD COLUMN {col} {ddl}")

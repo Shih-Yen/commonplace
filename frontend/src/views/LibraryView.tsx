@@ -19,6 +19,7 @@ import { MarkdownView } from '../components/MarkdownView'
 import { ExternalSearchPane } from '../components/ExternalSearchPane'
 import { ConfidenceBadge, SourceTypeBadge } from '../components/ConfidenceBadge'
 import { ExportCitationsMenu } from '../components/ExportCitationsMenu'
+import { useExtensionBridge } from '../hooks/useExtensionBridge'
 
 interface Props {
   onOpenPaper: (slug: string) => void
@@ -102,6 +103,13 @@ export const LibraryView: React.FC<Props> = ({
       setLoading(false)
     }
   }
+
+  useExtensionBridge({
+    onImportDone: () => {
+      runSearch(offset)
+      onStatsChange()
+    },
+  })
 
   useEffect(() => {
     const t = setTimeout(() => runSearch(0), query ? 260 : 0)
