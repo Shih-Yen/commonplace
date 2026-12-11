@@ -414,6 +414,12 @@ CREATE TABLE IF NOT EXISTS metadata_suggestions (
 );
 CREATE INDEX IF NOT EXISTS idx_metadata_suggestions_status ON metadata_suggestions(status, paper_id);
 
+-- One-off app state (e.g. whether the default collections were seeded, so a default you delete stays deleted).
+CREATE TABLE IF NOT EXISTS app_meta (
+    key TEXT PRIMARY KEY,
+    value TEXT DEFAULT ''
+);
+
 -- FTS5 virtual tables (standalone; synchronized via Python helpers)
 CREATE VIRTUAL TABLE IF NOT EXISTS papers_fts USING fts5(
     paper_id UNINDEXED,
@@ -554,16 +560,21 @@ def init_db(db_path: Path | str | None = None) -> sqlite3.Connection:
     ]:
         if col not in scols:
             conn.execute(f"ALTER TABLE surveys ADD COLUMN {col} {ddl}")
-    # Seed default workflow collections
-    defaults = [
-        ("cite-in-grant", "Cite in Grant", "Papers flagged for grant proposals", "#f59e0b"),
-        ("baseline", "Baselines & Benchmarks", "Key baselines and benchmark studies", "#3b82f6"),
-        ("must-read", "Must Read", "High-priority reading list", "#ef4444"),
-    ]
-    conn.executemany(
-        "INSERT OR IGNORE INTO collections (slug, name, description, color) VALUES (?, ?, ?, ?)",
-        defaults,
-    )
+    # Seed the default workflow collections once per library. They are ordinary collections after
+    # that: rename, recolor or delete them in Search & Library, and a deleted one stays deleted.
+    if not conn.execute("SELECT 1 FROM app_meta WHERE key = 'default_collections_seeded'").fetchone():
+        defaults = [
+            ("cite-in-grant", "Cite in Grant", "Papers flagged for grant proposals", "#f59e0b"),
+            ("baseline", "Baselines & Benchmarks", "Key baselines and benchmark studies", "#3b82f6"),
+            ("must-read", "Must Read", "High-priority reading list", "#ef4444"),
+        ]
+        conn.executemany(
+            "INSERT OR IGNORE INTO collections (slug, name, description, color) VALUES (?, ?, ?, ?)",
+            defaults,
+        )
+        conn.execute(
+            "INSERT OR REPLACE INTO app_meta (key, value) VALUES ('default_collections_seeded', datetime('now'))"
+        )
     # Seed paper_pdfs from existing papers.pdf_path (idempotent)
     conn.execute(
         """

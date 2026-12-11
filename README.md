@@ -18,7 +18,7 @@ Designed for researchers who want high-signal daily literature briefings, full-t
 
 > 📖 **See all screens & workflows:** Browse the illustrated tab-by-tab **[User Guide (`docs/USER_GUIDE.md`)](docs/USER_GUIDE.md)** (Library, In-App PDF Reader, Key Labs, Cross-Topic Concept Bridges & Local Graph, Living Surveys, and OpenAlex Journal Settings).
 >
-> 🆕 **New in v1.1–1.2:** a new in-app PDF reader (figures, references, *Ask this paper*), accurate Key Figures and one-click import from any browser tab (v1.1); imported papers get the same AI deep read as Quick Inbox saves, clickable topics, archive and delete, stale-gem and retraction checks, and metadata repair (v1.2). See the **[Changelog](CHANGELOG.md)**.
+> 🆕 **New in v1.1–1.2:** a new in-app PDF reader (figures, references, *Ask this paper*), accurate Key Figures and one-click import from any browser tab (v1.1); imported papers get the same AI deep read as Quick Inbox saves, clickable topics, custom collections, archive and delete, stale-gem and retraction checks, and metadata repair (v1.2). See the **[Changelog](CHANGELOG.md)**.
 
 ---
 

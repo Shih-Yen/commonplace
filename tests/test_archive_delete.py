@@ -69,6 +69,8 @@ def test_archive_and_delete_topic(client: Any, db: Any, make_paper: Callable[...
     slug = f"archive-topic-{tok}"
     r = client.post("/api/topics", json={"name": f"Archive Topic {tok}", "slug": slug, "description": "x"})
     assert r.status_code == 200, r.text
+    # A second topic with the same slug is a clean 409 (main.py once lacked `import sqlite3` here).
+    assert client.post("/api/topics", json={"name": f"Archive Topic {tok}", "slug": slug}).status_code == 409
     paper = make_paper(title=f"Topic Paper {tok}", topics=[slug])
     tid = db.execute("SELECT id FROM topics WHERE slug = ?", (slug,)).fetchone()[0]
     db.execute("INSERT OR IGNORE INTO paper_topics (paper_id, topic_id) VALUES (?, ?)", (paper["id"], tid))

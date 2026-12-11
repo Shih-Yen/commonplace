@@ -319,6 +319,13 @@ All local-only; none of these sets `is_read`.
 - `GET /api/reading/unfinished?limit=8` — `{"deep_read_unread", "starred_unread", "retracted": {"count", "items"}, "retraction_check": {"in_scope", "checked", "last_checked"}}`.
 - `POST /api/reading/check-retractions` — `{"scope": "key" | "all", "limit": 400}`. `key` = starred, plan-linked or collected papers with a DOI. Looks them up in OpenAlex in batches of 40, never-checked first; returns `checked`, `not_found`, `failed_batches`, `retracted`, `newly_retracted`.
 
+**Collections**
+- `GET /api/collections` — every collection with `paper_count`.
+- `POST /api/collections` — `{"name", "color"?: "#rrggbb", "description"?}`. The slug comes from the name (`collection` for a name with no Latin letters; `-2`, `-3` … on a clash). `409` for a name already in use (case-insensitive), `400` for an empty name or a bad color.
+- `PATCH /api/collections/{slug}` — `{"name"?, "color"?, "description"?}`. The slug never changes, so filters (`?collection=<slug>`) and exports keep working after a rename.
+- `DELETE /api/collections/{slug}?confirm=<slug>` — returns `{"papers_unlinked": n}`; the papers stay in the library.
+- The three defaults (`cite-in-grant`, `baseline`, `must-read`) are added once per library (`app_meta.default_collections_seeded`), so a renamed or deleted default stays that way.
+
 **Metadata repair**
 - `POST /api/metadata-suggestions/scan` — `{"limit": 10, "slug"?: "..."}`: checks unchecked papers (no identifier first, then missing authors or venue) and stores suggestions. Changes no paper.
 - `GET /api/metadata-suggestions?status=pending` — `{"items": [...], "pending", "papers_total", "papers_checked"}`.
@@ -332,4 +339,5 @@ All local-only; none of these sets `is_read`.
 | `papers.starred_at` | When the paper was starred (`''` for older stars) |
 | `papers.retraction_status`, `retraction_checked_at` | `''` unchecked or not in OpenAlex, `ok`, `retracted`; time of the last lookup |
 | `papers.metadata_checked_at` | Last metadata-repair lookup |
+| `app_meta (key)` | One-off app state: `default_collections_seeded` |
 | `metadata_suggestions (paper_id, field, proposed_value)` | `current_value`, `source` (Crossref / arXiv / DBLP), `basis` (`doi`, `arxiv`, `arxiv-published-doi`, `title`), `similarity`, `note`, `status` (`pending` / `applied` / `dismissed`) |

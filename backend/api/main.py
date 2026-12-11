@@ -7,6 +7,7 @@ import mimetypes
 import os
 import re
 import shutil
+import sqlite3
 import time
 from pathlib import Path
 from typing import Any
@@ -194,6 +195,37 @@ class CollectionCreate(BaseModel):
     name: str
     description: str = ""
     color: str = "#10b981"
+
+
+class CollectionUpdate(BaseModel):
+    name: str | None = None
+    description: str | None = None
+    color: str | None = None
+
+
+_COLLECTION_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
+
+
+def _clean_collection_name(name: str) -> str:
+    cleaned = " ".join((name or "").split())
+    if not cleaned:
+        raise HTTPException(400, "A collection needs a name.")
+    if len(cleaned) > 80:
+        raise HTTPException(400, "Collection names are limited to 80 characters.")
+    return cleaned
+
+
+def _check_collection_color(color: str) -> str:
+    if not _COLLECTION_COLOR_RE.match(color or ""):
+        raise HTTPException(400, "Color must look like #3b82f6.")
+    return color.lower()
+
+
+def _collection_name_taken(conn: sqlite3.Connection, name: str, except_id: int | None = None) -> bool:
+    row = conn.execute(
+        "SELECT id FROM collections WHERE lower(name) = lower(?) AND id IS NOT ?", (name, except_id)
+    ).fetchone()
+    return row is not None
 
 
 class SourceCreate(BaseModel):
@@ -2940,17 +2972,72 @@ def list_collections() -> list[dict[str, Any]]:
 
 @app.post("/api/collections")
 def create_collection(body: CollectionCreate) -> dict[str, Any]:
+    name = _clean_collection_name(body.name)
+    color = _check_collection_color(body.color)
     conn = get_conn()
     try:
-        slug = body.slug or _slugify(body.name)
+        if _collection_name_taken(conn, name):
+            raise HTTPException(409, f"There is already a collection called \"{name}\".")
+        # The slug is the collection's permanent id (filters and exports use it); renaming keeps it.
+        base = _slugify(body.slug or name) or "collection"
+        slug, n = base, 2
+        while conn.execute("SELECT 1 FROM collections WHERE slug = ?", (slug,)).fetchone():
+            slug, n = f"{base}-{n}", n + 1
         conn.execute(
             "INSERT INTO collections (slug, name, description, color) VALUES (?, ?, ?, ?)",
-            (slug, body.name, body.description, body.color),
+            (slug, name, (body.description or "").strip(), color),
         )
         conn.commit()
-        return {"ok": True, "slug": slug}
-    except sqlite3.IntegrityError:
-        raise HTTPException(409, "Collection already exists")
+        return {"ok": True, "slug": slug, "name": name, "color": color}
+    finally:
+        conn.close()
+
+
+@app.patch("/api/collections/{slug}")
+def update_collection(slug: str, body: CollectionUpdate) -> dict[str, Any]:
+    conn = get_conn()
+    try:
+        row = conn.execute("SELECT id FROM collections WHERE slug = ?", (slug,)).fetchone()
+        if not row:
+            raise HTTPException(404, "Collection not found")
+        sets: list[str] = []
+        vals: list[Any] = []
+        if body.name is not None:
+            name = _clean_collection_name(body.name)
+            if _collection_name_taken(conn, name, except_id=row[0]):
+                raise HTTPException(409, f"There is already a collection called \"{name}\".")
+            sets.append("name = ?")
+            vals.append(name)
+        if body.color is not None:
+            sets.append("color = ?")
+            vals.append(_check_collection_color(body.color))
+        if body.description is not None:
+            sets.append("description = ?")
+            vals.append(body.description.strip())
+        if sets:
+            conn.execute(f"UPDATE collections SET {', '.join(sets)} WHERE id = ?", (*vals, row[0]))
+            conn.commit()
+        out = conn.execute("SELECT slug, name, description, color FROM collections WHERE id = ?", (row[0],)).fetchone()
+        return {"ok": True, **dict(out)}
+    finally:
+        conn.close()
+
+
+@app.delete("/api/collections/{slug}")
+def delete_collection(slug: str, confirm: str = "") -> dict[str, Any]:
+    """Delete a collection. Its papers stay in the library; they only leave this collection."""
+    if confirm != slug:
+        raise HTTPException(400, "Pass ?confirm=<slug> to delete this collection.")
+    conn = get_conn()
+    try:
+        row = conn.execute("SELECT id FROM collections WHERE slug = ?", (slug,)).fetchone()
+        if not row:
+            raise HTTPException(404, "Collection not found")
+        n = conn.execute("SELECT COUNT(*) FROM paper_collections WHERE collection_id = ?", (row[0],)).fetchone()[0]
+        conn.execute("DELETE FROM paper_collections WHERE collection_id = ?", (row[0],))
+        conn.execute("DELETE FROM collections WHERE id = ?", (row[0],))
+        conn.commit()
+        return {"ok": True, "papers_unlinked": n}
     finally:
         conn.close()
 

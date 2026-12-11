@@ -28,6 +28,7 @@ import { MarkdownView } from './MarkdownView'
 import { ConfidenceBadge, SourceTypeBadge } from './ConfidenceBadge'
 import { PdfReaderModal } from './PdfReaderModal'
 import { appendToNotes, formatAnnotationsBlock } from '../lib/annotations'
+import { apiErrorText, nextCollectionColor } from './CollectionManager'
 import { ExportCitationsMenu } from './ExportCitationsMenu'
 import { resolvePaperSourceUrl, useExtensionBridge } from '../hooks/useExtensionBridge'
 
@@ -55,6 +56,9 @@ export const PaperModal: React.FC<Props> = ({ slug, onClose, onOpenPaper, onOpen
   const [expandedAnnPdfId, setExpandedAnnPdfId] = useState<number | null>(null)
   const [readerPdfId, setReaderPdfId] = useState<number | null>(null)
   const [allCollections, setAllCollections] = useState<{ slug: string; name: string; color: string }[]>([])
+  // "+ New" collection from the paper page: null = closed, otherwise the name being typed.
+  const [newCollection, setNewCollection] = useState<string | null>(null)
+  const [newCollectionError, setNewCollectionError] = useState<string | null>(null)
   const [allTopics, setAllTopics] = useState<{ slug: string; name: string; color?: string; is_active: boolean }[]>([])
   const [showPinPicker, setShowPinPicker] = useState(false)
   const [pinSelectedTopics, setPinSelectedTopics] = useState<Set<string>>(new Set())
@@ -71,6 +75,8 @@ export const PaperModal: React.FC<Props> = ({ slug, onClose, onOpenPaper, onOpen
     setLoading(true)
     setShowPinPicker(false)
     setPinNotice(null)
+    setNewCollection(null)
+    setNewCollectionError(null)
     setEditingConf(false)
     Promise.all([api.paper(slug), api.collections(), api.topics()])
       .then(([p, cols, tops]) => {
@@ -263,6 +269,23 @@ export const PaperModal: React.FC<Props> = ({ slug, onClose, onOpenPaper, onOpen
     if (current.has(colSlug)) current.delete(colSlug)
     else current.add(colSlug)
     await patch({ collection_slugs: Array.from(current) })
+  }
+
+  // Create a collection and put this paper in it.
+  const createCollectionWithPaper = async () => {
+    if (!paper || !newCollection?.trim()) return
+    setNewCollectionError(null)
+    try {
+      const created = await api.createCollection({
+        name: newCollection.trim(),
+        color: nextCollectionColor(allCollections),
+      })
+      setAllCollections(await api.collections())
+      await patch({ collection_slugs: [...paper.collections.map((c) => c.slug), created.slug] })
+      setNewCollection(null)
+    } catch (e) {
+      setNewCollectionError(apiErrorText(e))
+    }
   }
 
   const copyBibtex = () => {
@@ -909,6 +932,49 @@ export const PaperModal: React.FC<Props> = ({ slug, onClose, onOpenPaper, onOpen
                     </button>
                   )
                 })}
+                {newCollection === null ? (
+                  <button
+                    onClick={() => {
+                      setNewCollection('')
+                      setNewCollectionError(null)
+                    }}
+                    title="Create a collection and add this paper to it"
+                    className="text-xs px-2 py-0.5 rounded border border-dashed border-stone-300 text-stone-400 hover:text-stone-700 hover:border-stone-400"
+                  >
+                    + New…
+                  </button>
+                ) : (
+                  <span className="flex items-center gap-1">
+                    <input
+                      autoFocus
+                      value={newCollection}
+                      onChange={(e) => setNewCollection(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') createCollectionWithPaper()
+                        if (e.key === 'Escape') setNewCollection(null)
+                      }}
+                      placeholder="Collection name"
+                      aria-label="New collection name"
+                      maxLength={80}
+                      className="text-xs w-36 px-2 py-0.5 rounded border border-stone-300 bg-white"
+                    />
+                    <button
+                      onClick={createCollectionWithPaper}
+                      disabled={!newCollection.trim()}
+                      className="text-xs px-2 py-0.5 rounded bg-stone-800 text-white disabled:opacity-40"
+                    >
+                      Add
+                    </button>
+                    <button
+                      onClick={() => setNewCollection(null)}
+                      aria-label="Cancel new collection"
+                      className="text-xs px-1 text-stone-400 hover:text-stone-700"
+                    >
+                      ✕
+                    </button>
+                  </span>
+                )}
+                {newCollectionError && <span className="text-[11px] text-red-600">{newCollectionError}</span>}
               </div>
             </div>
 

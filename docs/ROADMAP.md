@@ -54,7 +54,7 @@ A clean-room adoption of [`boyden/PaperDesk`](https://github.com/boyden/PaperDes
 
 ### 6. Import Parity & Library Housekeeping ✅ *Implemented (v1.2.0)*
 - **Imports get the Quick Inbox treatment:** papers added from the browser extension, External Search or the reader's references are starred and queued for a deep read by default; a *Deep read queued* banner with a `$0` **Deep-read now** prompt; `./rf queue-imports` for earlier imports.
-- **Clickable topics and plans** with a topic filter box, **archive and delete** for papers and topics, **Unfinished Reading** (stale gems) with an OpenAlex **retraction check**, and **Metadata Repair** suggestions from Crossref, arXiv and DBLP (see the Wishlist items marked *Done (v1.2.0)*).
+- **Clickable topics and plans** with a topic filter box, **archive and delete** for papers and topics, **Unfinished Reading** (stale gems) with an OpenAlex **retraction check**, **Metadata Repair** suggestions from Crossref, arXiv and DBLP, and **custom collections** (see the Wishlist items marked *Done (v1.2.0)*).
 
 ---
 
@@ -97,7 +97,7 @@ The overhaul (Active To-Do §5) shipped in v1.1.0. Left for later, each only if 
 - ~~**Topic Search Bar:**~~ **Done (v1.2.0).** A **Filter topics & plans…** box in Topics & Plans and in the Library sidebar.
 - ~~**Clickable Topics & Plans (Open Their Papers):**~~ **Done (v1.2.0).** Topic and plan names (and their paper counts) open Search & Library filtered to them.
 - ~~**Archive / Delete Papers & Topics:**~~ **Done (v1.2.0).** Archive (hide from active views, keep links) and permanent delete with confirmation, for papers and topics.
-- **Customizable Workflow Collections / Tags *(Needs Design Check)*:** Replace or generalize hardcoded default workflow collections (like `"Cite in Grant"`, which may not fit every researcher) with user-editable, creatable, renamable, and deletable custom collections/tag sets in the UI.
+- ~~**Customizable Workflow Collections / Tags:**~~ **Done (v1.2.0).** Create, rename, recolor and delete collections from **Manage** in the Search & Library sidebar, or **+ New…** on a paper page; the three defaults are only seeded once, so they can be renamed or deleted for good.
 
 ### Repo Health & Public Adoption
 - **Safe Updater (`scripts/update.sh`) + Smoke Test Suite (`tests/test_smoke.py`):** 1-command safe pull/rebuild/migrate/restart script for external users plus a fast CI smoke test covering schema init, search, citation export, concept bridges, and backup.

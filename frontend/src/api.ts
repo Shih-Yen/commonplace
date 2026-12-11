@@ -212,7 +212,17 @@ export const api = {
 
   collections: () => req<any>('/api/collections'),
   createCollection: (body: Record<string, any>) =>
-    req<any>('/api/collections', { method: 'POST', body: JSON.stringify(body) }),
+    req<{ ok: boolean; slug: string; name: string; color: string }>('/api/collections', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  updateCollection: (slug: string, body: { name?: string; color?: string; description?: string }) =>
+    req<any>(`/api/collections/${encodeURIComponent(slug)}`, { method: 'PATCH', body: JSON.stringify(body) }),
+  deleteCollection: (slug: string) =>
+    req<{ ok: boolean; papers_unlinked: number }>(
+      `/api/collections/${encodeURIComponent(slug)}?confirm=${encodeURIComponent(slug)}`,
+      { method: 'DELETE' },
+    ),
 
   proposals: () => req<any>('/api/proposals'),
   proposal: (id: number) => req<any>(`/api/proposals/${id}`),

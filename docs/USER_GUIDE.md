@@ -45,6 +45,7 @@ Each digest is structured for a 6–10 minute high-signal scan rather than an en
 - Switch search modes (**Hybrid · Semantic · Keyword**) and filter by Status (`Unread`, `Starred`, `Deep-Read`, `Has Code`, `Has PDF`, `Stale Gems`, `Retracted`, `Archived`), Confidence, Topic, Research Plan, Collection, Modality, Dataset, Venue, or Year range.
 - Once you have more than 8 topics and plans, a **Filter topics & plans…** box above the sidebar list narrows it by name.
 - **Archived** papers are hidden from results, search, Ask and exports until you tick the **Archived** filter.
+- **Collections** work like tags: a paper can be in any number of them. Click **Manage** beside the sidebar's *Collections* heading to add a collection, rename one (click its name), change its color (click the dot) or delete it (its papers stay in your library). *Cite in Grant*, *Baselines & Benchmarks* and *Must Read* are only starting points; rename or delete them like any other.
 
 ### Ask My Library (`$0` Local Handoff or Optional LLM)
 - Enter a research question and click **Ask My Library**.
@@ -72,6 +73,7 @@ Each digest is structured for a 6–10 minute high-signal scan rather than an en
 Click any paper anywhere in the app to open the slide-over **Paper Detail** drawer:
 
 - **Quick Actions:** `Mark Read`, `Star`, `Queue Deep-Read` / `Deferred · Cancel`, `Not Relevant` (feeds negative taste penalty in future sweeps), `BibTeX` (1-click copy), and `Cite ▾` (download `.bib` / `.ris` / `.json`).
+- **Collections:** the buttons at the right of the tag row add the paper to a collection or take it out; **+ New…** creates a collection and adds the paper to it.
 - **Inline Confidence Editing:** Click the pencil icon beside the Confidence badge to adjust `High / Medium / Low` and your rationale anytime.
 - **Pin PI to Key Labs:** Click **Pin to Key Labs** beside the senior/corresponding author to pin (or unpin) that PI across one or more active topics in one multi-select picker.
 - **Multi-PDF Management:** Attach a primary PDF (`Main Paper`) plus any number of labeled supplemental PDFs (`Supplement`, `Rebuttal`, `Appendix`). Inline-rename labels, replace files in-place, promote any attachment to primary, or delete from disk.

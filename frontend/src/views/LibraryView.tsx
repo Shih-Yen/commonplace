@@ -20,6 +20,7 @@ import { ExternalSearchPane } from '../components/ExternalSearchPane'
 import { ConfidenceBadge, SourceTypeBadge } from '../components/ConfidenceBadge'
 import { ExportCitationsMenu } from '../components/ExportCitationsMenu'
 import { useExtensionBridge } from '../hooks/useExtensionBridge'
+import { CollectionManager } from '../components/CollectionManager'
 
 interface Props {
   onOpenPaper: (slug: string) => void
@@ -75,9 +76,12 @@ export const LibraryView: React.FC<Props> = ({
   const [externalOpen, setExternalOpen] = useState(false)
   const [externalSeedQuery, setExternalSeedQuery] = useState('')
   const [topicQuery, setTopicQuery] = useState('')
+  const [managingCollections, setManagingCollections] = useState(false)
+
+  const reloadFacets = () => api.facets().then(setFacets)
 
   useEffect(() => {
-    api.facets().then(setFacets)
+    reloadFacets()
   }, [])
 
   useEffect(() => {
@@ -289,21 +293,51 @@ export const LibraryView: React.FC<Props> = ({
         {/* Collections */}
         {facets?.collections && (
           <div className="space-y-1">
-            <div className="font-semibold text-stone-500 uppercase tracking-wider text-[11px]">Collections</div>
-            {facets.collections.map((c: any) => (
+            <div className="flex items-center justify-between">
+              <div className="font-semibold text-stone-500 uppercase tracking-wider text-[11px]">Collections</div>
               <button
-                key={c.slug}
-                onClick={() => setFilter('collection', c.slug)}
-                className={`w-full flex items-center justify-between px-2 py-1 rounded-md text-left ${
-                  filters.collection === c.slug
-                    ? 'bg-emerald-50 text-emerald-800 font-medium'
-                    : 'text-stone-600 hover:bg-stone-50'
-                }`}
+                onClick={() => setManagingCollections((v) => !v)}
+                title="Create, rename, recolor or delete collections"
+                className="text-[11px] text-stone-400 hover:text-stone-700"
               >
-                <span className="truncate">{c.name}</span>
-                <span className="text-stone-400 font-mono">{c.paper_count}</span>
+                {managingCollections ? 'Done' : 'Manage'}
               </button>
-            ))}
+            </div>
+            {managingCollections ? (
+              <CollectionManager
+                collections={facets.collections}
+                onChanged={() => {
+                  reloadFacets()
+                  runSearch(0)
+                }}
+                onDeleted={(slug) => {
+                  if (filters.collection === slug) setFilter('collection', undefined)
+                }}
+              />
+            ) : (
+              <>
+                {facets.collections.length === 0 && (
+                  <div className="px-2 text-stone-400 text-[11px]">None yet: click Manage to add one.</div>
+                )}
+                {facets.collections.map((c: any) => (
+                  <button
+                    key={c.slug}
+                    onClick={() => setFilter('collection', c.slug)}
+                    className={`w-full flex items-center justify-between gap-2 px-2 py-1 rounded-md text-left ${
+                      filters.collection === c.slug
+                        ? 'bg-emerald-50 text-emerald-800 font-medium'
+                        : 'text-stone-600 hover:bg-stone-50'
+                    }`}
+                  >
+                    <span className="flex items-center gap-1.5 min-w-0">
+                      <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: c.color }} />
+                      <span className="truncate">{c.name}</span>
+                    </span>
+                    <span className="text-stone-400 font-mono">{c.paper_count}</span>
+                  </button>
+                ))}
+              </>
+            )}
           </div>
         )}
 
