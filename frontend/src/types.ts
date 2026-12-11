@@ -340,7 +340,25 @@ export interface ConceptSummary {
   topics?: ConceptTopicTag[]
 }
 
+export interface ConceptOverviewStatus {
+  due: boolean
+  reason: '' | 'missing' | 'new_evidence'
+  written_at: string
+  new_findings: number
+  new_papers: number
+  has_previous: boolean
+}
+
+export interface ConceptUpkeep {
+  last_hygiene_run: string
+  descriptions_due: number
+  descriptions_missing: number
+  merge_suggestions_pending: number
+  concepts_without_papers: number
+}
+
 export interface ConceptDetail extends ConceptSummary {
+  overview_status?: ConceptOverviewStatus
   key_papers_md: string
   open_questions: string
   connections_md: string

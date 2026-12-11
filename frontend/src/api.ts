@@ -1,4 +1,4 @@
-import type { KeyFigureRef, KeyFiguresState, PrimerProviderStatus, TopicPrimer } from './types'
+import type { ConceptUpkeep, KeyFigureRef, KeyFiguresState, PrimerProviderStatus, TopicPrimer } from './types'
 
 const BASE = ''
 
@@ -150,6 +150,7 @@ export const api = {
   dismissSuggestion: (suggestion_id: number) =>
     req<any>('/api/concepts/hygiene/dismiss', { method: 'POST', body: JSON.stringify({ suggestion_id }) }),
   recomputeHygiene: () => req<any>('/api/concepts/hygiene/recompute', { method: 'POST' }),
+  conceptUpkeep: () => req<ConceptUpkeep>('/api/concepts/upkeep'),
 
   topics: () => req<any>('/api/topics'),
   topicPrimer: (slug: string) => req<TopicPrimer>(`/api/topics/${encodeURIComponent(slug)}/primer`),

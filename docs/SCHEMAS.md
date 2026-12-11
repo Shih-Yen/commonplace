@@ -41,7 +41,8 @@ Accepts either a JSON **array** of paper objects or a single paper object. Dedup
     "concepts": [
       {
         "name": "Platonic Representation Hypothesis",
-        "note": "Demonstrates constructive unpaired cross-modal alignment via shared neighborhood geometry."
+        "note": "Demonstrates constructive unpaired cross-modal alignment via shared neighborhood geometry.",
+        "overview": "Required only if the concept is new: a 1-2 sentence definition of the concept (not of the paper)."
       }
     ],
     "source_channel": "feed",
@@ -58,7 +59,8 @@ Accepts either a JSON **array** of paper objects or a single paper object. Dedup
 - **`confidence_reason`:** Crisp `<= 160` char score/flag explanation shown in the Web GUI's hover/click confidence popover.
 - **`topics`:** List of active topic slugs from `config/topics.yaml` (first slug is marked `is_primary = 1`).
 - **`plans`:** Optional list of active plan slugs from `config/plans.yaml` — populate *only* when a paper genuinely affects a plan.
-- **`concepts`:** List of strings or `{ "name", "note", "overview" }` dicts; passed through the embedding-gated concept resolver (`CONCEPT_AUTO_REUSE_THRESHOLD = 0.85`) to prevent synonym duplication.
+- **`concepts`:** 1–3 per research paper, as strings or `{ "name", "note", "overview" }` dicts; passed through the embedding-gated concept resolver (`CONCEPT_AUTO_REUSE_THRESHOLD = 0.85`) to prevent synonym duplication. Resolve candidates first with `rf resolve-concepts --file <json>` (a list of names or `{"name", "desc"}`; returns `decision`, `use_name`, `matched` and, for `review`, the top 3 `candidates`). `overview` is required for a concept that does not exist yet; for an existing concept it only fills in an empty description.
+- **Output:** `{"added", "updated", "slugs"}`, plus `new_concepts` (`[{"slug", "name", "has_overview", "closest_existing"}]`) when concepts were created and `concepts_missing_overview` (slugs) when any of them got no description. `rf save-deep-read` / `save-deep-reads-dir` report the same keys per paper.
 - **`source_channel`:** `"feed"` | `"scholar-alert"` | `"linkedin-email"` | `"notion"` | `"inbox"` | `"linkedin"` | `"external-search"` | `"browser-import"`.
 - **`queue_deep_read`:** Boolean shorthand for `deep_read_status: "pending"`.
 
@@ -211,8 +213,8 @@ When using `save-deep-reads-dir`, place one JSON file per paper at `/tmp/rf_dr/d
     {
       "name": "Platonic Representation Hypothesis",
       "note": "Shows alternating Hungarian/Procrustes matching recovers cross-modal alignment without paired data.",
-      "overview": "Optional 1–2 sentence definition if creating a brand-new concept.",
-      "append_findings": "Optional dated finding paragraph appended to the hub concept page."
+      "overview": "1–2 sentence definition; required if the concept is new.",
+      "append_findings": "Optional: this paper's main result for the concept, added as a dated line on the concept page (a repeat deep read replaces it)."
     }
   ]
 }
@@ -346,6 +348,15 @@ All local-only; none of these sets `is_read`.
 - `GET /api/topics` adds `primer_status`, `primer_queued`, `primer_generated_at`. `POST /api/topics` queues a primer for the new topic; approving an Emerging Signal with `create_topic` saves its `brief_md` as the primer (`source = emerging-signal`), or queues one when it has none.
 - CLI: `rf primer-queue [--limit 2]` (JSON), `rf primer-context --slug S` (instructions + topic + citable `[[slug]]` papers), `rf save-primer --slug S --file F [--source agent] [--model M]` (prints `unlinked_slugs`), `rf queue-primers --slug S | --all-missing`. A primer must be 200–20,000 characters; a leading `# Title` is dropped and `[[slug]]` references to papers not in the library are unlinked.
 
+**Concept upkeep**
+- A description (`concepts.overview`) is **due** when it is empty and the concept has papers, or when at least 2 papers were linked or deep-read (distinct papers with a dated finding line) after `overview_updated_at`.
+- `rf concept-queue [--limit 5] [--min-new 2]` — `{"total", "missing", "items": [{"slug", "name", "tier", "paper_count", "reason": "missing"|"new_evidence", "new_findings", "new_papers", "written_at"}]}`, missing first, then most new evidence.
+- `rf concept-context --slug S` — writing rules, the current description, findings since and before it, up to 20 linked papers (deep-read first) and related concepts with citable `[[paper-slug]]` / `[[concepts/slug|Name]]` links.
+- `rf save-concept-overview --slug S --file F` — 60–4,000 characters; a leading title or `## Overview` heading is dropped and unknown links are unlinked (`unlinked_slugs`). Also rewrites the page's `## Overview` section (added if missing; dated finding lines are kept), stores the old text in `overview_prev` and re-embeds the concept. `--revert` swaps the two texts back. `PATCH /api/concepts/{slug}` with `overview` takes the same path.
+- `rf hygiene [--if-older-than DAYS]` — refreshes tiers and merge suggestions and logs a `concept-hygiene` run; skipped (`"skipped": true`) when the last run is newer than DAYS. Suggestion reasons: `embedding_similarity` (≥ 0.89), `token_permutation`, `new_concept_near_match` (created in the last 45 days after any vault import, ≤ 1 paper, nearest concept ≥ 0.805; the new concept is the merge source). `POST /api/concepts/hygiene/recompute` runs it too.
+- `GET /api/concepts/upkeep` — `{"last_hygiene_run", "descriptions_due", "descriptions_missing", "merge_suggestions_pending", "concepts_without_papers"}`. `GET /api/concepts/{slug}` adds `overview_status` (`due`, `reason`, `written_at`, `new_findings`, `new_papers`, `has_previous`).
+- `rf prune-concepts` — dry run: concepts with no papers, each with `overview_chars`, `inbound_links` (pages linking to it), `has_notes`, `suggestion` (`delete` for leftover files and probes or entries with no description, notes or links; else `keep`) and `why`. `--apply --slug S [--slug T]` or `--apply --suggested` deletes; concepts with papers or notes are refused.
+
 **Tables and columns added in v1.2.0**
 
 | Table / column | Purpose |
@@ -354,6 +365,7 @@ All local-only; none of these sets `is_read`.
 | `papers.starred_at` | When the paper was starred (`''` for older stars) |
 | `papers.retraction_status`, `retraction_checked_at` | `''` unchecked or not in OpenAlex, `ok`, `retracted`; time of the last lookup |
 | `papers.metadata_checked_at` | Last metadata-repair lookup |
-| `app_meta (key)` | One-off app state: `default_collections_seeded` |
+| `app_meta (key)` | One-off app state: `default_collections_seeded`, `concept_overview_baseline` |
 | `topic_primers (topic_id)` | `status` (`queued` / `ready`), `primer_md`, `source`, `model`, `queued_at`, `generated_at`, `last_error`; deleted with its topic, not exported to `topics.yaml` |
 | `metadata_suggestions (paper_id, field, proposed_value)` | `current_value`, `source` (Crossref / arXiv / DBLP), `basis` (`doi`, `arxiv`, `arxiv-published-doi`, `title`), `similarity`, `note`, `status` (`pending` / `applied` / `dismissed`) |
+| `concepts.overview_updated_at`, `overview_paper_count`, `overview_prev` | When the description was last written (existing ones: the concept's creation), the paper count then, and the text it replaced |

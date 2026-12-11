@@ -580,6 +580,18 @@ def _annotate_library_and_rank(
                         "reason": "title" if title_ratio >= 0.88 else "embedding",
                     }
                     break
+            # A near-identical title outside the embedding top 10 (crowded out by similar abstracts)
+            # is still a duplicate; the length and quick-ratio bounds keep this pass cheap.
+            if possible_dup is None and len(nt_ext) > 15:
+                sm = difflib.SequenceMatcher(None, "", nt_ext)  # the matcher caches its second sequence
+                for pslug, ptitle, nt_lib in p_meta:
+                    if not nt_lib or abs(len(nt_ext) - len(nt_lib)) > 16:
+                        continue
+                    sm.set_seq1(nt_lib)
+                    if sm.real_quick_ratio() >= 0.88 and sm.quick_ratio() >= 0.88 and sm.ratio() >= 0.88:
+                        possible_dup = {"slug": pslug, "title": ptitle, "similarity": round(sm.ratio(), 3),
+                                        "reason": "title"}
+                        break
         it["possible_duplicate"] = possible_dup
 
     if sort == "cited":

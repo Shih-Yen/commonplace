@@ -42,10 +42,12 @@ rf resolve-concept "<candidate name>" --desc "<1-sentence definition>"
 - If `decision == "reuse"`: use the returned `matched_concept.canonical_name`.
 - If `decision == "review"`: inspect top-3 candidates; prefer reusing an existing hub unless clearly distinct.
 - Never mint trivial single-paper paraphrases of existing hubs.
+- A concept that does not exist yet **must** carry an `overview` (1–2 sentences defining the concept, not the paper). If the save output lists `concepts_missing_overview`, write one for each (`rf save-concept-overview`).
+- (`rf resolve-concepts --file <json>` resolves several candidates in one call.)
 
 ### Step D — Save Deep-Reads Atomically (Prefix-Matchable Commands Only!)
 Use `write_file` (never `cat << 'EOF'` heredocs) to write `/tmp/rf_dr/dr_<slug>.json` containing:
-- `summary`, `key_claims` (list of 3–6 falsifiable claims with bold numbers), `methods`, `results`, `limitations`, `key_takeaway`, `lemma`, `plan_implication` (optional, only if relevant to an active plan in `config/plans.yaml`), `body_md` (full structured 8-section markdown), `pdf_path`, `figures`, and `concepts` (`[{"name": "...", "note": "1-line contribution", "append_findings": "dated paragraph if adding major result"}]`).
+- `summary`, `key_claims` (list of 3–6 falsifiable claims with bold numbers), `methods`, `results`, `limitations`, `key_takeaway`, `lemma`, `plan_implication` (optional, only if relevant to an active plan in `config/plans.yaml`), `body_md` (full structured 8-section markdown), `pdf_path`, `figures`, and `concepts` (`[{"name": "...", "note": "1-line contribution", "overview": "1-2 sentence definition (required for new concepts)", "append_findings": "one paragraph with the paper's main result for this concept"}]`). A repeat deep read replaces the paper's earlier finding line instead of adding a second one.
 
 Then save all prepared JSONs in **one single direct CLI command** (never wrap in a bash `for` loop, shell variable assignment, or `&&` chain, which breaks scheduled automation command-prefix allowlists):
 ```bash
@@ -57,7 +59,12 @@ This atomically marks `deep_read_status = 'complete'`, updates FTS5 + local ONNX
 ## Phase 2.5 — Topic Primers (up to 2 per run)
 Run `<REPO_ROOT>/rf primer-queue --limit 2`. If it lists topics and you have web access, write their primers by following `<REPO_ROOT>/skills/topic-primer/SKILL.md` (research 2–3 vetted sources, then `rf save-primer`). Without web access, leave them queued. Topics created in the app are queued here automatically, so this is how new topics get their primer for free.
 
+## Phase 2.6 — Concept Upkeep (no web needed)
+1. Run `<REPO_ROOT>/rf hygiene --if-older-than 7`. It refreshes concept tiers and near-duplicate merge suggestions about once a week (the user reviews merges in **Concepts → Concept Hygiene**; never merge or delete concepts yourself) and skips itself on other days.
+2. Run `<REPO_ROOT>/rf concept-queue --limit 5`. It lists concepts whose description is missing or behind: two or more papers added or deep-read since it was written.
+3. For each, run `<REPO_ROOT>/rf concept-context --slug <slug>`, follow the rules at the top of its output (80–200 words of prose, a standalone first sentence, revise rather than replace, only the listed papers and findings), write the text to `/tmp/rf_concepts/<slug>.md` with file-write tools, and save it with `<REPO_ROOT>/rf save-concept-overview --slug <slug> --file /tmp/rf_concepts/<slug>.md`. The replaced text is kept; `rf save-concept-overview --slug <slug> --revert` restores it.
+
 ## Phase 3 — Log & Backup
-1. Run `rf log-run --task deep-read-sweep --status ok --updated N --summary "..."` (mention any primers written).
+1. Run `rf log-run --task deep-read-sweep --status ok --updated N --summary "..."` (mention any primers and concept descriptions written).
 2. Run `rf backup`.
 3. Return a concise table of completed vs. deferred slugs.

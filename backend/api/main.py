@@ -56,11 +56,12 @@ from backend.ingest.primers import (
     synthesize_primer,
 )
 from backend.db.concepts import (
-    compute_merge_suggestions,
     merge_concepts,
     refresh_concept_counts_and_tiers,
     resolve_concept,
+    write_overview,
 )
+from backend.ingest.concept_upkeep import overview_status, run_hygiene, upkeep_status
 from backend.db.embeddings import embed_single_concept, embed_single_paper, embed_single_survey, embed_single_topic
 from backend.db.schema import get_conn, init_db, sync_concept_fts, sync_paper_fts, sync_survey_fts
 from backend.db.search import search_concepts, search_papers
@@ -2198,9 +2199,18 @@ def api_dismiss_suggestion(req: DismissReq) -> dict[str, Any]:
 def api_recompute_hygiene() -> dict[str, Any]:
     conn = get_conn()
     try:
-        refresh_concept_counts_and_tiers(conn)
-        n = compute_merge_suggestions(conn)
-        return {"ok": True, "suggestions": n}
+        res = run_hygiene(conn)
+        return {"ok": True, "suggestions": res["merge_suggestions"], **res}
+    finally:
+        conn.close()
+
+
+@app.get("/api/concepts/upkeep")
+def api_concept_upkeep() -> dict[str, Any]:
+    """Last hygiene run, descriptions due for a rewrite, pending merges, concepts without papers."""
+    conn = get_conn()
+    try:
+        return upkeep_status(conn)
     finally:
         conn.close()
 
@@ -2395,6 +2405,7 @@ def get_concept(slug: str) -> dict[str, Any]:
             "aliases": json.loads(r["aliases_json"] or "[]"),
             "tier": r["tier"],
             "overview": r["overview"],
+            "overview_status": overview_status(r),
             "key_papers_md": r["key_papers_md"],
             "open_questions": r["open_questions"],
             "connections_md": r["connections_md"],
@@ -2429,8 +2440,9 @@ def update_concept(slug: str, body: ConceptUpdate) -> dict[str, Any]:
             updates.append("tier = ?")
             vals.append(body.tier)
         if body.overview is not None:
-            updates.append("overview = ?")
-            vals.append(body.overview)
+            # Same path as the agent's rewrites: keeps the old text and the page's Overview section.
+            write_overview(conn, cid, body.overview)
+            conn.commit()
         if body.open_questions is not None:
             updates.append("open_questions = ?")
             vals.append(body.open_questions)

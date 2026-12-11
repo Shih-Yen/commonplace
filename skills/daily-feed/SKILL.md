@@ -67,8 +67,22 @@ From `/tmp/rf_shortlist.json`, select **10–25 papers** (quality over quantity;
   - **Required `brief_md` Primer on every proposal (300–500 words, readable blog-post tone):** Every emitted proposal MUST include a gentle, intuitive `brief_md` primer: (1) `## The Core Idea` (plain intuition + concrete example before jargon), (2) `## What Just Changed` (concrete empirical findings & anchor papers with `[[slug]]` links and verified external URLs), (3) `## Why It Might Matter to You`, and (4) `## Honest Reasons to Skip or Wait`. Link each active signal in `emerging_links` (`{ "proposal_slug", "title", "track", "note" }`) so the digest cards open the Primer Page directly.
 - **Run Diagnostics (`counts_line`, `cross_run_md`):** Put sweep counts, duplicates skipped, and concept housekeeping here — the UI tucks them into a collapsed footer drawer out of the reading flow.
 
+### Concepts on every paper
+Concepts tie papers together across topics, so every research paper you upsert gets **1–3 concepts**
+(non-paper items may skip them). Pick reusable ideas — methods, problems, phenomena — never a label
+that only names this paper's system.
+1. Write the candidates to `/tmp/rf_concepts.json` as `[{"name": "...", "desc": "1-sentence definition"}]`
+   and resolve them all in one call: `<REPO_ROOT>/rf resolve-concepts --file /tmp/rf_concepts.json`.
+2. `reuse` → use the returned `use_name`. `review` → reuse the closest candidate unless the paper's idea
+   is clearly different. `new_candidate` → keep your name.
+3. Give each paper `"concepts": [{"name", "note", "overview"}]`: `note` is one line on what this paper
+   adds; `overview` (1–2 sentences defining the concept, not the paper) is **required for any concept
+   that does not exist yet**.
+4. If the upsert output lists `concepts_missing_overview`, write a short description for each and save it
+   with `<REPO_ROOT>/rf save-concept-overview --slug <slug> --file <file>`.
+
 ### 5. Persist atomically to SQLite & Backup
-1. Write selected papers JSON to `/tmp/rf_papers.json` (schema in `docs/SCHEMAS.md`) and run `<REPO_ROOT>/rf upsert-papers --file /tmp/rf_papers.json`.
+1. Write selected papers JSON to `/tmp/rf_papers.json` (schema in `docs/SCHEMAS.md`; concepts as above, on lead, notable and radar papers alike) and run `<REPO_ROOT>/rf upsert-papers --file /tmp/rf_papers.json`.
 2. Write digest JSON to `/tmp/rf_digest.json` (v2 schema in `docs/SCHEMAS.md`) and run `<REPO_ROOT>/rf save-digest --file /tmp/rf_digest.json`.
 3. Log the run: `<REPO_ROOT>/rf log-run --task daily-feed --status ok --window-start ... --window-end ... --added N --summary "..."`.
 4. Run safe backup: `<REPO_ROOT>/rf backup`.

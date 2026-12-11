@@ -119,7 +119,9 @@ Commonplace automatically links papers to canonical concepts using an **embeddin
 
 - **Tiers & Cross-Topic Bridges:** Concepts are organized into **Hubs** (high-connectivity core ideas), **Cross-Topic Bridges** (concepts spanning `≥ 2` active topics), **Minor**, and **Archive**.
 - **Connected Concepts & Static 1-Hop Local Graph:** Every concept page lists its **Topics Spanned** and top co-occurring concepts ranked by shared papers. Toggle **Local Graph** for an opt-in static SVG 1-hop ego-graph (zero idle CPU, hover highlighting, click any neighbor node to jump).
-- **Merge Hygiene:** Review near-duplicate concept pairs suggested by local ONNX similarity, merge them in one click (preserving all paper links and aliases), or dismiss false positives.
+- **Merge Hygiene:** Review near-duplicate concept pairs suggested by local ONNX similarity, merge them in one click (preserving all paper links and aliases), or dismiss false positives. Each pair says why it was suggested; *new concept close to an existing one* flags concepts the daily feed created in the last 45 days that probably duplicate an older one. The daily deep-read sweep refreshes this list once a week (**Re-scan Duplicates** does it now).
+- **Descriptions that keep up:** every new concept arrives with a short description, and the concept page says when its description was last updated. Once two or more papers have been added or deep-read since, the daily deep-read sweep rewrites it from the linked papers and their findings (up to 5 a day; the previous text is kept, and `./rf save-concept-overview --slug <slug> --revert` restores it). The **Upkeep** box at the top of Concept Hygiene shows the last weekly check, how many descriptions are due and how many concepts have no papers.
+- **Concepts without papers** sit in the **Archive** tier, where a matching new paper can pick them up again. `./rf prune-concepts` lists them with a keep/delete suggestion; `./rf prune-concepts --apply --slug <slug>` deletes one (never one with papers or your notes).
 
 ---
 

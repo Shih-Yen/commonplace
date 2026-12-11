@@ -567,6 +567,27 @@ def init_db(db_path: Path | str | None = None) -> sqlite3.Connection:
         if col not in ppcols:
             conn.execute(f"ALTER TABLE paper_pdfs ADD COLUMN {col} {ddl}")
 
+    ccols = {r[1] for r in conn.execute("PRAGMA table_info(concepts)").fetchall()}
+    for col, ddl in [
+        # Concept descriptions (backend/ingest/concept_upkeep.py): when `overview` was last written,
+        # how many papers the concept had then, and the text it replaced (for a one-step revert).
+        ("overview_updated_at", "TEXT DEFAULT ''"),
+        ("overview_paper_count", "INTEGER DEFAULT 0"),
+        ("overview_prev", "TEXT DEFAULT ''"),
+    ]:
+        if col not in ccols:
+            conn.execute(f"ALTER TABLE concepts ADD COLUMN {col} {ddl}")
+    # Once per library: existing descriptions count as written when the concept was created, with
+    # today's paper count as the baseline, so only findings added after creation make them due.
+    if not conn.execute("SELECT 1 FROM app_meta WHERE key = 'concept_overview_baseline'").fetchone():
+        conn.execute(
+            "UPDATE concepts SET overview_updated_at = created_at, overview_paper_count = paper_count "
+            "WHERE COALESCE(overview_updated_at, '') = ''"
+        )
+        conn.execute(
+            "INSERT OR REPLACE INTO app_meta (key, value) VALUES ('concept_overview_baseline', datetime('now'))"
+        )
+
     scols = {r[1] for r in conn.execute("PRAGMA table_info(surveys)").fetchall()}
     for col, ddl in [
         ("is_pinned", "INTEGER DEFAULT 0"),

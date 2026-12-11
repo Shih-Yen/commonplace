@@ -27,7 +27,7 @@ Designed for researchers who want high-signal daily literature briefings, full-t
 - **Structured Editorial Briefings (v2):** Calm 3-tier daily digest (**Lead · Notable · Radar**) with *The Big Picture* synthesis, **Two-Track Top Picks** (Peer-Reviewed vs. Preprints), sticky section jump bar, `Editorial` / `Skim` density toggle, clear **Read / Unread** visual states with live sync, and **Light · Warm Paper (Sepia) · Dark** themes.
 - **3-Tier Credibility & Anti-Slop Screening:** Deterministic venue tiering (Tier-1 flagship, Tier-2 peer-reviewed, Tier-3 caution/red-flag journals defaulting to `low`), OpenAlex senior-author provenance checks, GitHub "Potemkin repo" code verification, and hover/click screening-notes popovers on every confidence badge ([`config/quality-heuristics.md`](config/quality-heuristics.md)).
 - **Hybrid Local Search + External Literature Split-View:** Instant BM25 (FTS5) + local 384-dim ONNX vector search across your library, plus a side-by-side **External Search** pane querying OpenAlex, arXiv, and PubMed with 4-way exact & semantic near-duplicate detection and 1-click import.
-- **Embedding-Gated Concept Graph:** Automatic concept resolution (`CONCEPT_AUTO_REUSE_THRESHOLD = 0.85`) prevents synonym fragmentation and surfaces hub concepts + merge hygiene suggestions.
+- **Embedding-Gated Concept Graph:** Automatic concept resolution (`CONCEPT_AUTO_REUSE_THRESHOLD = 0.85`) prevents synonym fragmentation and surfaces hub concepts + weekly merge hygiene suggestions; concept descriptions are rewritten by the daily deep-read sweep as new papers and findings arrive.
 - **Emerging Signals & Topic Primers:** Detects multi-group convergence inside your scope and breakout *Horizon* trends outside your scope, generating readable blog-style Primer pages you can promote into active topics in one click. Every topic can have a ~2-minute, source-grounded primer, written by the daily agent run for free or right away with a heavier API model.
 - **Modular Scheduled Agent Pipelines:** Full specs for 4 staggered automations — `rf-daily-feed`, `rf-inbox-sweep`, `rf-deep-read-sweep`, and optional `rf-linkedin-sweep` — reproducible in Google Antigravity, Claude Code / Cowork, or cron ([`automations/README.md`](automations/README.md)).
 - **In-App PDF Reader & Multi-PDF Library:** Mozilla's pre-built PDF.js viewer (`scripts/install-pdfjs.sh`) with highlights, sticky notes and `Cmd+S` in-place save that indexes embedded annotations into FTS5 search. A side panel adds **Highlights**, **Outline**, **Figures** (caption-anchored figures and tables with a zoomable, pinnable figure window), **References** (bibliography entries badged *In Library* or importable) and **Ask this paper** (page-cited answers from the paper's notes and full text, or a `$0` copy-paste handoff to your agent). The reader resumes where you left off, follows the app theme, and warns before overwriting a PDF edited elsewhere. Plus **Reveal in Finder**, **Save As** with a clean `FirstAuthor_Year_slug.pdf` name, 1-click **Native App** Plan B, and multi-PDF attachments (Main Paper, Supplements, Rebuttals).
@@ -152,6 +152,7 @@ See **[`automations/README.md`](automations/README.md)** and **[`automations/sch
 ./rf sweep --top 50 --out /tmp/s.json  # Dynamic OpenAlex + arXiv recall, dedup, ranking, provenance
 ./rf lookup "2405.07987"               # Resolve arXiv ID / DOI / title against OpenAlex & check dedup
 ./rf resolve-concept "conformal risk"  # Embedding-gated concept resolution (reuse / review / create)
+./rf resolve-concepts --file c.json    # Resolve many candidate concepts in one call
 ./rf queue --limit 10                  # Prioritized pending deep-read queue
 ./rf queue-imports [--dry-run]         # Queue deep reads for imported papers that never got one
 ./rf check-retractions [--all]         # Check starred / plan / collection papers for retractions (OpenAlex)
@@ -170,7 +171,11 @@ See **[`automations/README.md`](automations/README.md)** and **[`automations/sch
 ./rf inbox-done --id 1 --paper-slug X  # Mark GUI inbox item processed
 ./rf convergence --days 60             # Detect in-scope multi-group convergence clusters
 ./rf horizon --days 14                 # Detect out-of-scope breakout trends (HF Papers + flagships)
-./rf hygiene                           # Recompute concept hub tiers & merge suggestions
+./rf hygiene [--if-older-than 7]       # Recompute concept hub tiers & merge suggestions
+./rf concept-queue --limit 5           # Concepts whose description is missing or behind (JSON)
+./rf concept-context --slug X          # Rewrite rules, findings and papers for one description
+./rf save-concept-overview --slug X --file d.md  # Save a rewritten description (--revert undoes)
+./rf prune-concepts                    # List concepts with no papers (--apply --slug X deletes)
 ./rf refigure --all [--dry-run]        # Re-detect figures & re-pick automatic Key Figures
 ./rf backup                            # Consistent SQLite online backup (+ optional cloud mirror)
 ```

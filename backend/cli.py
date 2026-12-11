@@ -9,8 +9,8 @@ import time
 from pathlib import Path
 
 from backend.api.helpers import run_safe_backup
-from backend.config import BACKUP_DIR, CONFIG_DIR, DATA_DIR, IMAGES_DIR, PDF_DIR
-from backend.db.concepts import compute_merge_suggestions, refresh_concept_counts_and_tiers, resolve_concept
+from backend.config import BACKUP_DIR, CONCEPT_OVERVIEW_REFRESH_MIN_NEW, CONFIG_DIR, DATA_DIR, IMAGES_DIR, PDF_DIR
+from backend.db.concepts import resolve_concept
 from backend.db.embeddings import sync_all_embeddings
 from backend.db.schema import get_conn, init_db
 from backend.db.search import search_papers
@@ -483,11 +483,100 @@ def cmd_embed(_args: argparse.Namespace) -> None:
     print(json.dumps(sync_all_embeddings(conn), indent=2))
 
 
-def cmd_hygiene(_args: argparse.Namespace) -> None:
-    conn = get_conn()
-    refresh_concept_counts_and_tiers(conn)
-    n = compute_merge_suggestions(conn)
-    print(json.dumps({"merge_suggestions": n}, indent=2))
+def cmd_hygiene(args: argparse.Namespace) -> None:
+    """Refresh concept tiers and merge suggestions; --if-older-than N skips it if it ran recently."""
+    from backend.ingest.concept_upkeep import run_hygiene
+
+    conn = init_db()
+    try:
+        print(json.dumps(run_hygiene(conn, if_older_than_days=args.if_older_than), indent=2))
+    finally:
+        conn.close()
+
+
+def cmd_concept_queue(args: argparse.Namespace) -> None:
+    """Concepts whose description is missing or has fallen behind its findings (JSON)."""
+    from backend.ingest.concept_upkeep import concept_queue
+
+    conn = init_db()
+    try:
+        print(json.dumps(concept_queue(conn, limit=args.limit, min_new=args.min_new), indent=2))
+    finally:
+        conn.close()
+
+
+def cmd_concept_context(args: argparse.Namespace) -> None:
+    """Instructions, current description, findings and papers for rewriting one description."""
+    from backend.ingest.concept_upkeep import CONCEPT_GUIDE, ConceptUpkeepError, concept_context
+
+    conn = init_db()
+    try:
+        print(CONCEPT_GUIDE + "\n" + concept_context(conn, args.slug))
+    except ConceptUpkeepError as e:
+        print(json.dumps({"ok": False, "error": str(e)}))
+        sys.exit(1)
+    finally:
+        conn.close()
+
+
+def cmd_save_concept_overview(args: argparse.Namespace) -> None:
+    """Save a concept description from a file, or --revert to the text it replaced."""
+    from backend.ingest.concept_upkeep import ConceptUpkeepError, revert_concept_overview, save_concept_overview
+
+    conn = init_db()
+    try:
+        if args.revert:
+            res = revert_concept_overview(conn, args.slug)
+        elif args.file:
+            res = save_concept_overview(conn, args.slug, Path(args.file).read_text(encoding="utf-8"))
+        else:
+            print(json.dumps({"ok": False, "error": "Pass --file <file> or --revert."}))
+            sys.exit(2)
+        print(json.dumps(res))
+    except ConceptUpkeepError as e:
+        print(json.dumps({"ok": False, "error": str(e)}))
+        sys.exit(1)
+    finally:
+        conn.close()
+
+
+def cmd_prune_concepts(args: argparse.Namespace) -> None:
+    """List concepts with no papers (dry run), or delete the ones named with --apply."""
+    from backend.ingest.concept_upkeep import delete_concepts, prune_candidates
+
+    conn = init_db()
+    try:
+        cands = prune_candidates(conn)
+        if not args.apply:
+            print(json.dumps({
+                "dry_run": True,
+                "total": len(cands),
+                "suggest_delete": [c["slug"] for c in cands if c["suggestion"] == "delete"],
+                "items": cands,
+            }, indent=2))
+            return
+        slugs = list(args.slug or [])
+        if args.suggested:
+            slugs += [c["slug"] for c in cands if c["suggestion"] == "delete"]
+        if not slugs:
+            print(json.dumps({"ok": False, "error": "With --apply, name concepts with --slug or pass --suggested."}))
+            sys.exit(2)
+        print(json.dumps(delete_concepts(conn, slugs), indent=2))
+    finally:
+        conn.close()
+
+
+def cmd_resolve_concepts(args: argparse.Namespace) -> None:
+    """Resolve many candidate concepts at once: JSON list of names or {"name", "desc"} objects."""
+    from backend.ingest.concept_upkeep import resolve_many
+
+    raw = sys.stdin.read() if args.file == "-" else Path(args.file).read_text(encoding="utf-8")
+    entries = json.loads(raw)
+    conn = init_db()
+    try:
+        print(json.dumps(resolve_many(conn, entries if isinstance(entries, list) else [entries]), indent=2))
+    finally:
+        conn.close()
 
 
 def cmd_horizon(args: argparse.Namespace) -> None:
@@ -776,7 +865,36 @@ def main() -> None:
 
     sub.add_parser("backup").set_defaults(func=cmd_backup)
     sub.add_parser("embed").set_defaults(func=cmd_embed)
-    sub.add_parser("hygiene").set_defaults(func=cmd_hygiene)
+    hy = sub.add_parser("hygiene", help="Refresh concept tiers and merge suggestions (logs a concept-hygiene run)")
+    hy.add_argument("--if-older-than", type=float, default=None, metavar="DAYS",
+                    help="Skip if the last hygiene run is newer than this many days")
+    hy.set_defaults(func=cmd_hygiene)
+
+    cq = sub.add_parser("concept-queue", help="Concepts whose description is missing or behind (JSON)")
+    cq.add_argument("--limit", type=int, default=5)
+    cq.add_argument("--min-new", type=int, default=CONCEPT_OVERVIEW_REFRESH_MIN_NEW,
+                    help="Findings or papers added since the description that make it due")
+    cq.set_defaults(func=cmd_concept_queue)
+
+    cc = sub.add_parser("concept-context", help="Instructions, findings and papers for rewriting one description")
+    cc.add_argument("--slug", required=True, help="Concept slug")
+    cc.set_defaults(func=cmd_concept_context)
+
+    sco = sub.add_parser("save-concept-overview", help="Save a concept description written by the agent")
+    sco.add_argument("--slug", required=True, help="Concept slug")
+    sco.add_argument("--file", default="", help="Text file with the description")
+    sco.add_argument("--revert", action="store_true", help="Restore the description this one replaced")
+    sco.set_defaults(func=cmd_save_concept_overview)
+
+    prc = sub.add_parser("prune-concepts", help="List concepts with no papers; --apply deletes the ones you name")
+    prc.add_argument("--apply", action="store_true")
+    prc.add_argument("--slug", action="append", help="Concept to delete (repeatable; needs --apply)")
+    prc.add_argument("--suggested", action="store_true", help="With --apply: delete every suggested one")
+    prc.set_defaults(func=cmd_prune_concepts)
+
+    rcs = sub.add_parser("resolve-concepts", help="Resolve several candidate concepts at once (JSON file or -)")
+    rcs.add_argument("--file", required=True)
+    rcs.set_defaults(func=cmd_resolve_concepts)
 
     hp = sub.add_parser("horizon")
     hp.add_argument("--days", type=int, default=14)

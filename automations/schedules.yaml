@@ -47,9 +47,11 @@ automations:
          (no `low`-confidence anchors, no backticks, no housekeeping), Two-Track Top Picks (`spotlights`
          tagged `peer_reviewed` vs `preprint`), 3-tier items (`lead`, `notable`, `radar`), and active
          emerging signals with 300–500 word `brief_md` primers.
-      5. Persist via `<REPO_ROOT>/rf upsert-papers`, `<REPO_ROOT>/rf save-digest`,
+      5. Give every paper 1–3 concepts resolved in one `<REPO_ROOT>/rf resolve-concepts --file /tmp/rf_concepts.json`
+         call, with an `overview` (1–2 sentence definition) for any concept that does not exist yet.
+      6. Persist via `<REPO_ROOT>/rf upsert-papers`, `<REPO_ROOT>/rf save-digest`,
          `<REPO_ROOT>/rf log-run --task daily-feed`, and `<REPO_ROOT>/rf backup`.
-      6. NEVER set `is_read = true`. Return a concise 6–10 line summary.
+      7. NEVER set `is_read = true`. Return a concise 6–10 line summary.
 
   - id: rf-inbox-sweep
     name: Inbox Sweep (Gmail, Notion & GUI Quick Inbox)
@@ -83,7 +85,8 @@ automations:
            non-research links to `NOTION_SKIPPED_PAGE_ID`.
          - Web GUI Quick Inbox: run `<REPO_ROOT>/rf inbox-list`, resolve each item via `<REPO_ROOT>/rf lookup`,
            and mark processed with `<REPO_ROOT>/rf inbox-done --id <id> --paper-slug <slug>`.
-      2. Default ingested inbox papers to `is_starred: true` and `queue_deep_read: true`.
+      2. Default ingested inbox papers to `is_starred: true` and `queue_deep_read: true`, and give each 1–3 concepts
+         resolved with `<REPO_ROOT>/rf resolve-concepts` (an `overview` is required for any new concept).
       3. Persist via `<REPO_ROOT>/rf upsert-papers --file /tmp/rf_inbox_papers.json`,
          log via `<REPO_ROOT>/rf log-run --task inbox-sweep`, and run `<REPO_ROOT>/rf backup` if papers were added.
       4. NEVER set `is_read = true` and NEVER send/delete emails. Return a concise 4–8 line summary.
@@ -96,9 +99,9 @@ automations:
     skill_path: skills/deep-read-sweep/SKILL.md
     schema_reference: docs/SCHEMAS.md
     required_tools:
-      - shell          # Runs <REPO_ROOT>/rf queue, resolve-concept, save-deep-reads-dir, defer-paper, log-run, backup; curl for OA PDFs
+      - shell          # Runs <REPO_ROOT>/rf queue, resolve-concept, save-deep-reads-dir, defer-paper, hygiene, concept-queue, log-run, backup; curl for OA PDFs
       - file_read      # Reads downloaded PDFs or full-text extracts
-      - file_write     # Writes /tmp/rf_dr/dr_<slug>.json files (NEVER shell heredocs)
+      - file_write     # Writes /tmp/rf_dr/dr_<slug>.json and /tmp/rf_concepts/<slug>.md files (NEVER shell heredocs)
     optional_tools:
       - paperclip      # Optional biomedical/arXiv full-text CLI (`paperclip lookup doi <DOI>`)
       - subagents      # Optional parallel subagents for batch reading
@@ -125,8 +128,10 @@ automations:
          `<REPO_ROOT>/rf save-deep-reads-dir --dir /tmp/rf_dr`
       6. Topic primers: run `<REPO_ROOT>/rf primer-queue --limit 2` and, with web access, write each queued
          topic's primer per `<REPO_ROOT>/skills/topic-primer/SKILL.md`, saving with `<REPO_ROOT>/rf save-primer`.
-      7. Log via `<REPO_ROOT>/rf log-run --task deep-read-sweep`, run `<REPO_ROOT>/rf backup`,
-         and return a concise table of completed vs deferred slugs (plus any primers written).
+      7. Concept upkeep: run `<REPO_ROOT>/rf hygiene --if-older-than 7`, then rewrite up to 5 descriptions from
+         `<REPO_ROOT>/rf concept-queue --limit 5` (`rf concept-context`, then `rf save-concept-overview`).
+      8. Log via `<REPO_ROOT>/rf log-run --task deep-read-sweep`, run `<REPO_ROOT>/rf backup`,
+         and return a concise table of completed vs deferred slugs (plus any primers and descriptions written).
 
   - id: rf-linkedin-sweep
     name: LinkedIn Home-Feed Sweep (Optional, Browser-Assisted)
