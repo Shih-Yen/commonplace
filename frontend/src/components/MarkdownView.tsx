@@ -1,5 +1,5 @@
 import React from 'react'
-import ReactMarkdown from 'react-markdown'
+import ReactMarkdown, { defaultUrlTransform } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import remarkMath from 'remark-math'
 import rehypeKatex from 'rehype-katex'
@@ -40,6 +40,11 @@ function transformWikilinks(md: string): string {
     })
 }
 
+// react-markdown drops links with unknown protocols, which turned every [[paper]] and [[concepts/x]]
+// link into an empty href (clicking reloaded the app). Keep our internal schemes; sanitize the rest.
+const keepInternalLinks = (url: string) =>
+  url.startsWith('rf-paper://') || url.startsWith('rf-concept://') ? url : defaultUrlTransform(url)
+
 export const MarkdownView: React.FC<Props> = ({ content, onOpenPaper, onOpenConcept, className = '' }) => {
   const transformed = React.useMemo(() => transformWikilinks(content), [content])
 
@@ -48,6 +53,7 @@ export const MarkdownView: React.FC<Props> = ({ content, onOpenPaper, onOpenConc
       <ReactMarkdown
         remarkPlugins={[remarkGfm, remarkMath]}
         rehypePlugins={[rehypeKatex]}
+        urlTransform={keepInternalLinks}
         components={{
           a: ({ href, children, ...props }) => {
             if (href?.startsWith('rf-paper://')) {
