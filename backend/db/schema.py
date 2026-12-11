@@ -414,6 +414,20 @@ CREATE TABLE IF NOT EXISTS metadata_suggestions (
 );
 CREATE INDEX IF NOT EXISTS idx_metadata_suggestions_status ON metadata_suggestions(status, paper_id);
 
+-- Topic primers (backend/ingest/primers.py): a ~2-minute, source-grounded intro per topic.
+-- status 'queued' = waiting for the daily agent run (a queued topic may already have an older primer).
+CREATE TABLE IF NOT EXISTS topic_primers (
+    topic_id INTEGER PRIMARY KEY REFERENCES topics(id) ON DELETE CASCADE,
+    status TEXT DEFAULT 'queued',
+    primer_md TEXT DEFAULT '',
+    source TEXT DEFAULT '',
+    model TEXT DEFAULT '',
+    queued_at TEXT DEFAULT '',
+    generated_at TEXT DEFAULT '',
+    last_error TEXT DEFAULT '',
+    updated_at TEXT DEFAULT (datetime('now'))
+);
+
 -- One-off app state (e.g. whether the default collections were seeded, so a default you delete stays deleted).
 CREATE TABLE IF NOT EXISTS app_meta (
     key TEXT PRIMARY KEY,

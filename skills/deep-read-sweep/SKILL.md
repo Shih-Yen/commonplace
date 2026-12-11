@@ -54,7 +54,10 @@ Then save all prepared JSONs in **one single direct CLI command** (never wrap in
 *(Or for a single paper: `<REPO_ROOT>/rf save-deep-read --slug <slug> --file /tmp/rf_dr/dr_<slug>.json`.)*
 This atomically marks `deep_read_status = 'complete'`, updates FTS5 + local ONNX embeddings, and refreshes concept tiers.
 
+## Phase 2.5 — Topic Primers (up to 2 per run)
+Run `<REPO_ROOT>/rf primer-queue --limit 2`. If it lists topics and you have web access, write their primers by following `<REPO_ROOT>/skills/topic-primer/SKILL.md` (research 2–3 vetted sources, then `rf save-primer`). Without web access, leave them queued. Topics created in the app are queued here automatically, so this is how new topics get their primer for free.
+
 ## Phase 3 — Log & Backup
-1. Run `rf log-run --task deep-read-sweep --status ok --updated N --summary "..."`.
+1. Run `rf log-run --task deep-read-sweep --status ok --updated N --summary "..."` (mention any primers written).
 2. Run `rf backup`.
 3. Return a concise table of completed vs. deferred slugs.

@@ -386,6 +386,73 @@ def cmd_repair_metadata(args: argparse.Namespace) -> None:
         conn.close()
 
 
+def cmd_primer_queue(args: argparse.Namespace) -> None:
+    """Topics waiting for a primer from the daily agent run (oldest request first)."""
+    from backend.ingest.primers import queued_primers
+
+    conn = init_db()
+    try:
+        print(json.dumps(queued_primers(conn, limit=args.limit), indent=2))
+    finally:
+        conn.close()
+
+
+def cmd_primer_context(args: argparse.Namespace) -> None:
+    """Instructions, topic definition and citable library papers for writing one primer."""
+    from backend.ingest.primers import PRIMER_GUIDE, PrimerError, primer_context
+
+    conn = init_db()
+    try:
+        print(PRIMER_GUIDE + "\n\n" + primer_context(conn, args.slug))
+    except PrimerError as e:
+        print(json.dumps({"ok": False, "error": str(e)}))
+        sys.exit(1)
+    finally:
+        conn.close()
+
+
+def cmd_save_primer(args: argparse.Namespace) -> None:
+    """Save a primer written by the agent (Markdown file)."""
+    from backend.ingest.primers import PrimerError, save_primer
+
+    text = Path(args.file).read_text(encoding="utf-8")
+    conn = init_db()
+    try:
+        saved = save_primer(conn, args.slug, text, source=args.source, model=args.model)
+        print(json.dumps({
+            "ok": True,
+            "slug": args.slug,
+            "chars": len(saved["primer_md"]),
+            "unlinked_slugs": saved["unlinked_slugs"],
+        }))
+    except PrimerError as e:
+        print(json.dumps({"ok": False, "error": str(e)}))
+        sys.exit(1)
+    finally:
+        conn.close()
+
+
+def cmd_queue_primers(args: argparse.Namespace) -> None:
+    """Queue primers for the daily agent run: one topic, or every active topic without one."""
+    from backend.ingest.primers import PrimerError, queue_missing_primers, queue_primer
+
+    conn = init_db()
+    try:
+        if args.slug:
+            queue_primer(conn, args.slug)
+            print(json.dumps({"ok": True, "queued": [args.slug]}))
+        elif args.all_missing:
+            print(json.dumps({"ok": True, "queued": queue_missing_primers(conn)}))
+        else:
+            print(json.dumps({"ok": False, "error": "Pass --slug <topic> or --all-missing."}))
+            sys.exit(2)
+    except PrimerError as e:
+        print(json.dumps({"ok": False, "error": str(e)}))
+        sys.exit(1)
+    finally:
+        conn.close()
+
+
 def cmd_inbox_list(_args: argparse.Namespace) -> None:
     conn = get_conn()
     rows = conn.execute("SELECT * FROM inbox_items WHERE status = 'pending' ORDER BY id ASC").fetchall()
@@ -669,6 +736,26 @@ def main() -> None:
     rm.add_argument("--limit", type=int, default=25, help="Papers to check this run (unchecked, broken-looking first)")
     rm.add_argument("--slug", default="", help="Check just this paper (even if checked before)")
     rm.set_defaults(func=cmd_repair_metadata)
+
+    pq = sub.add_parser("primer-queue", help="Topics waiting for a primer from the daily agent run (JSON)")
+    pq.add_argument("--limit", type=int, default=2)
+    pq.set_defaults(func=cmd_primer_queue)
+
+    pc = sub.add_parser("primer-context", help="Instructions, topic and citable library papers for one primer")
+    pc.add_argument("--slug", required=True, help="Topic slug")
+    pc.set_defaults(func=cmd_primer_context)
+
+    spr = sub.add_parser("save-primer", help="Save a topic primer written by the agent (Markdown file)")
+    spr.add_argument("--slug", required=True, help="Topic slug")
+    spr.add_argument("--file", required=True, help="Markdown file with the primer")
+    spr.add_argument("--source", default="agent", help="Who wrote it (default: agent)")
+    spr.add_argument("--model", default="", help="Optional: the model that wrote it")
+    spr.set_defaults(func=cmd_save_primer)
+
+    qpr = sub.add_parser("queue-primers", help="Queue topic primers for the daily agent run")
+    qpr.add_argument("--slug", default="", help="Queue (or refresh) this topic")
+    qpr.add_argument("--all-missing", action="store_true", help="Queue every active topic without a primer")
+    qpr.set_defaults(func=cmd_queue_primers)
 
     sub.add_parser("inbox-list").set_defaults(func=cmd_inbox_list)
 

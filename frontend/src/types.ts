@@ -393,6 +393,32 @@ export interface TopicItem {
   is_archived?: boolean
   paper_count: number
   pinned_pi_count?: number
+  primer_status?: 'none' | 'queued' | 'ready'
+  primer_queued?: boolean
+  primer_generated_at?: string
+}
+
+export interface TopicPrimer {
+  topic_slug: string
+  topic_name: string
+  status: 'none' | 'queued' | 'ready'
+  queued: boolean
+  primer_md: string
+  source: string
+  model: string
+  queued_at: string
+  generated_at: string
+  last_error: string
+  unlinked_slugs?: string[]
+  web_search?: boolean
+  dead_links_removed?: string[]
+}
+
+export interface PrimerProviderStatus {
+  available: boolean
+  provider: string | null
+  model: string | null
+  providers: { id: string; model: string; configured: boolean }[]
 }
 
 export interface TopicResearcher {

@@ -18,7 +18,7 @@ mimetypes.add_type("application/wasm", ".wasm")
 mimetypes.add_type("text/plain", ".ftl")
 
 from dotenv import load_dotenv
-from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -39,6 +39,22 @@ from backend.api.helpers import (
 from backend.api.security import LocalOnlyMiddleware
 from backend.api.routes_ext import router as ext_router
 from backend.config import DB_PATH, IMAGES_DIR, PDF_DIR, ROOT_DIR
+from backend.db.advanced_search import FIELD_LABELS as ADV_FIELD_LABELS
+from backend.db.advanced_search import MAX_ROWS as ADV_MAX_ROWS
+from backend.db.advanced_search import AdvancedQueryError
+from backend.db.advanced_search import describe_advanced, parse_advanced
+from backend.api.packet import MAX_PACKET_PAPERS, build_packet
+from backend.ingest.primers import (
+    PrimerConfigError,
+    PrimerError,
+    cancel_primer_queue,
+    get_primer,
+    primer_prompt,
+    primer_status,
+    queue_primer,
+    seed_primer_from_signal,
+    synthesize_primer,
+)
 from backend.db.concepts import (
     compute_merge_suggestions,
     merge_concepts,
@@ -592,10 +608,7 @@ def update_digest(slug: str, body: DigestUpdate) -> dict[str, Any]:
 
 
 # ---- Papers & Search ----
-@app.get("/api/papers")
-def list_or_search_papers(
-    q: str = "",
-    mode: str = "hybrid",
+def library_filters(
     topic: str | None = None,
     plan: str | None = None,
     concept: str | None = None,
@@ -616,37 +629,61 @@ def list_or_search_papers(
     archived: str = "hide",
     stale: str | None = None,
     retracted: bool | None = None,
+    adv: str | None = None,
+) -> dict[str, Any]:
+    """The Search & Library filters, shared by the list, citation export and the synthesis packet,
+    so an export always covers exactly what the Library shows. `adv` = advanced search rows (JSON)."""
+    return {
+        "topic": topic,
+        "plan": plan,
+        "concept": concept,
+        "collection": collection,
+        "confidence": confidence,
+        "modality": modality,
+        "dataset": dataset,
+        "venue": venue,
+        "source_channel": source_channel,
+        "deep_read_status": deep_read_status,
+        "is_read": is_read,
+        "is_starred": is_starred,
+        "has_code": has_code,
+        "has_pdf": has_pdf,
+        "year_min": year_min,
+        "year_max": year_max,
+        "hide_downvoted": hide_downvoted,
+        "archived": archived,
+        "stale": stale,
+        "retracted": retracted,
+        "adv": adv,
+    }
+
+
+@app.get("/api/papers")
+def list_or_search_papers(
+    q: str = "",
+    mode: str = "hybrid",
     sort: str = "relevance",
     limit: int = Query(30, ge=1, le=200),
     offset: int = Query(0, ge=0),
+    filters: dict[str, Any] = Depends(library_filters),
 ) -> dict[str, Any]:
     conn = get_conn()
     try:
-        filters = {
-            "topic": topic,
-            "plan": plan,
-            "concept": concept,
-            "collection": collection,
-            "confidence": confidence,
-            "modality": modality,
-            "dataset": dataset,
-            "venue": venue,
-            "source_channel": source_channel,
-            "deep_read_status": deep_read_status,
-            "is_read": is_read,
-            "is_starred": is_starred,
-            "has_code": has_code,
-            "has_pdf": has_pdf,
-            "year_min": year_min,
-            "year_max": year_max,
-            "hide_downvoted": hide_downvoted,
-            "archived": archived,
-            "stale": stale,
-            "retracted": retracted,
-        }
         return search_papers(conn, query=q, filters=filters, mode=mode, sort=sort, limit=limit, offset=offset)
+    except AdvancedQueryError as e:
+        raise HTTPException(400, str(e))
     finally:
         conn.close()
+
+
+@app.get("/api/advanced-search/fields")
+def advanced_search_fields() -> dict[str, Any]:
+    """Fields for the fielded (EndNote-style) advanced search."""
+    return {
+        "fields": [{"id": k, "label": v} for k, v in ADV_FIELD_LABELS.items()],
+        "ops": ["and", "or", "not"],
+        "max_rows": ADV_MAX_ROWS,
+    }
 
 
 @app.get("/api/papers/{slug}/deep-read-prompt")
@@ -878,101 +915,88 @@ def get_paper_bibtex(slug: str) -> str:
         conn.close()
 
 
+def _export_scope(
+    conn: Any,
+    *,
+    slug: str | None,
+    survey: str | None,
+    q: str,
+    mode: str,
+    filters: dict[str, Any],
+    limit: int,
+) -> tuple[list[int], list[str]]:
+    """Paper ids (oldest first, then slug) and file-name parts for an export: one paper, a survey,
+    or whatever Search & Library shows for these filters (collection, plan, topic, advanced search …)."""
+    fname_parts: list[str] = ["commonplace"]
+    if slug:
+        r = conn.execute("SELECT id FROM papers WHERE slug = ?", (slug,)).fetchone()
+        if not r:
+            raise HTTPException(404, "Paper not found")
+        return [int(r[0])], [slug]
+    if survey:
+        rows = conn.execute(
+            """
+            SELECT p.id FROM survey_papers sp
+            JOIN surveys s ON s.id = sp.survey_id
+            JOIN papers p ON p.id = sp.paper_id
+            WHERE s.slug = ?
+            ORDER BY p.pub_date ASC, p.slug ASC
+            LIMIT ?
+            """,
+            (survey, limit),
+        ).fetchall()
+        return [int(r[0]) for r in rows], fname_parts + [f"survey-{survey}"]
+    try:
+        res = search_papers(conn, query=q, mode=mode, filters=filters, sort="newest", limit=limit, offset=0)
+    except AdvancedQueryError as e:
+        raise HTTPException(400, str(e))
+    ids = [int(it["id"]) for it in res.get("items", []) if it.get("id")]
+    if ids:
+        ph = ",".join("?" for _ in ids)
+        ids = [
+            int(r[0])
+            for r in conn.execute(
+                f"SELECT p.id FROM papers p WHERE p.id IN ({ph}) ORDER BY p.pub_date ASC, p.slug ASC", ids
+            ).fetchall()
+        ]
+    for key in ("collection", "plan", "topic", "concept"):
+        if filters.get(key):
+            fname_parts.append(str(filters[key]))
+            break
+    else:
+        if filters.get("is_starred"):
+            fname_parts.append("starred")
+        elif q.strip() or filters.get("adv"):
+            fname_parts.append("search")
+        else:
+            fname_parts.append("library")
+    return ids, fname_parts
+
+
+def _rows_by_ids(conn: Any, cols: str, ids: list[int]) -> list[Any]:
+    if not ids:
+        return []
+    ph = ",".join("?" for _ in ids)
+    by_id = {int(r["id"]): r for r in conn.execute(f"SELECT {cols} FROM papers p WHERE p.id IN ({ph})", ids)}
+    return [by_id[i] for i in ids if i in by_id]
+
+
 @app.get("/api/export/citations")
 def export_citations(
     fmt: str = Query("bib", pattern="^(bib|ris|csljson)$"),
     slug: str | None = None,
-    collection: str | None = None,
-    plan: str | None = None,
-    topic: str | None = None,
     survey: str | None = None,
-    concept: str | None = None,
     q: str = "",
     mode: str = "hybrid",
-    confidence: str | None = None,
-    modality: str | None = None,
-    dataset: str | None = None,
-    venue: str | None = None,
-    source_channel: str | None = None,
-    deep_read_status: str | None = None,
-    is_read: bool | None = None,
-    is_starred: bool | None = None,
-    has_code: bool | None = None,
-    has_pdf: bool | None = None,
-    year_min: str | None = None,
-    year_max: str | None = None,
-    hide_downvoted: bool = True,
     limit: int = Query(1000, ge=1, le=5000),
+    filters: dict[str, Any] = Depends(library_filters),
 ) -> Response:
     """Export a scoped slice (single paper, collection, plan, topic, survey, or filtered library) as BibTeX, RIS, or CSL-JSON."""
     cols = "p.id, p.slug, p.title, p.authors, p.venue, p.pub_date, p.date_added, p.doi, p.arxiv_id, p.pmid, p.url, p.summary"
     conn = get_conn()
     try:
-        rows: list[Any] = []
-        fname_parts: list[str] = ["commonplace"]
-
-        if slug:
-            r = conn.execute(f"SELECT {cols} FROM papers p WHERE p.slug = ?", (slug,)).fetchone()
-            if not r:
-                raise HTTPException(404, "Paper not found")
-            rows = [r]
-            fname_parts = [slug]
-        elif survey:
-            rows = conn.execute(
-                f"""
-                SELECT {cols}
-                FROM survey_papers sp
-                JOIN surveys s ON s.id = sp.survey_id
-                JOIN papers p ON p.id = sp.paper_id
-                WHERE s.slug = ?
-                ORDER BY p.pub_date ASC, p.slug ASC
-                LIMIT ?
-                """,
-                (survey, limit),
-            ).fetchall()
-            fname_parts.append(f"survey-{survey}")
-        else:
-            filters = {
-                "topic": topic,
-                "plan": plan,
-                "concept": concept,
-                "collection": collection,
-                "confidence": confidence,
-                "modality": modality,
-                "dataset": dataset,
-                "venue": venue,
-                "source_channel": source_channel,
-                "deep_read_status": deep_read_status,
-                "is_read": is_read,
-                "is_starred": is_starred,
-                "has_code": has_code,
-                "has_pdf": has_pdf,
-                "year_min": year_min,
-                "year_max": year_max,
-                "hide_downvoted": hide_downvoted,
-            }
-            res = search_papers(conn, query=q, mode=mode, filters=filters, sort="newest", limit=limit, offset=0)
-            ids = [int(it["id"]) for it in res.get("items", []) if it.get("id")]
-            if ids:
-                ph = ",".join("?" for _ in ids)
-                rows = conn.execute(
-                    f"SELECT {cols} FROM papers p WHERE p.id IN ({ph}) ORDER BY p.pub_date ASC, p.slug ASC",
-                    ids,
-                ).fetchall()
-            if collection:
-                fname_parts.append(collection)
-            elif plan:
-                fname_parts.append(plan)
-            elif topic:
-                fname_parts.append(topic)
-            elif concept:
-                fname_parts.append(concept)
-            elif is_starred:
-                fname_parts.append("starred")
-            elif q.strip():
-                fname_parts.append("search")
-            else:
-                fname_parts.append("library")
+        ids, fname_parts = _export_scope(conn, slug=slug, survey=survey, q=q, mode=mode, filters=filters, limit=limit)
+        rows = _rows_by_ids(conn, cols, ids)
     finally:
         conn.close()
 
@@ -998,6 +1022,68 @@ def export_citations(
             "X-Export-Count": str(len(rows)),
         },
     )
+
+
+def _packet_scope_label(conn: Any, *, slug: str | None, survey: str | None, q: str, filters: dict[str, Any]) -> str:
+    if slug:
+        r = conn.execute("SELECT title FROM papers WHERE slug = ?", (slug,)).fetchone()
+        return f"Paper: {r['title']}" if r else slug
+    if survey:
+        r = conn.execute("SELECT title FROM surveys WHERE slug = ?", (survey,)).fetchone()
+        return f"Survey: {r['title']}" if r else f"Survey: {survey}"
+    parts: list[str] = []
+    for key, table, col, label in (
+        ("collection", "collections", "name", "Collection"),
+        ("plan", "research_plans", "name", "Research plan"),
+        ("topic", "topics", "name", "Topic"),
+        ("concept", "concepts", "canonical_name", "Concept"),
+    ):
+        if filters.get(key):
+            r = conn.execute(f"SELECT {col} FROM {table} WHERE slug = ?", (filters[key],)).fetchone()
+            parts.append(f"{label}: {r[0] if r else filters[key]}")
+    if filters.get("adv"):
+        try:
+            parts.append(f"Advanced search: {describe_advanced(parse_advanced(filters['adv']))}")
+        except AdvancedQueryError:
+            pass
+    if q.strip():
+        parts.append(f'Search: "{q.strip()}"')
+    if filters.get("is_starred"):
+        parts.append("Starred")
+    if filters.get("stale"):
+        parts.append("Stale gems")
+    if filters.get("retracted"):
+        parts.append("Retracted")
+    return " · ".join(parts) or "Library"
+
+
+@app.get("/api/export/packet")
+def export_packet(
+    slug: str | None = None,
+    survey: str | None = None,
+    q: str = "",
+    mode: str = "hybrid",
+    limit: int = Query(MAX_PACKET_PAPERS, ge=1, le=5000),
+    bibtex: bool = False,
+    download: bool = False,
+    filters: dict[str, Any] = Depends(library_filters),
+) -> Response:
+    """Synthesis packet (Markdown): citekeys, takeaways, lemmas, claims, limitations, your notes and
+    PDF highlights for the same selection as the citation export. At most 300 papers."""
+    conn = get_conn()
+    try:
+        ids, fname_parts = _export_scope(conn, slug=slug, survey=survey, q=q, mode=mode, filters=filters, limit=limit)
+        total = len(ids)
+        rows = _rows_by_ids(conn, "p.*", ids[:MAX_PACKET_PAPERS])
+        label = _packet_scope_label(conn, slug=slug, survey=survey, q=q, filters=filters)
+        text = build_packet(conn, rows, scope_label=label, total_matching=total, include_bibtex=bibtex)
+    finally:
+        conn.close()
+    headers = {"X-Export-Count": str(len(rows))}
+    if download:
+        safe_stem = re.sub(r"[^a-zA-Z0-9._-]+", "-", "-".join(fname_parts + ["packet"])).strip("-")[:80]
+        headers["Content-Disposition"] = f'attachment; filename="{safe_stem or "commonplace-packet"}.md"'
+    return Response(content=text.encode("utf-8"), media_type="text/markdown; charset=utf-8", headers=headers)
 
 
 @app.patch("/api/papers/{slug}")
@@ -1945,7 +2031,10 @@ async def ask_paper(slug: str, req: PaperAskReq) -> dict[str, Any]:
 async def ask_library(req: AskReq) -> dict[str, Any]:
     conn = get_conn()
     try:
-        p_res = search_papers(conn, query=req.question, filters=req.filters, mode="hybrid", limit=req.top_k)
+        try:
+            p_res = search_papers(conn, query=req.question, filters=req.filters, mode="hybrid", limit=req.top_k)
+        except AdvancedQueryError as e:
+            raise HTTPException(400, str(e))
         c_res = search_concepts(conn, query=req.question, tier="hub", limit=5)
 
         ctx_lines = ["### Top Matching Papers"]
@@ -2361,6 +2450,81 @@ def update_concept(slug: str, body: ConceptUpdate) -> dict[str, Any]:
 
 
 # ---- Topics, Plans, Collections & Proposals ----
+# ---- Topic primers (backend/ingest/primers.py) ----
+@app.get("/api/primers/status")
+def primers_status() -> dict[str, Any]:
+    """Whether Synthesize Primer Now can run (an OpenAI or Gemini key), with which model pattern."""
+    return primer_status()
+
+
+@app.get("/api/topics/{slug}/primer")
+def topic_primer(slug: str) -> dict[str, Any]:
+    conn = get_conn()
+    try:
+        return get_primer(conn, slug)
+    except PrimerError as e:
+        raise HTTPException(404, str(e))
+    finally:
+        conn.close()
+
+
+@app.post("/api/topics/{slug}/primer/queue")
+def queue_topic_primer(slug: str) -> dict[str, Any]:
+    """Queue (or re-queue, to refresh) a primer for the daily agent run."""
+    conn = get_conn()
+    try:
+        return queue_primer(conn, slug)
+    except PrimerError as e:
+        raise HTTPException(404, str(e))
+    finally:
+        conn.close()
+
+
+@app.delete("/api/topics/{slug}/primer/queue")
+def cancel_topic_primer(slug: str) -> dict[str, Any]:
+    conn = get_conn()
+    try:
+        return cancel_primer_queue(conn, slug)
+    except PrimerError as e:
+        raise HTTPException(404, str(e))
+    finally:
+        conn.close()
+
+
+class PrimerSynthReq(BaseModel):
+    provider: str = "auto"
+
+
+@app.post("/api/topics/{slug}/primer/synthesize")
+async def synthesize_topic_primer(slug: str, body: PrimerSynthReq | None = None) -> dict[str, Any]:
+    """Synthesize Primer Now: a heavier API model with web search (costs an API call)."""
+    conn = get_conn()
+    try:
+        get_primer(conn, slug)
+    except PrimerError as e:
+        raise HTTPException(404, str(e))
+    finally:
+        conn.close()
+    try:
+        return await synthesize_primer(get_conn, slug, (body.provider if body else "auto") or "auto")
+    except PrimerConfigError as e:
+        raise HTTPException(400, str(e))
+    except PrimerError as e:
+        raise HTTPException(502, str(e))
+
+
+@app.get("/api/topics/{slug}/primer-prompt")
+def topic_primer_prompt(slug: str) -> dict[str, Any]:
+    """A `$0` prompt for a desktop agent to write this primer now with skills/topic-primer/SKILL.md."""
+    conn = get_conn()
+    try:
+        return {"slug": slug, "prompt": primer_prompt(conn, slug, str(ROOT_DIR))}
+    except PrimerError as e:
+        raise HTTPException(404, str(e))
+    finally:
+        conn.close()
+
+
 @app.get("/api/topics")
 def list_topics() -> list[dict[str, Any]]:
     conn = get_conn()
@@ -2369,10 +2533,14 @@ def list_topics() -> list[dict[str, Any]]:
             """
             SELECT t.*,
                    COUNT(DISTINCT pt.paper_id) AS paper_count,
-                   COUNT(DISTINCT CASE WHEN tr.status = 'pinned' THEN tr.researcher_id END) AS pinned_pi_count
+                   COUNT(DISTINCT CASE WHEN tr.status = 'pinned' THEN tr.researcher_id END) AS pinned_pi_count,
+                   MAX(tp.status) AS primer_row_status,
+                   MAX(LENGTH(COALESCE(tp.primer_md, ''))) AS primer_len,
+                   MAX(tp.generated_at) AS primer_generated_at
             FROM topics t
             LEFT JOIN paper_topics pt ON pt.topic_id = t.id
             LEFT JOIN topic_researchers tr ON tr.topic_id = t.id
+            LEFT JOIN topic_primers tp ON tp.topic_id = t.id
             GROUP BY t.id ORDER BY t.sort_order ASC, t.id ASC
             """
         ).fetchall()
@@ -2382,6 +2550,10 @@ def list_topics() -> list[dict[str, Any]]:
             d["is_active"] = bool(d["is_active"])
             d["is_archived"] = bool(d.get("is_archived"))
             d["seed_queries"] = json.loads(d.pop("seed_queries_json") or "[]")
+            row_status, plen = d.pop("primer_row_status", None), d.pop("primer_len", 0) or 0
+            d["primer_status"] = "ready" if plen else ("queued" if row_status == "queued" else "none")
+            d["primer_queued"] = row_status == "queued"
+            d["primer_generated_at"] = d.get("primer_generated_at") or ""
             out.append(d)
         return out
     finally:
@@ -2402,6 +2574,8 @@ def create_topic(body: TopicCreate) -> dict[str, Any]:
         )
         tid = conn.execute("SELECT id FROM topics WHERE slug = ?", (slug,)).fetchone()[0]
         conn.commit()
+        # New topics get a primer from the next daily agent run (Synthesize Primer Now is optional).
+        queue_primer(conn, slug)
         embed_single_topic(conn, tid)
         export_yaml_configs(conn)
         # Auto-backfill high-confidence existing paper matches (sim >= 0.78)
@@ -3105,6 +3279,11 @@ def update_proposal(proposal_id: int, body: ProposalUpdate) -> dict[str, Any]:
             )
             tid = conn.execute("SELECT id FROM topics WHERE slug = ?", (tslug,)).fetchone()[0]
             conn.commit()
+            if not conn.execute("SELECT 1 FROM topic_primers WHERE topic_id = ?", (tid,)).fetchone():
+                try:
+                    seed_primer_from_signal(conn, tslug, row["brief_md"] or "")
+                except PrimerError:
+                    queue_primer(conn, tslug)
             embed_single_topic(conn, tid)
             export_yaml_configs(conn)
             created_topic = tslug

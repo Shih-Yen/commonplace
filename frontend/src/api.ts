@@ -1,4 +1,4 @@
-import type { KeyFigureRef, KeyFiguresState } from './types'
+import type { KeyFigureRef, KeyFiguresState, PrimerProviderStatus, TopicPrimer } from './types'
 
 const BASE = ''
 
@@ -152,6 +152,19 @@ export const api = {
   recomputeHygiene: () => req<any>('/api/concepts/hygiene/recompute', { method: 'POST' }),
 
   topics: () => req<any>('/api/topics'),
+  topicPrimer: (slug: string) => req<TopicPrimer>(`/api/topics/${encodeURIComponent(slug)}/primer`),
+  queuePrimer: (slug: string) =>
+    req<TopicPrimer>(`/api/topics/${encodeURIComponent(slug)}/primer/queue`, { method: 'POST' }),
+  cancelPrimerQueue: (slug: string) =>
+    req<TopicPrimer>(`/api/topics/${encodeURIComponent(slug)}/primer/queue`, { method: 'DELETE' }),
+  synthesizePrimer: (slug: string, provider = 'auto') =>
+    req<TopicPrimer>(`/api/topics/${encodeURIComponent(slug)}/primer/synthesize`, {
+      method: 'POST',
+      body: JSON.stringify({ provider }),
+    }),
+  primerPrompt: (slug: string) =>
+    req<{ slug: string; prompt: string }>(`/api/topics/${encodeURIComponent(slug)}/primer-prompt`),
+  primerStatus: () => req<PrimerProviderStatus>('/api/primers/status'),
   createTopic: (body: Record<string, any>) => req<any>('/api/topics', { method: 'POST', body: JSON.stringify(body) }),
   updateTopic: (slug: string, body: Record<string, any>) =>
     req<any>(`/api/topics/${encodeURIComponent(slug)}`, { method: 'PATCH', body: JSON.stringify(body) }),

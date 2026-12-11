@@ -6,6 +6,7 @@ import re
 import sqlite3
 from typing import Any
 
+from backend.db.advanced_search import advanced_sql, parse_advanced
 from backend.db.embeddings import embed_query, load_embedding_matrix
 from backend.ingest.provenance import classify_venue_tier
 
@@ -126,6 +127,13 @@ def _paper_filter_sql(filters: dict[str, Any]) -> tuple[str, list[Any]]:
         clauses.append("COALESCE(p.is_archived, 0) = 1")
     elif archived != "include":
         clauses.append("COALESCE(p.is_archived, 0) = 0")
+
+    # Fielded advanced search rows (JSON); raises AdvancedQueryError for a bad query.
+    if filters.get("adv"):
+        adv_sql, adv_params = advanced_sql(parse_advanced(filters["adv"]))
+        if adv_sql:
+            clauses.append(adv_sql)
+            params.extend(adv_params)
 
     return " AND ".join(clauses), params
 

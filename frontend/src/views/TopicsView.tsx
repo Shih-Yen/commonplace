@@ -5,6 +5,7 @@ import { PlanItem, ProposalItem, TopicItem } from '../types'
 import { MarkdownView } from '../components/MarkdownView'
 import { TopicLabsModal } from '../components/TopicLabsModal'
 import { ExportCitationsMenu } from '../components/ExportCitationsMenu'
+import { TopicPrimerPage } from '../components/TopicPrimerPage'
 import { matchesTopicQuery } from './LibraryView'
 
 interface Props {
@@ -54,6 +55,8 @@ export const TopicsView: React.FC<Props> = ({
 
   // Proposal Primer Page state
   const [activeProposal, setActiveProposal] = useState<ProposalItem | null>(null)
+  // Topic primer page (Roadmap: Topic Primers)
+  const [primerTopic, setPrimerTopic] = useState<TopicItem | null>(null)
   const [loadingProposal, setLoadingProposal] = useState(false)
 
   const openProposalPrimer = async (id: number) => {
@@ -180,6 +183,23 @@ export const TopicsView: React.FC<Props> = ({
       setActiveProposal(updated)
     }
     onStatsChange()
+  }
+
+  if (primerTopic) {
+    return (
+      <TopicPrimerPage
+        topic={primerTopic}
+        onBack={() => {
+          setPrimerTopic(null)
+          api.topics().then(setTopics) // a primer may have been saved meanwhile (agent run, CLI)
+        }}
+        onOpenPaper={onOpenPaper}
+        onOpenLibraryFiltered={onOpenLibraryFiltered}
+        onChanged={() => {
+          api.topics().then(setTopics)
+        }}
+      />
+    )
   }
 
   if (activeProposal) {
@@ -452,6 +472,24 @@ export const TopicsView: React.FC<Props> = ({
                     </div>
                   </div>
                   <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                    <button
+                      onClick={() => setPrimerTopic(t)}
+                      title={
+                        t.primer_status === 'ready'
+                          ? `Read the ~2-minute primer for ${t.name}`
+                          : t.primer_queued
+                            ? 'Queued: the next daily agent run writes this primer (or write it now)'
+                            : 'Get a ~2-minute primer for this topic'
+                      }
+                      className={`px-2 py-1 rounded border font-medium inline-flex items-center gap-1 ${
+                        t.primer_status === 'ready'
+                          ? 'border-amber-200 bg-amber-50 hover:bg-amber-100 text-amber-800'
+                          : 'border-dashed border-stone-300 bg-white hover:bg-stone-50 text-stone-500'
+                      }`}
+                    >
+                      <BookOpen className="w-3 h-3" />
+                      {t.primer_status === 'ready' ? 'Primer' : t.primer_queued ? 'Primer queued' : 'Add primer'}
+                    </button>
                     <button
                       onClick={() => setLabsTopic(t)}
                       title="View & curate Key PIs / Labs (Hall of Fame) for this topic"

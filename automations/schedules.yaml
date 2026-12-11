@@ -102,6 +102,7 @@ automations:
     optional_tools:
       - paperclip      # Optional biomedical/arXiv full-text CLI (`paperclip lookup doi <DOI>`)
       - subagents      # Optional parallel subagents for batch reading
+      - web_search     # Needed for Phase 2.5 topic primers (skills/topic-primer/SKILL.md); without it they stay queued
     allowed_command_prefixes:
       - "<REPO_ROOT>/rf"
       - "<REPO_ROOT>/.venv/bin/python"
@@ -122,8 +123,10 @@ automations:
          `/tmp/rf_dr/dr_<slug>.json` using file-write tools (never `cat << EOF` heredocs).
       5. Save all prepared deep-reads in ONE direct command (never wrap in a bash `for` loop or `&&` chain):
          `<REPO_ROOT>/rf save-deep-reads-dir --dir /tmp/rf_dr`
-      6. Log via `<REPO_ROOT>/rf log-run --task deep-read-sweep`, run `<REPO_ROOT>/rf backup`,
-         and return a concise table of completed vs deferred slugs.
+      6. Topic primers: run `<REPO_ROOT>/rf primer-queue --limit 2` and, with web access, write each queued
+         topic's primer per `<REPO_ROOT>/skills/topic-primer/SKILL.md`, saving with `<REPO_ROOT>/rf save-primer`.
+      7. Log via `<REPO_ROOT>/rf log-run --task deep-read-sweep`, run `<REPO_ROOT>/rf backup`,
+         and return a concise table of completed vs deferred slugs (plus any primers written).
 
   - id: rf-linkedin-sweep
     name: LinkedIn Home-Feed Sweep (Optional, Browser-Assisted)

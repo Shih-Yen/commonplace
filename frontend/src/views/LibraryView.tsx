@@ -9,6 +9,7 @@ import {
   Filter,
   Globe,
   Search,
+  SlidersHorizontal,
   Sparkles,
   Star,
   X,
@@ -20,7 +21,8 @@ import { ExternalSearchPane } from '../components/ExternalSearchPane'
 import { ConfidenceBadge, SourceTypeBadge } from '../components/ConfidenceBadge'
 import { ExportCitationsMenu } from '../components/ExportCitationsMenu'
 import { useExtensionBridge } from '../hooks/useExtensionBridge'
-import { CollectionManager } from '../components/CollectionManager'
+import { CollectionManager, apiErrorText } from '../components/CollectionManager'
+import { AdvancedSearchPanel, describeAdv, parseAdv } from '../components/AdvancedSearchPanel'
 
 interface Props {
   onOpenPaper: (slug: string) => void
@@ -80,6 +82,8 @@ export const LibraryView: React.FC<Props> = ({
   const [externalSeedQuery, setExternalSeedQuery] = useState('')
   const [topicQuery, setTopicQuery] = useState('')
   const [managingCollections, setManagingCollections] = useState(false)
+  const [advOpen, setAdvOpen] = useState(false)
+  const [searchError, setSearchError] = useState<string | null>(null)
 
   const reloadFacets = () => api.facets().then(setFacets)
 
@@ -138,6 +142,10 @@ export const LibraryView: React.FC<Props> = ({
       })
       setResults(res)
       setOffset(nextOffset)
+      setSearchError(null)
+    } catch (e) {
+      setSearchError(apiErrorText(e))
+      setResults({ total: 0, items: [], mode: 'filter' })
     } finally {
       setLoading(false)
     }
@@ -468,9 +476,36 @@ export const LibraryView: React.FC<Props> = ({
               <Globe className="w-3.5 h-3.5" />
               {externalOpen ? 'Hide External' : 'Search External'}
             </button>
+            <button
+              onClick={() => setAdvOpen((v) => !v)}
+              title="Fielded search: Author, Title, Venue, Year, DOI / arXiv, Dataset, Notes & highlights, with AND / OR / NOT"
+              className={`px-3 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 border transition ${
+                advOpen || filters.adv
+                  ? 'bg-stone-800 border-stone-800 text-white'
+                  : 'bg-white border-stone-200 text-stone-700 hover:bg-stone-50'
+              }`}
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5" />
+              Advanced
+            </button>
           </div>
 
           {/* Active Filters */}
+          {advOpen && (
+            <AdvancedSearchPanel
+              initial={parseAdv(filters.adv)}
+              onClose={() => setAdvOpen(false)}
+              onApply={(rows) => {
+                setFilters((prev) => {
+                  const next = { ...prev }
+                  if (rows.length) next.adv = JSON.stringify(rows)
+                  else delete next.adv
+                  return next
+                })
+              }}
+            />
+          )}
+
           {activeFilterEntries.length > 0 && (
             <div className="flex flex-wrap items-center gap-1.5 text-xs">
               {activeFilterEntries.map(([k, v]) => (
@@ -478,13 +513,25 @@ export const LibraryView: React.FC<Props> = ({
                   key={k}
                   className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200"
                 >
-                  {k}: <strong>{String(v)}</strong>
-                  <button onClick={() => setFilter(k, undefined)}>
+                  {k === 'adv' ? (
+                    <button onClick={() => setAdvOpen(true)} title="Edit the advanced search" className="text-left">
+                      advanced: <strong>{describeAdv(parseAdv(v))}</strong>
+                    </button>
+                  ) : (
+                    <>
+                      {k}: <strong>{String(v)}</strong>
+                    </>
+                  )}
+                  <button onClick={() => setFilter(k, undefined)} aria-label={`Remove the ${k} filter`}>
                     <X className="w-3 h-3" />
                   </button>
                 </span>
               ))}
             </div>
+          )}
+
+          {searchError && (
+            <div className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2">{searchError}</div>
           )}
 
           {/* Ask My Library Panel */}
