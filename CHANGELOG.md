@@ -2,7 +2,7 @@
 
 All notable changes to Commonplace. Versions follow [Semantic Versioning](https://semver.org/); the format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [1.2.0] — 2026-12-10
+## [1.2.0] — 2026-12-11
 
 Imported papers get the same treatment as Quick Inbox saves; the library gets housekeeping tools (clickable topics, custom collections, archive and delete, stale-gem and retraction checks, metadata repair) and three research tools: advanced fielded search, a synthesis packet for writing, and topic primers. Concept descriptions are kept up to date for the first time since the vault migration.
 
@@ -34,6 +34,10 @@ Imported papers get the same treatment as Quick Inbox saves; the library gets ho
 - Creating a topic whose slug already exists now answers with a clear "already exists" error instead of a server error.
 - Duplicate check on import (External Search, browser extension): a near-identical title is now found anywhere in the library, not only among the papers with the most similar abstracts, so papers that share a boilerplate abstract no longer hide a real title match.
 - Concept cards and merge suggestions show descriptions as plain text instead of raw Markdown.
+
+### Known issues
+- **Chained merge suggestions lose a link.** When one suggestion folds concept A into B and another folds B into C, merging B into C first deletes the A → B suggestion with B, and a re-scan does not bring back A → C (A's similarity to the merged C can fall below the cutoff), so A stays a separate near-duplicate. Until this is fixed, merge from the start of the chain: A into B, then B into C. A stale Hygiene list (a second window) can also send a merge for a concept that is already gone; it fails with "Source or target concept not found" and the page shows no message.
+- **Links to a merged concept's old page open nothing.** The old slug is kept as an alias of the surviving concept, but concept pages are looked up by their current slug only, so `[[concepts/<old-slug>|…]]` links elsewhere stop working after a merge.
 
 ### Upgrade notes
 - Reload the unpacked extension so it picks up version 1.2.0 (the server also stars imports from older extension builds, but only 1.2.0 ticks **Queue deep-read** by default).

@@ -56,6 +56,7 @@ A clean-room adoption of [`boyden/PaperDesk`](https://github.com/boyden/PaperDes
 - **Imports get the Quick Inbox treatment:** papers added from the browser extension, External Search or the reader's references are starred and queued for a deep read by default; a *Deep read queued* banner with a `$0` **Deep-read now** prompt; `./rf queue-imports` for earlier imports.
 - **Clickable topics and plans** with a topic filter box, **archive and delete** for papers and topics, **Unfinished Reading** (stale gems) with an OpenAlex **retraction check**, **Metadata Repair** suggestions from Crossref, arXiv and DBLP, and **custom collections**.
 - **Research tools:** **Advanced** fielded search (AND / OR / NOT), a **Synthesis packet** for drafting, and **Topic primers** written by the daily agent run or on demand (see the Wishlist items marked *Done (v1.2.0)*).
+- **Concept upkeep:** every new paper gets 1–3 concepts and every new concept a description; the daily deep-read sweep rewrites descriptions that fell behind their papers (up to 5 per run, previous text kept); weekly hygiene also flags new concepts that duplicate an existing one; `./rf prune-concepts` for concepts with no papers. Open problems with merging are under *Known Issues* below.
 
 ---
 
@@ -72,6 +73,9 @@ Currently, the default worked example (`config/examples/pathology/`) and `TIER1_
 ## Wishlist & Future Backlog *(Deferred — Ready When Needed)*
 
 Ideas logged for future iterations, prioritized to preserve Commonplace's calm, local-first design:
+
+### Known Issues *(Open)*
+- **Chained concept merges *(Known Issue, logged 2026-12-11; design pending in Antigravity)*:** merge suggestions can form a chain, A → B and B → C (the near-match pass makes these common: each young concept points at its nearest neighbour). Merging B into C first deletes B, and `ON DELETE CASCADE` on `concept_merge_suggestions` silently drops the pending A → B row; a re-scan does not restore it as A → C, because A's similarity to the merged C (0.765 in the case found) can fall below the 0.805 near-match cutoff. A then stays a separate near-duplicate. Merging A into B first works. Related: `merge_concepts` (`backend/db/concepts.py`) also loses its own `merged` row to the same cascade, so there is no merge history; a stale Hygiene list can POST a merge for a concept that is gone (400, no message in `ConceptsView`, and the Merge buttons are not disabled while a merge runs); and `[[concepts/<old-slug>]]` links break after a merge, because `GET /api/concepts/{slug}` matches the current slug only even though the old slug is kept in the target's `aliases_json`. One possible direction, not yet chosen: on merge, re-point the source's pending (and dismissed) suggestions to the target, dropping self-pairs and re-deciding direction by paper count; resolve old slugs through aliases; disable Merge while one runs and show errors.
 
 ### Deferred from the PDF Reader & Browser Import Overhaul
 The overhaul (Active To-Do §5) shipped in v1.1.0. Left for later, each only if a real need shows up:

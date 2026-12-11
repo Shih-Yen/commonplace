@@ -2,10 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | Approved (Antigravity review, 2026-12-09) with the tweaks folded in below. Phase 0 in progress on `feat/pd0-safety`. |
+| **Status** | Done. Approved (Antigravity review, 2026-12-09) with the tweaks folded in below; Phases 0–4 released as `v1.1.0` (2026-12-10). Of the deferred items, metadata repair shipped in `v1.2.0` (2026-12-11); the rest are in the ROADMAP wishlist. |
 | **Branch** | Design: `feat/paperdesk-overhaul` (from `main` @ `be37b76`), merged to `main`. Each phase then gets its own short branch (§5). |
 | **Audited** | [`boyden/PaperDesk`](https://github.com/boyden/PaperDesk) @ `e301d84` (2026-11-24), shallow clone, static read only (nothing from it was installed or executed) |
-| **Roadmap item** | `docs/ROADMAP.md` → *Major Initiative — AI-Powered PDF Reader & Browser Clipper Overhaul* |
+| **Roadmap item** | `docs/ROADMAP.md` → *Active To-Do §5 — New PDF Reader & Direct Browser Import* |
 | **Target release** | `v1.1.0` (MINOR: backward-compatible features + additive schema) |
 
 ---
