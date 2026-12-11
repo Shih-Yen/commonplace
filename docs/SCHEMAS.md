@@ -331,6 +331,21 @@ All local-only; none of these sets `is_read`.
 - `GET /api/metadata-suggestions?status=pending` — `{"items": [...], "pending", "papers_total", "papers_checked"}`.
 - `POST /api/metadata-suggestions/{id}/apply` (`409` if already decided, or if the DOI belongs to another paper) and `POST /api/metadata-suggestions/{id}/dismiss`.
 
+**Advanced search**
+- `GET /api/papers?adv=<JSON>` (also `/api/export/citations`, `/api/export/packet` and `filters.adv` in `POST /api/ask`): a list of rows `{"op": "and"|"or"|"not", "field", "value"}`, combined left to right (`NOT` on the first row excludes). Fields: `any`, `title`, `author` (authors + senior author), `affiliation`, `venue`, `year` (`2021`, `2019-2023`, `>=2020`, `<2015`, `2020-`, `-2015`), `abstract`, `deep_read` (summary, claims, methods, results, limitations, takeaway, lemma, plan implication, body), `notes` (your notes + PDF highlight text), `dataset`, `identifier` (DOI, arXiv, bioRxiv, PMID, PMCID, URL; `doi.org/`, `doi:`, `arxiv:` prefixes are ignored). Words in a value are ANDed; `"quoted phrases"` stay whole; matching is case-insensitive substring. Empty rows are ignored. At most 12 rows and 200 characters per value; a bad query answers `400` with a readable `detail`.
+- `GET /api/advanced-search/fields` — `{"fields": [{"id", "label"}], "ops", "max_rows"}`.
+
+**Synthesis packet**
+- `GET /api/export/packet` — the same selection parameters as `/api/export/citations` (`slug`, `survey`, `q`, `mode` and every Library filter), plus `bibtex=true` (append a BibTeX block) and `download=true` (`Content-Disposition: <stem>-packet.md`). Returns `text/markdown` with `X-Export-Count`. At most 300 papers (oldest first, the BibTeX export's order, so citekeys match); the header says *First 300 of N* when there are more.
+
+**Topic primers**
+- `GET /api/topics/{slug}/primer` — `{"status": "none"|"queued"|"ready", "queued", "primer_md", "source": "agent"|"api"|"emerging-signal", "model", "queued_at", "generated_at", "last_error"}`. `status` is `ready` whenever a primer exists, even if a refresh is `queued`.
+- `POST /api/topics/{slug}/primer/queue` — queue (or re-queue to refresh) for the daily agent run. `DELETE` the same path cancels.
+- `POST /api/topics/{slug}/primer/synthesize` — `{"provider": "auto"}`: one call to a heavier model with web search (OpenAI Responses `web_search`, Gemini `google_search`, Anthropic `web_search`); falls back to no web search (and no external links) if the tool is refused. Model names with `x` resolve to the newest stable match from the provider's model list. External links answering 404/410, unknown hosts and local addresses are unlinked. `400` without a key, `502` when the provider fails (the message is also stored in `last_error`).
+- `GET /api/topics/{slug}/primer-prompt` — a `$0` prompt for a desktop agent. `GET /api/primers/status` — the provider and model pattern Synthesize Now would use (no network call).
+- `GET /api/topics` adds `primer_status`, `primer_queued`, `primer_generated_at`. `POST /api/topics` queues a primer for the new topic; approving an Emerging Signal with `create_topic` saves its `brief_md` as the primer (`source = emerging-signal`), or queues one when it has none.
+- CLI: `rf primer-queue [--limit 2]` (JSON), `rf primer-context --slug S` (instructions + topic + citable `[[slug]]` papers), `rf save-primer --slug S --file F [--source agent] [--model M]` (prints `unlinked_slugs`), `rf queue-primers --slug S | --all-missing`. A primer must be 200–20,000 characters; a leading `# Title` is dropped and `[[slug]]` references to papers not in the library are unlinked.
+
 **Tables and columns added in v1.2.0**
 
 | Table / column | Purpose |
@@ -340,4 +355,5 @@ All local-only; none of these sets `is_read`.
 | `papers.retraction_status`, `retraction_checked_at` | `''` unchecked or not in OpenAlex, `ok`, `retracted`; time of the last lookup |
 | `papers.metadata_checked_at` | Last metadata-repair lookup |
 | `app_meta (key)` | One-off app state: `default_collections_seeded` |
+| `topic_primers (topic_id)` | `status` (`queued` / `ready`), `primer_md`, `source`, `model`, `queued_at`, `generated_at`, `last_error`; deleted with its topic, not exported to `topics.yaml` |
 | `metadata_suggestions (paper_id, field, proposed_value)` | `current_value`, `source` (Crossref / arXiv / DBLP), `basis` (`doi`, `arxiv`, `arxiv-published-doi`, `title`), `similarity`, `note`, `status` (`pending` / `applied` / `dismissed`) |

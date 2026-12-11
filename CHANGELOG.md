@@ -4,7 +4,7 @@ All notable changes to Commonplace. Versions follow [Semantic Versioning](https:
 
 ## [1.2.0] — 2026-12-10
 
-Imported papers get the same treatment as Quick Inbox saves, and the library gets housekeeping tools: clickable topics, custom collections, archive and delete, stale-gem and retraction checks, and metadata repair.
+Imported papers get the same treatment as Quick Inbox saves; the library gets housekeeping tools (clickable topics, custom collections, archive and delete, stale-gem and retraction checks, metadata repair) and three research tools: advanced fielded search, a synthesis packet for writing, and topic primers.
 
 ### Changed
 - **Imports are starred and queued for a deep read by default**, so the next deep-read sweep writes their AI summary, key claims and assessment (Quick Inbox saves already worked this way). This covers the browser extension's **Import to Library** (new **Star** checkbox; **Star** and **Queue deep-read** start ticked), External Search (**Add & Deep-Read** is now the main button, **Add only** the alternative) and imports from the reader's References tab and citation cards.
@@ -18,16 +18,23 @@ Imported papers get the same treatment as Quick Inbox saves, and the library get
 - **Archive and delete** for papers and topics. Archived papers are hidden from Library, search, Ask, exports and the deep-read queue but keep their links (find them with the **Archived** filter); archived topics are paused and hidden. **Delete permanently** (papers: from the archived banner; topics: from *Archived topics*) asks for confirmation and removes the paper with its PDFs and images, or the topic (its papers stay).
 - **Unfinished Reading** in Queue & Health: deep reads you never opened, papers starred 60+ days ago and still unread, and retracted papers (Library filters **Stale Gems** and **Retracted**).
 - **Retraction check:** starred, plan-linked and collected papers with a DOI are looked up in OpenAlex (`is_retracted`, from Retraction Watch / Crossref). Retracted papers get a red banner and badge. Run it from Queue & Health or with `./rf check-retractions`.
+- **Advanced search** (Search & Library → **Advanced**): EndNote-style rows on Any field, Title, Author, Affiliation, Venue, Year (`2021`, `2019-2023`, `>=2020`, `<2015`), Abstract, Deep read, Notes & highlights, Dataset or DOI / arXiv / PMID, combined left to right with AND / OR / NOT. It works with the other filters, and Ask, exports and the synthesis packet follow it (`?adv=`).
+- **Synthesis packet** in every Export menu (Library, collections, plans, topics, surveys, a single paper): **Copy synthesis packet** puts one Markdown block on the clipboard with citekeys that match the `.bib` export, takeaways, lemmas, key claims, limitations, plan implications, your notes and your PDF highlights with page numbers; **Download packet (.md)** adds the BibTeX (`GET /api/export/packet`, up to 300 papers).
+- **Topic primers:** a ~2-minute introduction per topic (mental models, trade-offs, why it matters to your work, 3–5 papers in your library to start with, 3–5 explainers), grounded in 2–3 vetted sources. Topics created in the app are queued, and the daily deep-read sweep writes up to 2 per run with web research at no API cost (`skills/topic-primer/SKILL.md`, `./rf primer-queue`, `primer-context`, `save-primer`, `queue-primers`). **Synthesize Now** writes one right away with a heavier API model and web search (by default the newest `gpt-6.x-sol`, else the newest `gemini-x-neon`) and unlinks dead links; **Copy prompt ($0)** hands it to your desktop agent. A promoted Emerging Signal keeps its primer.
 - **Metadata Repair** in Queue & Health and `./rf repair-metadata`: suggests title, author, DOI, venue and date fixes from Crossref, arXiv and DBLP (exact DOI match, or title similarity ≥ 0.92). Nothing changes until you apply a suggestion; a DOI another paper already has is refused and flagged as a possible duplicate.
 
 ### Fixed
+- Citation exports now cover exactly what the Library shows: they ignored the **Archived**, **Stale Gems** and **Retracted** filters.
+- Paper and concept links inside Markdown (concept pages, surveys, Emerging Signal primers, deep-read text) open the paper or concept again; they had become empty links that reloaded the app.
 - Creating a topic whose slug already exists now answers with a clear "already exists" error instead of a server error.
 - Duplicate check on import (External Search, browser extension): titles are now compared with the 10 nearest papers instead of 3, so papers that share a boilerplate abstract no longer hide a real title match.
 
 ### Upgrade notes
 - Reload the unpacked extension so it picks up version 1.2.0 (the server also stars imports from older extension builds, but only 1.2.0 ticks **Queue deep-read** by default).
 - Optional: `./rf queue-imports --dry-run`, then `./rf queue-imports`, to queue earlier imports.
-- The database gains `papers.is_archived`, `starred_at`, `retraction_status`, `retraction_checked_at`, `metadata_checked_at`, `topics.is_archived` and the `metadata_suggestions` and `app_meta` tables; they are added automatically on first start (back up first, as always).
+- The database gains `papers.is_archived`, `starred_at`, `retraction_status`, `retraction_checked_at`, `metadata_checked_at`, `topics.is_archived` and the `metadata_suggestions`, `topic_primers` and `app_meta` tables; they are added automatically on first start (back up first, as always).
+- Existing topics have no primer until you queue them: `./rf queue-primers --all-missing` (the daily sweep then writes 2 per run), or **Primer** on a topic card. The deep-read sweep needs web search for primers; without it they stay queued.
+- Optional `.env` settings for **Synthesize Now**: `RF_PRIMER_PROVIDER` (`openai`, `gemini` or `anthropic`), `RF_PRIMER_OPENAI_MODEL` (default `gpt-6.x-sol`), `RF_PRIMER_GEMINI_MODEL` (default `gemini-x-neon`), `RF_PRIMER_ANTHROPIC_MODEL` (default `claude-opus-5-5`). An `x` in a model name means "the newest available".
 
 ## [1.1.0] — 2026-12-10
 

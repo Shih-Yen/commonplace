@@ -21,7 +21,7 @@ flowchart LR
 | :--- | :--- | :--- | :--- | :--- |
 | **`rf-daily-feed`** | `0 8 */2 * *` *(08:00 every 2 days)* | Shell, File R/W, Web Search | — | [`skills/daily-feed/SKILL.md`](../skills/daily-feed/SKILL.md) |
 | **`rf-inbox-sweep`** | `15 8 * * *` *(08:15 daily)* | Shell, File R/W | Gmail (`readonly`), Notion MCP, Web Search | [`skills/inbox-sweep/SKILL.md`](../skills/inbox-sweep/SKILL.md) |
-| **`rf-deep-read-sweep`** | `30 8 * * *` *(08:30 daily)* | Shell, File R/W | `paperclip` CLI, Subagents | [`skills/deep-read-sweep/SKILL.md`](../skills/deep-read-sweep/SKILL.md) |
+| **`rf-deep-read-sweep`** | `30 8 * * *` *(08:30 daily)* | Shell, File R/W, Web Search *(for topic primers)* | `paperclip` CLI, Subagents | [`skills/deep-read-sweep/SKILL.md`](../skills/deep-read-sweep/SKILL.md) + [`skills/topic-primer/SKILL.md`](../skills/topic-primer/SKILL.md) |
 | **`rf-linkedin-sweep`** *(optional)* | `0 9 * * 1,4` *(09:00 Mon/Thu)* | Browser subagent, Shell, File R/W | — | [`skills/linkedin-sweep/SKILL.md`](../skills/linkedin-sweep/SKILL.md) |
 
 > **Why stagger by 15 minutes?** `rf-daily-feed` and `rf-inbox-sweep` both enqueue starred/high-priority papers into SQLite; running `rf-deep-read-sweep` 15 minutes later lets it pick up that morning's newly queued items in one pass without write contention.
@@ -75,6 +75,7 @@ Open this cloned repository in **Google Antigravity**, **Claude Code / Cowork**,
    ln -s "$PWD/skills/inbox-sweep" ~/.agents/skills/rf-inbox-sweep
    ln -s "$PWD/skills/deep-read-sweep" ~/.agents/skills/rf-deep-read-sweep
    ln -s "$PWD/skills/linkedin-sweep" ~/.agents/skills/rf-linkedin-sweep
+   ln -s "$PWD/skills/topic-primer" ~/.agents/skills/rf-topic-primer
    ```
 2. Invoke `/automation` for each entry in [`schedules.yaml`](schedules.yaml), pasting its `cron` (or your custom cadence from the table above), your local timezone, and its `prompt` (with `<REPO_ROOT>` replaced by your actual clone path).
 3. **Optional plugins:**

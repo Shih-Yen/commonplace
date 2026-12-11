@@ -45,6 +45,7 @@ Each digest is structured for a 6–10 minute high-signal scan rather than an en
 - Switch search modes (**Hybrid · Semantic · Keyword**) and filter by Status (`Unread`, `Starred`, `Deep-Read`, `Has Code`, `Has PDF`, `Stale Gems`, `Retracted`, `Archived`), Confidence, Topic, Research Plan, Collection, Modality, Dataset, Venue, or Year range.
 - Once you have more than 8 topics and plans, a **Filter topics & plans…** box above the sidebar list narrows it by name.
 - **Archived** papers are hidden from results, search, Ask and exports until you tick the **Archived** filter.
+- **Advanced search:** click **Advanced** for EndNote-style rows. Pick a field (Any field, Title, Author, Affiliation, Venue, Year, Abstract, Deep read, Notes & highlights, Dataset, DOI / arXiv / PMID), type a value, and combine rows with **AND**, **OR** or **NOT** (read left to right; start the first row with **Not** to exclude). Words in a row must all appear; put a phrase in "double quotes". Years take `2021`, `2019-2023`, `>=2020` or `<2015`. The query shows as an *advanced:* chip (click it to edit) and works together with the keyword box and the other filters; Ask, exports and the synthesis packet use it too.
 - **Collections** work like tags: a paper can be in any number of them. Click **Manage** beside the sidebar's *Collections* heading to add a collection, rename one (click its name), change its color (click the dot) or delete it (its papers stay in your library). *Cite in Grant*, *Baselines & Benchmarks* and *Must Read* are only starting points; rename or delete them like any other.
 
 ### Ask My Library (`$0` Local Handoff or Optional LLM)
@@ -63,6 +64,7 @@ Each digest is structured for a 6–10 minute high-signal scan rather than an en
   - **RIS (`.ris`)** — EndNote (double-click imports directly on macOS), Zotero, Paperpile, Mendeley.
   - **CSL-JSON (`.json`)** — Pandoc, Quarto, Zotero, Obsidian.
 - Export buttons are also available on every **Topic**, **Research Plan**, **Living Survey**, and individual **Paper Detail** modal.
+- **Synthesis packet** (same menu): **Copy synthesis packet** puts one Markdown block on the clipboard for drafting a related-work section or grant: an *At a glance* list, then per paper its citekey, authors, venue and link, takeaway, lemma, key claims, limitations, plan implication, your notes and your PDF highlights with page numbers (or the abstract when there is no deep read yet). Citekeys match the BibTeX export of the same selection, so `[@key]` (Pandoc / Quarto) or `\cite{key}` (LaTeX) just works. **Download packet (.md)** saves it with the BibTeX appended. Up to 300 papers, oldest first.
 
 ---
 
@@ -135,6 +137,11 @@ Commonplace automatically links papers to canonical concepts using an **embeddin
   - Inspect **In Our Library (N)** papers by each PI and pull their **180-day Recent Papers** from OpenAlex with 1-click import.
   - Pinned PIs are polled directly via `--sources authors` (buzzword-proof recall) and tracked by **Lab Pivot Radar** when a lab shifts into a new direction.
 - **Research Plans (Optional Overlay):** Tie papers to active manuscripts, grants, or thesis aims without cluttering your general knowledge base. Leave empty if you only want topic-based tracking.
+- **Topic primers:** the **Primer** button on a topic card opens a ~2-minute introduction: *In two minutes*, mental models, core trade-offs, why it matters to your work, 3–5 papers in your library to start with (clickable) and 3–5 explainers worth your time, grounded in 2–3 vetted sources. A topic without one shows **Add primer** (or **Primer queued**). Three ways to get it:
+  - **Queue for daily agent run** (default, no API cost): topics you create here are queued automatically, and the scheduled deep-read sweep writes up to 2 queued primers per run with web research. **Refresh in daily agent run** asks for a new version; the current one stays until then.
+  - **Synthesize Now**: writes it right away with a heavier API model and web search (by default the newest `gpt-6.x-sol` on OpenAI, else the newest `gemini-x-neon` on Gemini; needs a key in `.env`). It asks first, because these models cost more; dead links are unlinked before saving.
+  - **Copy prompt ($0)**: paste it into Antigravity or Claude Code to write it now with the same instructions.
+  Papers cited as `[[slug]]` that are not in your library are unlinked. Promoting an Emerging Signal keeps its primer.
 - **Emerging Signals & Primers:** Surfaces **Convergence** clusters (multi-group momentum inside your scope) and **Horizon** signals (breakout trends outside your scope) with readable blog-style Primer pages you can **Promote to Active Topic**, **Watch**, or **Dismiss**.
 
 ---
