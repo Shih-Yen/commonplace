@@ -914,19 +914,20 @@ export const PaperModal: React.FC<Props> = ({ slug, onClose, onOpenPaper, onOpen
                   Plan: {p.name}
                 </span>
               ))}
-              <div className="ml-auto flex items-center gap-1.5">
+              <div className="ml-auto flex flex-wrap items-center justify-end gap-1.5">
                 {allCollections.map((c) => {
                   const active = paper.collections.some((pc) => pc.slug === c.slug)
                   return (
                     <button
                       key={c.slug}
                       onClick={() => toggleCollection(c.slug)}
-                      className={`text-xs px-2 py-0.5 rounded border transition ${
+                      className={`text-xs px-2 py-0.5 rounded border transition whitespace-nowrap inline-flex items-center gap-1 ${
                         active
                           ? 'bg-stone-800 text-white border-stone-800'
                           : 'bg-white text-stone-500 border-stone-200 hover:border-stone-400'
                       }`}
                     >
+                      <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ backgroundColor: c.color }} />
                       {active ? '✓ ' : '+ '}
                       {c.name}
                     </button>
@@ -939,7 +940,7 @@ export const PaperModal: React.FC<Props> = ({ slug, onClose, onOpenPaper, onOpen
                       setNewCollectionError(null)
                     }}
                     title="Create a collection and add this paper to it"
-                    className="text-xs px-2 py-0.5 rounded border border-dashed border-stone-300 text-stone-400 hover:text-stone-700 hover:border-stone-400"
+                    className="text-xs px-2 py-0.5 rounded border border-dashed border-stone-300 text-stone-400 hover:text-stone-700 hover:border-stone-400 whitespace-nowrap"
                   >
                     + New…
                   </button>

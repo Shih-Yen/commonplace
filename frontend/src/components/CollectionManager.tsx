@@ -90,7 +90,8 @@ export const CollectionManager: React.FC<Props> = ({ collections, onChanged, onD
     const n = c.paper_count || 0
     const ok = window.confirm(
       `Delete the collection "${c.name}"?\n\n` +
-        (n ? `Its ${n} paper${n === 1 ? '' : 's'} stay in your library; they just leave this collection.\n\n` : '') +
+        (n === 1 ? 'Its paper stays in your library; it just leaves this collection.\n\n' : '') +
+        (n > 1 ? `Its ${n} papers stay in your library; they just leave this collection.\n\n` : '') +
         'This cannot be undone.',
     )
     if (!ok) return
