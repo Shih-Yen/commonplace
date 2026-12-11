@@ -39,7 +39,7 @@ For each extracted post:
 1. **If it links to a paper** (arXiv, bioRxiv, medRxiv, DOI, Nature/Science/Cell/NEJM/Lancet):
    - Resolve full bibliographic metadata via `rf lookup "<url or doi>"`.
    - If `already_in_db: true`: skip (or note LinkedIn buzz in summary).
-   - If new: include author's LinkedIn commentary as context, assign matching active topics from `config/topics.yaml`, and upsert via `rf upsert-papers` with `source_channel: "linkedin"`.
+   - If new: include author's LinkedIn commentary as context, assign matching active topics from `config/topics.yaml`, attach 1–3 concepts (resolved with `rf resolve-concepts`, with an `overview` for any new concept; see "Concepts on every paper" in `skills/daily-feed/SKILL.md`), and upsert via `rf upsert-papers` with `source_channel: "linkedin"`.
 2. **If it is a high-signal non-paper research insight** (e.g. lab benchmark release, FDA/NIH policy update, dataset launch, substantive methodology thread by a tracked researcher):
    - Upsert as `is_non_paper: true, source_channel: "linkedin"` with `url: post_url`, `key_takeaway`, and matching active topics.
 

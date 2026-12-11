@@ -8,7 +8,7 @@ import time
 from typing import Any
 
 from backend.config import CONCEPT_AUTO_REUSE_THRESHOLD
-from backend.db.concepts import refresh_concept_counts_and_tiers, resolve_concept
+from backend.db.concepts import refresh_concept_counts_and_tiers, resolve_concept, write_overview
 from backend.db.embeddings import embed_single_concept, embed_single_paper, embed_single_survey
 from backend.db.schema import sync_concept_fts, sync_paper_fts, sync_survey_fts
 from backend.ingest.provenance import format_authors_preserving_last, infer_senior_from_authors_str
@@ -27,6 +27,7 @@ def upsert_papers_batch(conn: sqlite3.Connection, items: list[dict[str, Any]]) -
     added, updated = 0, 0
     slugs: list[str] = []
     touched_concepts: set[int] = set()
+    new_concepts: list[dict[str, Any]] = []
 
     for it in items:
         title = (it.get("title") or "").strip()
@@ -166,7 +167,7 @@ def upsert_papers_batch(conn: sqlite3.Connection, items: list[dict[str, Any]]) -
             cname = c_entry["name"] if isinstance(c_entry, dict) else str(c_entry)
             cnote = c_entry.get("note", "") if isinstance(c_entry, dict) else ""
             cdesc = c_entry.get("overview", "") if isinstance(c_entry, dict) else ""
-            cid = _link_or_create_concept_gated(conn, cname, cdesc)
+            cid = _link_or_create_concept_gated(conn, cname, cdesc, report=new_concepts)
             if cid:
                 conn.execute(
                     "INSERT OR IGNORE INTO paper_concepts (paper_id, concept_id, contribution_note) VALUES (?, ?, ?)",
@@ -181,40 +182,92 @@ def upsert_papers_batch(conn: sqlite3.Connection, items: list[dict[str, Any]]) -
     if touched_concepts:
         refresh_concept_counts_and_tiers(conn, list(touched_concepts))
     conn.commit()
-    return {"added": added, "updated": updated, "slugs": slugs}
+    return {"added": added, "updated": updated, "slugs": slugs, **_concept_report(new_concepts)}
 
 
-def _link_or_create_concept_gated(conn: sqlite3.Connection, name: str, overview: str = "") -> int | None:
-    """Resolve concept through embedding gate before creating a new minor concept."""
+def _concept_report(new_concepts: list[dict[str, Any]]) -> dict[str, Any]:
+    """What the agent should know about concepts this save created (see skills/*/SKILL.md)."""
+    if not new_concepts:
+        return {}
+    out: dict[str, Any] = {"new_concepts": new_concepts}
+    missing = [c["slug"] for c in new_concepts if not c["has_overview"]]
+    if missing:
+        out["concepts_missing_overview"] = missing
+        out["note"] = (
+            "New concepts need a 1-2 sentence description: pass `overview` with each new concept, or run "
+            "`rf save-concept-overview --slug <slug> --file <file>` for the ones listed."
+        )
+    return out
+
+
+def _link_or_create_concept_gated(
+    conn: sqlite3.Connection, name: str, overview: str = "", report: list[dict[str, Any]] | None = None
+) -> int | None:
+    """Resolve concept through embedding gate before creating a new minor concept.
+
+    A description passed for an existing concept that has none fills it in. Concepts created here are
+    appended to `report` (slug, whether they got a description, and the closest existing concept).
+    """
     name = name.strip()
+    overview = (overview or "").strip()
     if not name:
         return None
     res = resolve_concept(conn, name, description=overview, top_k=3)
     if res["decision"] == "reuse" and res["matched_concept"]:
         cid = res["matched_concept"]["id"]
         # Append phrasing as alias if novel
-        row = conn.execute("SELECT canonical_name, aliases_json FROM concepts WHERE id = ?", (cid,)).fetchone()
+        row = conn.execute("SELECT canonical_name, aliases_json, overview FROM concepts WHERE id = ?", (cid,)).fetchone()
         if row:
             aliases = list(json.loads(row["aliases_json"] or "[]"))
             if name.lower() != row["canonical_name"].lower() and name.lower() not in {a.lower() for a in aliases}:
                 aliases.append(name)
                 conn.execute("UPDATE concepts SET aliases_json = ? WHERE id = ?", (json.dumps(aliases), cid))
                 sync_concept_fts(conn, cid)
+            if overview and not (row["overview"] or "").strip():
+                write_overview(conn, cid, overview)
         return cid
 
     # Only create a new minor concept if clearly distinct (or after caller adjudicated)
     slug = _slugify(name)
-    existing = conn.execute("SELECT id FROM concepts WHERE slug = ?", (slug,)).fetchone()
+    existing = conn.execute("SELECT id, overview FROM concepts WHERE slug = ?", (slug,)).fetchone()
     if existing:
+        if overview and not (existing["overview"] or "").strip():
+            write_overview(conn, existing["id"], overview)
         return existing["id"]
     cur = conn.execute(
-        "INSERT INTO concepts (slug, canonical_name, aliases_json, tier, overview, body_md) VALUES (?, ?, '[]', 'minor', ?, ?)",
-        (slug, name, overview, f"# {name}\n\n## Overview\n{overview}\n" if overview else f"# {name}\n"),
+        """
+        INSERT INTO concepts (slug, canonical_name, aliases_json, tier, overview, body_md,
+                              overview_updated_at, overview_paper_count)
+        VALUES (?, ?, '[]', 'minor', ?, ?, CASE WHEN ? != '' THEN datetime('now') ELSE '' END, ?)
+        """,
+        (
+            slug,
+            name,
+            overview,
+            f"# {name}\n\n## Overview\n\n{overview}\n" if overview else f"# {name}\n",
+            overview,
+            # The description was written from the paper being linked now.
+            1 if overview else 0,
+        ),
     )
     cid = cur.lastrowid
     conn.commit()
     sync_concept_fts(conn, cid)
     embed_single_concept(conn, cid)
+    if report is not None:
+        near = res.get("matched_concept") or ((res.get("candidates") or [None])[0])
+        report.append(
+            {
+                "slug": slug,
+                "name": name,
+                "has_overview": bool(overview),
+                "closest_existing": (
+                    {"slug": near["slug"], "name": near["canonical_name"], "similarity": near["similarity"]}
+                    if near
+                    else None
+                ),
+            }
+        )
     return cid
 
 
@@ -395,12 +448,13 @@ def save_deep_read(conn: sqlite3.Connection, slug: str, data: dict[str, Any]) ->
     )
 
     touched_concepts: list[int] = []
+    new_concepts: list[dict[str, Any]] = []
     for c_entry in data.get("concepts") or []:
         cname = c_entry["name"] if isinstance(c_entry, dict) else str(c_entry)
         cnote = c_entry.get("note", "") if isinstance(c_entry, dict) else ""
         coverview = c_entry.get("overview", "") if isinstance(c_entry, dict) else ""
         append_md = c_entry.get("append_findings", "") if isinstance(c_entry, dict) else ""
-        cid = _link_or_create_concept_gated(conn, cname, coverview)
+        cid = _link_or_create_concept_gated(conn, cname, coverview, report=new_concepts)
         if cid:
             conn.execute(
                 "INSERT OR IGNORE INTO paper_concepts (paper_id, concept_id, contribution_note) VALUES (?, ?, ?)",
@@ -408,7 +462,10 @@ def save_deep_read(conn: sqlite3.Connection, slug: str, data: dict[str, Any]) ->
             )
             if append_md:
                 crow = conn.execute("SELECT body_md FROM concepts WHERE id = ?", (cid,)).fetchone()
-                new_body = ((crow["body_md"] or "") + f"\n\n- [[{slug}]] ({today}): {append_md}").strip()
+                # One finding line per paper: a repeat deep read replaces its earlier line.
+                old_line = re.compile(rf"^- \[\[{re.escape(slug)}\]\] \(\d{{4}}-\d{{2}}-\d{{2}}\):.*(?:\n|$)", re.M)
+                body = old_line.sub("", crow["body_md"] or "").rstrip()
+                new_body = (body + f"\n\n- [[{slug}]] ({today}): {append_md}").strip()
                 conn.execute("UPDATE concepts SET body_md = ?, updated_at = datetime('now') WHERE id = ?", (new_body, cid))
                 sync_concept_fts(conn, cid)
                 embed_single_concept(conn, cid)
@@ -419,7 +476,13 @@ def save_deep_read(conn: sqlite3.Connection, slug: str, data: dict[str, Any]) ->
     sync_paper_fts(conn, pid)
     embed_single_paper(conn, pid)
     conn.commit()
-    return {"ok": True, "slug": slug, "deep_read_date": today, "concepts_linked": len(touched_concepts)}
+    return {
+        "ok": True,
+        "slug": slug,
+        "deep_read_date": today,
+        "concepts_linked": len(touched_concepts),
+        **_concept_report(new_concepts),
+    }
 
 
 def _extract_cited_paper_slugs(conn: sqlite3.Connection, body_md: str, explicit_slugs: list[str] | None = None) -> list[int]:

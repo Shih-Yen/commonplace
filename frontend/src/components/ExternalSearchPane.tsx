@@ -137,6 +137,8 @@ export const ExternalSearchPane: React.FC<Props> = ({
     if (extQuery.trim()) runExternalSearch(extQuery, sources, sort, nextWin)
   }
 
+  // "Add & Deep-Read" gives imports the Quick Inbox treatment (starred + queued for the deep-read
+  // sweep, which writes the AI summary and assessment); "Add only" just adds the paper.
   const importSingle = async (idx: number, queueDeepRead: boolean) => {
     const it = items[idx]
     if (!it || it.in_library) return
@@ -146,6 +148,7 @@ export const ExternalSearchPane: React.FC<Props> = ({
         items: [it],
         topic_slug: activeTopicSlug || null,
         queue_deep_read: queueDeepRead,
+        star: queueDeepRead,
       })
       const newSlug = (res.slugs && res.slugs[0]) || null
       setItems((prev) =>
@@ -176,6 +179,7 @@ export const ExternalSearchPane: React.FC<Props> = ({
         items: batch,
         topic_slug: activeTopicSlug || null,
         queue_deep_read: queueDeepRead,
+        star: queueDeepRead,
       })
       const slugMap = new Map<number, string | null>()
       idxs.forEach((idx, pos) => slugMap.set(idx, res.slugs?.[pos] || null))
@@ -321,18 +325,20 @@ export const ExternalSearchPane: React.FC<Props> = ({
           {selectedIdx.size > 0 && (
             <div className="flex items-center gap-1.5">
               <button
-                onClick={() => importSelected(false)}
-                disabled={batchSaving}
-                className="px-2.5 py-1 rounded-md bg-teal-600 hover:bg-teal-700 text-white font-medium text-[11px] flex items-center gap-1"
-              >
-                <Plus className="w-3 h-3" /> Add ({selectedIdx.size})
-              </button>
-              <button
                 onClick={() => importSelected(true)}
                 disabled={batchSaving}
-                className="px-2.5 py-1 rounded-md bg-indigo-600 hover:bg-indigo-700 text-white font-medium text-[11px] flex items-center gap-1"
+                title="Add, star and queue a full deep read (the AI summary and assessment arrive with the next deep-read sweep)"
+                className="px-2.5 py-1 rounded-md bg-teal-600 hover:bg-teal-700 text-white font-medium text-[11px] flex items-center gap-1"
               >
-                <BookOpen className="w-3 h-3" /> + Deep-Read ({selectedIdx.size})
+                <BookOpen className="w-3 h-3" /> Add &amp; Deep-Read ({selectedIdx.size})
+              </button>
+              <button
+                onClick={() => importSelected(false)}
+                disabled={batchSaving}
+                title="Add without starring or queueing a deep read"
+                className="px-2.5 py-1 rounded-md border border-stone-300 bg-white hover:bg-stone-50 text-stone-700 font-medium text-[11px] flex items-center gap-1"
+              >
+                <Plus className="w-3 h-3" /> Add only ({selectedIdx.size})
               </button>
             </div>
           )}
@@ -511,24 +517,25 @@ export const ExternalSearchPane: React.FC<Props> = ({
                     ) : (
                       <>
                         <button
-                          onClick={() => importSingle(idx, false)}
+                          onClick={() => importSingle(idx, true)}
                           disabled={isSaving}
+                          title="Add, star and queue a full deep read (the AI summary and assessment arrive with the next deep-read sweep)"
                           className={`px-2.5 py-1 rounded-md disabled:opacity-50 text-[11px] font-medium flex items-center gap-1 ${
                             it.possible_duplicate
                               ? 'border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-900'
                               : 'bg-teal-600 hover:bg-teal-700 text-white'
                           }`}
                         >
-                          {isSaving ? <Loader2 className="w-3 h-3 animate-spin" /> : <Plus className="w-3 h-3" />}
-                          {it.possible_duplicate ? 'Add anyway' : 'Add'}
+                          {isSaving ? <Loader2 className="w-3 h-3 animate-spin" /> : <BookOpen className="w-3 h-3" />}
+                          {it.possible_duplicate ? 'Add anyway' : 'Add & Deep-Read'}
                         </button>
                         <button
-                          onClick={() => importSingle(idx, true)}
+                          onClick={() => importSingle(idx, false)}
                           disabled={isSaving}
-                          title="Add to library and queue for full deep-read"
-                          className="px-2 py-1 rounded-md border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 disabled:opacity-50 text-indigo-700 text-[11px] font-medium flex items-center gap-1"
+                          title="Add without starring or queueing a deep read"
+                          className="px-2 py-1 rounded-md border border-stone-200 bg-white hover:bg-stone-50 disabled:opacity-50 text-stone-600 text-[11px] font-medium flex items-center gap-1"
                         >
-                          <BookOpen className="w-3 h-3" /> + Deep-Read
+                          <Plus className="w-3 h-3" /> Add only
                         </button>
                       </>
                     )}

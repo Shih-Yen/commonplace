@@ -1,9 +1,30 @@
 import React, { useEffect, useState } from 'react'
 import { ArrowRightLeft, GitMerge, Network, RefreshCw, Search, ShieldCheck, X } from 'lucide-react'
 import { api } from '../api'
-import { ConceptDetail, ConceptSummary, MergeSuggestion } from '../types'
+import { ConceptDetail, ConceptSummary, ConceptUpkeep, MergeSuggestion } from '../types'
 import { MarkdownView } from '../components/MarkdownView'
 import { ConceptEgoGraph } from '../components/ConceptEgoGraph'
+
+// Descriptions are Markdown (bold, [[paper]] links); cards show them as plain text.
+const plainText = (md: string) =>
+  (md || '')
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
+    .replace(/\[\[([^\]|\\]+)(?:\\?\|([^\]]*))?\]\]/g, (_m, target: string, label?: string) =>
+      (label || target.replace(/^concepts\//, '')).trim(),
+    )
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replace(/\*\*|__|`/g, '')
+    .replace(/(^|\s)[#>]+\s/g, '$1')
+    .replace(/\s+/g, ' ')
+    .trim()
+
+const MERGE_REASON: Record<string, string> = {
+  embedding_similarity: 'similar meaning',
+  token_permutation: 'same words, different order',
+  new_concept_near_match: 'new concept close to an existing one',
+}
+
+const shortDate = (s: string) => (s || '').slice(0, 10)
 
 interface Props {
   initialSlug?: string | null
@@ -27,6 +48,7 @@ export const ConceptsView: React.FC<Props> = ({ initialSlug, onClearInitialSlug,
   const [recomputing, setRecomputing] = useState(false)
   const [resolveInput, setResolveInput] = useState('')
   const [resolveOut, setResolveOut] = useState<any>(null)
+  const [upkeep, setUpkeep] = useState<ConceptUpkeep | null>(null)
 
   const loadConcepts = async () => {
     const res = tier === 'bridges' ? await api.bridgeConcepts(query, 100) : await api.concepts(query, tier, 100, 0)
@@ -34,8 +56,9 @@ export const ConceptsView: React.FC<Props> = ({ initialSlug, onClearInitialSlug,
   }
 
   const loadSuggestions = async () => {
-    const res = await api.mergeSuggestions()
+    const [res, up] = await Promise.all([api.mergeSuggestions(), api.conceptUpkeep().catch(() => null)])
     setSuggestions(res.items)
+    setUpkeep(up)
   }
 
   useEffect(() => {
@@ -204,7 +227,7 @@ export const ConceptsView: React.FC<Props> = ({ initialSlug, onClearInitialSlug,
                       ))}
                     </div>
                   )}
-                  <p className="text-xs text-stone-500 line-clamp-2 mt-1">{c.overview}</p>
+                  <p className="text-xs text-stone-500 line-clamp-2 mt-1">{plainText(c.overview)}</p>
                 </button>
               ))}
             </div>
@@ -343,6 +366,21 @@ export const ConceptsView: React.FC<Props> = ({ initialSlug, onClearInitialSlug,
 
                 {/* Full Synthesis Markdown */}
                 <div className="bg-white border border-stone-200 rounded-xl p-5">
+                  {detail.overview_status && (
+                    <div
+                      className={`text-[11px] mb-3 pb-2 border-b border-stone-100 ${
+                        detail.overview_status.due ? 'text-amber-700' : 'text-stone-400'
+                      }`}
+                    >
+                      {detail.overview_status.reason === 'missing'
+                        ? detail.paper_count > 0
+                          ? 'No description yet. The daily deep-read run will write one from the linked papers.'
+                          : 'No description yet.'
+                        : `Description updated ${shortDate(detail.overview_status.written_at) || 'at import'}`}
+                      {detail.overview_status.reason === 'new_evidence' &&
+                        ` · ${Math.max(detail.overview_status.new_findings, detail.overview_status.new_papers)} papers added or deep-read since, so the daily deep-read run will revise it`}
+                    </div>
+                  )}
                   <MarkdownView
                     content={detail.body_md || detail.overview}
                     onOpenPaper={onOpenPaper}
@@ -417,6 +455,27 @@ export const ConceptsView: React.FC<Props> = ({ initialSlug, onClearInitialSlug,
               )}
             </div>
 
+            {/* Upkeep summary: weekly hygiene (rf hygiene) and description rewrites (rf concept-queue) */}
+            {upkeep && (
+              <div className="bg-white border border-stone-200 rounded-xl p-4 text-xs text-stone-600 space-y-1">
+                <div className="text-sm font-semibold text-stone-900">Upkeep</div>
+                <div>
+                  Weekly check (merge suggestions and tiers):{' '}
+                  {upkeep.last_hygiene_run ? `last run ${shortDate(upkeep.last_hygiene_run)}` : 'never run'}. The daily
+                  deep-read run starts it when the last one is a week old.
+                </div>
+                <div>
+                  Descriptions due for a rewrite: <strong>{upkeep.descriptions_due}</strong>
+                  {upkeep.descriptions_missing > 0 && ` (${upkeep.descriptions_missing} have none yet)`}. The daily
+                  deep-read run rewrites a few each day from the linked papers and their findings.
+                </div>
+                <div>
+                  Concepts without papers: {upkeep.concepts_without_papers} (Archive tier). They are kept so a matching
+                  paper can link to them again; <code className="font-mono">./rf prune-concepts</code> lists them.
+                </div>
+              </div>
+            )}
+
             {/* Near-Duplicate Merge Queue */}
             <div className="flex items-center justify-between">
               <div>
@@ -445,7 +504,7 @@ export const ConceptsView: React.FC<Props> = ({ initialSlug, onClearInitialSlug,
                       <span className="px-2 py-0.5 rounded bg-amber-50 text-amber-800 font-mono font-semibold">
                         sim {s.similarity}
                       </span>
-                      <span className="text-stone-400">{s.reason}</span>
+                      <span className="text-stone-400">{MERGE_REASON[s.reason] || s.reason}</span>
                     </div>
                     <div className="flex items-center gap-2">
                       <button
@@ -477,7 +536,7 @@ export const ConceptsView: React.FC<Props> = ({ initialSlug, onClearInitialSlug,
                       </div>
                       <div className="font-semibold text-stone-900 text-sm">{s.source_name}</div>
                       <div className="font-mono text-[11px] text-stone-400">{s.source_slug}</div>
-                      <p className="text-stone-600 mt-1 line-clamp-2">{s.source_overview}</p>
+                      <p className="text-stone-600 mt-1 line-clamp-2">{plainText(s.source_overview)}</p>
                     </div>
                     <div className="bg-emerald-50/40 border border-emerald-200/60 rounded-lg p-3">
                       <div className="text-[10px] uppercase font-semibold text-emerald-700 mb-1">
@@ -485,7 +544,7 @@ export const ConceptsView: React.FC<Props> = ({ initialSlug, onClearInitialSlug,
                       </div>
                       <div className="font-semibold text-stone-900 text-sm">{s.target_name}</div>
                       <div className="font-mono text-[11px] text-stone-400">{s.target_slug}</div>
-                      <p className="text-stone-600 mt-1 line-clamp-2">{s.target_overview}</p>
+                      <p className="text-stone-600 mt-1 line-clamp-2">{plainText(s.target_overview)}</p>
                     </div>
                   </div>
                 </div>

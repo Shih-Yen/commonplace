@@ -42,7 +42,11 @@ Each digest is structured for a 6–10 minute high-signal scan rather than an en
 
 ### Local Hybrid Search & Facet Filters
 - Combines **SQLite FTS5 (BM25)** and **local 384-dim ONNX vector search** (`BAAI/bge-small-en-v1.5`) across titles, abstracts, deep-read syntheses, personal notes, and synced PDF highlights.
-- Switch search modes (**Hybrid · Semantic · Keyword**) and filter by Status (`Unread`, `Starred`, `Deep-Read`, `Has Code`, `Has PDF`), Confidence, Topic, Research Plan, Collection, Modality, Dataset, Venue, or Year range.
+- Switch search modes (**Hybrid · Semantic · Keyword**) and filter by Status (`Unread`, `Starred`, `Deep-Read`, `Has Code`, `Has PDF`, `Stale Gems`, `Retracted`, `Archived`), Confidence, Topic, Research Plan, Collection, Modality, Dataset, Venue, or Year range.
+- Once you have more than 8 topics and plans, a **Filter topics & plans…** box above the sidebar list narrows it by name.
+- **Archived** papers are hidden from results, search, Ask and exports until you tick the **Archived** filter.
+- **Advanced search:** click **Advanced** for EndNote-style rows. Pick a field (Any field, Title, Author, Affiliation, Venue, Year, Abstract, Deep read, Notes & highlights, Dataset, DOI / arXiv / PMID), type a value, and combine rows with **AND**, **OR** or **NOT** (read left to right; start the first row with **Not** to exclude). Words in a row must all appear; put a phrase in "double quotes". Years take `2021`, `2019-2023`, `>=2020` or `<2015`. The query shows as an *advanced:* chip (click it to edit) and works together with the keyword box and the other filters; Ask, exports and the synthesis packet use it too.
+- **Collections** work like tags: a paper can be in any number of them. Click **Manage** beside the sidebar's *Collections* heading to add a collection, rename one (click its name), change its color (click the dot) or delete it (its papers stay in your library). *Cite in Grant*, *Baselines & Benchmarks* and *Must Read* are only starting points; rename or delete them like any other.
 
 ### Ask My Library (`$0` Local Handoff or Optional LLM)
 - Enter a research question and click **Ask My Library**.
@@ -51,7 +55,8 @@ Each digest is structured for a 6–10 minute high-signal scan rather than an en
 
 ### External Literature Split-View
 - Click **External Search** to open a side-by-side pane querying **OpenAlex**, **arXiv**, and **PubMed** simultaneously.
-- Every external result runs through **4-way duplicate detection** (DOI, arXiv ID, normalized title, and ONNX semantic near-duplicate) and **deterministic credibility screening** before 1-click import into your library (optionally assigning a Topic and queueing for Deep-Read).
+- Every external result runs through **4-way duplicate detection** (DOI, arXiv ID, normalized title, and ONNX semantic near-duplicate) and **deterministic credibility screening** before 1-click import into your library (optionally assigning a Topic).
+- **Add & Deep-Read** (the main button) stars the paper and queues a full deep read, like a Quick Inbox save, so it gets the AI summary and assessment. **Add only** just adds it.
 
 ### Scoped Citation Export (`.bib` · `.ris` · `.json`)
 - Click **`Export Citations (N) ▾`** in the results bar to export **only the papers matching your active filter** (e.g., one Collection, Starred papers, a Topic, a Research Plan, a Search query, or the full library):
@@ -59,6 +64,7 @@ Each digest is structured for a 6–10 minute high-signal scan rather than an en
   - **RIS (`.ris`)** — EndNote (double-click imports directly on macOS), Zotero, Paperpile, Mendeley.
   - **CSL-JSON (`.json`)** — Pandoc, Quarto, Zotero, Obsidian.
 - Export buttons are also available on every **Topic**, **Research Plan**, **Living Survey**, and individual **Paper Detail** modal.
+- **Synthesis packet** (same menu): **Copy synthesis packet** puts one Markdown block on the clipboard for drafting a related-work section or grant: an *At a glance* list, then per paper its citekey, authors, venue and link, takeaway, lemma, key claims, limitations, plan implication, your notes and your PDF highlights with page numbers (or the abstract when there is no deep read yet). Citekeys match the BibTeX export of the same selection, so `[@key]` (Pandoc / Quarto) or `\cite{key}` (LaTeX) just works. **Download packet (.md)** saves it with the BibTeX appended. Up to 300 papers, oldest first.
 
 ---
 
@@ -69,14 +75,18 @@ Each digest is structured for a 6–10 minute high-signal scan rather than an en
 Click any paper anywhere in the app to open the slide-over **Paper Detail** drawer:
 
 - **Quick Actions:** `Mark Read`, `Star`, `Queue Deep-Read` / `Deferred · Cancel`, `Not Relevant` (feeds negative taste penalty in future sweeps), `BibTeX` (1-click copy), and `Cite ▾` (download `.bib` / `.ris` / `.json`).
+- **Collections:** the buttons at the right of the tag row add the paper to a collection or take it out; **+ New…** creates a collection and adds the paper to it.
 - **Inline Confidence Editing:** Click the pencil icon beside the Confidence badge to adjust `High / Medium / Low` and your rationale anytime.
 - **Pin PI to Key Labs:** Click **Pin to Key Labs** beside the senior/corresponding author to pin (or unpin) that PI across one or more active topics in one multi-select picker.
 - **Multi-PDF Management:** Attach a primary PDF (`Main Paper`) plus any number of labeled supplemental PDFs (`Supplement`, `Rebuttal`, `Appendix`). Inline-rename labels, replace files in-place, promote any attachment to primary, or delete from disk.
 - **Reveal & Save As:** Each attachment row has **Reveal** (shows the file in Finder) and **Save As** (downloads a copy named `FirstAuthor_Year_slug.pdf`, handy for colleagues or an external LLM).
 - **Key Figures:** The paper page shows up to 4 **Key Figures**. They are picked automatically when a PDF is added, from the same caption-anchored detection the reader uses: main-text figures by number (Figure 1 is usually the overview), then supplementary figures, then tables. Partial crops and repeated appendix labels are skipped. To choose different ones, star them in the reader's **Figures** tab (see below); your choice is never overwritten by automatic refreshes, and hand-picked sets from deep reads are kept too.
+- **Deep read queued:** While a paper waits for the deep-read sweep, a banner says what is still to come. Papers you import yourself (browser extension, External Search, reader references) start with the abstract as their summary and an automatic confidence score; the deep read replaces both. **Deep-read now ($0)** copies a prompt for Antigravity or Claude to deep-read the paper right away with the same skill as the sweep.
+- **Archive & Delete:** The archive button (next to *Not Relevant*) hides a paper from Library, search, Ask and the deep-read queue while keeping its digest, concept and collection links; **Unarchive** brings it back. An archived paper's banner also offers **Delete permanently**, which removes the paper, its notes, its PDFs and its images after a confirmation (digests keep their text). Only a backup can bring it back.
+- **Retracted:** If the retraction check (Queue & Health) finds that OpenAlex marks the paper retracted, the page shows a red **Retracted** banner and Library cards a **Retracted** badge.
 - **Native App Plan B:** Click **Native App** to open the actual file on disk in macOS Preview (or your OS default PDF app). After saving in Preview, click **Sync Notes** to extract highlights via PyMuPDF and optionally append them to **Personal Notes**.
 - **Optional browser extension:** If the [`extension/`](../extension/README.md) plugin is installed:
-  - **Import to Library** from its toolbar popup on any article, DOI, arXiv, bioRxiv or PubMed page (or an open PDF tab). It resolves the metadata, checks your library for duplicates, suggests topics and attaches the PDF when it can, without going through the Inbox.
+  - **Import to Library** from its toolbar popup on any article, DOI, arXiv, bioRxiv or PubMed page (or an open PDF tab). It resolves the metadata, checks your library for duplicates, suggests topics and attaches the PDF when it can, without going through the Inbox. **Star** and **Queue deep-read** are on by default, so the paper gets the same AI summary and assessment as a Quick Inbox save.
   - **`Open & Catch PDF`** buttons appear on papers without a PDF. They open the publisher page in a side-by-side window with your institutional SSO/VPN session, upload the PDF straight into Commonplace, delete the redundant `~/Downloads` copy *only after the upload succeeds*, and bring Commonplace back to the front.
 
 ### In-App Reader
@@ -92,7 +102,7 @@ Click **Read PDF** to open Mozilla's full PDF.js viewer inside Commonplace (high
   - Click a card to open a floating, zoomable figure window with previous/next and **Ask about this figure**.
   - **Pin** keeps one figure in a strip while you read the text about it; the crosshair jumps to it in the PDF.
   - **★** marks a figure as a Key Figure on the paper page (up to 4). The line above the list says where the current Key Figures came from, with **Reset to automatic** after you choose your own.
-- **References:** The paper's bibliography. Entries already in your library are badged *In Library*; others can be resolved and imported in one click. Clicking an in-text citation shows its reference card.
+- **References:** The paper's bibliography. Entries already in your library are badged *In Library*; others can be resolved and imported in one click (starred and queued for a deep read). Clicking an in-text citation shows its reference card.
 - **Ask this paper:** Ask about methods, proofs or assumptions. Answers are grounded in the paper's notes and page-tagged full text and cite pages as `[p. N]`; you can limit the page range or attach a selected passage or figure. A provider menu picks the configured LLM. Without an LLM key (or by choice), **$0 Copy** puts the grounded context and your question on the clipboard for Antigravity or Claude.
 - **Selecting text** shows a small popover to append the passage to Personal Notes or ask about it.
 - The header also has **Reveal in Finder**, **Save As** (downloads the last saved version, so save first to include new highlights), **Native App** and a PDF switcher for papers with several attachments.
@@ -109,7 +119,10 @@ Commonplace automatically links papers to canonical concepts using an **embeddin
 
 - **Tiers & Cross-Topic Bridges:** Concepts are organized into **Hubs** (high-connectivity core ideas), **Cross-Topic Bridges** (concepts spanning `≥ 2` active topics), **Minor**, and **Archive**.
 - **Connected Concepts & Static 1-Hop Local Graph:** Every concept page lists its **Topics Spanned** and top co-occurring concepts ranked by shared papers. Toggle **Local Graph** for an opt-in static SVG 1-hop ego-graph (zero idle CPU, hover highlighting, click any neighbor node to jump).
-- **Merge Hygiene:** Review near-duplicate concept pairs suggested by local ONNX similarity, merge them in one click (preserving all paper links and aliases), or dismiss false positives.
+- **Merge Hygiene:** Review near-duplicate concept pairs suggested by local ONNX similarity, merge them in one click (preserving all paper links and aliases), or dismiss false positives. Each pair says why it was suggested; *new concept close to an existing one* flags concepts the daily feed created in the last 45 days that probably duplicate an older one. The daily deep-read sweep refreshes this list once a week (**Re-scan Duplicates** does it now).
+  - *Chains:* if one pair folds A into B and another folds B into C, merge A into B first. Merging B into C first drops the A → B suggestion, and A stays a separate concept (a known issue, see the ROADMAP). Links to a merged concept's old name also stop opening for now.
+- **Descriptions that keep up:** every new concept arrives with a short description, and the concept page says when its description was last updated. Once two or more papers have been added or deep-read since, the daily deep-read sweep rewrites it from the linked papers and their findings (up to 5 a day; the previous text is kept, and `./rf save-concept-overview --slug <slug> --revert` restores it). The **Upkeep** box at the top of Concept Hygiene shows the last weekly check, how many descriptions are due and how many concepts have no papers.
+- **Concepts without papers** sit in the **Archive** tier, where a matching new paper can pick them up again. `./rf prune-concepts` lists them with a keep/delete suggestion; `./rf prune-concepts --apply --slug <slug>` deletes one (never one with papers or your notes).
 
 ---
 
@@ -117,6 +130,8 @@ Commonplace automatically links papers to canonical concepts using an **embeddin
 
 ![Topics & Key Labs Hall of Fame](assets/screenshots/04-topics-labs.png)
 
+- **Open a topic's papers:** Click a topic's or plan's name (or its *N papers →* link) to open **Search & Library** filtered to it. The **Filter topics & plans…** box at the top narrows both lists by name or description.
+- **Archive / Delete topics:** The archive button on a topic card pauses the topic and hides it here and in the Library sidebar; its papers keep the topic. **Archived topics (N)** at the bottom lists them with **Unarchive** and **Delete** (permanent, after a confirmation; the papers stay in your library and only lose the topic).
 - **Active Topics:** Each topic carries a natural-language description (embedded into ONNX vectors to score daily candidates), explicit `scope_guards`, and OpenAlex/arXiv `seed_queries`. Edit any topic inline to re-embed immediately.
 - **Backfill Local:** Click **Backfill Local** on a new or edited topic to semantically rank your existing library with an interactive similarity slider and bulk-assign matching papers.
 - **Key Labs (Hall of Fame):** Click **Key Labs** on any topic to:
@@ -125,6 +140,11 @@ Commonplace automatically links papers to canonical concepts using an **embeddin
   - Inspect **In Our Library (N)** papers by each PI and pull their **180-day Recent Papers** from OpenAlex with 1-click import.
   - Pinned PIs are polled directly via `--sources authors` (buzzword-proof recall) and tracked by **Lab Pivot Radar** when a lab shifts into a new direction.
 - **Research Plans (Optional Overlay):** Tie papers to active manuscripts, grants, or thesis aims without cluttering your general knowledge base. Leave empty if you only want topic-based tracking.
+- **Topic primers:** the **Primer** button on a topic card opens a ~2-minute introduction: *In two minutes*, mental models, core trade-offs, why it matters to your work, 3–5 papers in your library to start with (clickable) and 3–5 explainers worth your time, grounded in 2–3 vetted sources. A topic without one shows **Add primer** (or **Primer queued**). Three ways to get it:
+  - **Queue for daily agent run** (default, no API cost): topics you create here are queued automatically, and the scheduled deep-read sweep writes up to 2 queued primers per run with web research. **Refresh in daily agent run** asks for a new version; the current one stays until then.
+  - **Synthesize Now**: writes it right away with a heavier API model and web search (by default the newest `gpt-6.x-sol` on OpenAI, else the newest `gemini-x-neon` on Gemini; needs a key in `.env`). It asks first, because these models cost more; dead links are unlinked before saving.
+  - **Copy prompt ($0)**: paste it into Antigravity or Claude Code to write it now with the same instructions.
+  Papers cited as `[[slug]]` that are not in your library are unlinked. Promoting an Emerging Signal keeps its primer.
 - **Emerging Signals & Primers:** Surfaces **Convergence** clusters (multi-group momentum inside your scope) and **Horizon** signals (breakout trends outside your scope) with readable blog-style Primer pages you can **Promote to Active Topic**, **Watch**, or **Dismiss**.
 
 ---
@@ -150,6 +170,9 @@ Surveys turn your curated corpus into long-form synthesis memos, gap analyses, o
 - **Quick Inbox Capture:** Paste any paper, blog, or LinkedIn URL (or clip from the browser extension) for ingestion on the next `rf-inbox-sweep`.
 - **Safe SQLite & Config Backup:** Runs SQLite's online `.backup()` API (safe while live), mirrors your personal gitignored `config/{topics,plans,sources}.yaml`, and syncs snapshots + PDFs to your optional cloud backup directory (`RF_CLOUD_BACKUP_DIR`).
 - **Deferred Deep-Reads:** Papers that the automated sweep couldn't fetch full text for (paywalls / HTTP 403) — never fabricated from abstracts. Unblock any row via **Open & Catch PDF** (with extension) or **drag-and-drop PDF**, or click **`×`** to cancel the deep-read while keeping the paper in your library.
+- **Unfinished Reading:** three short lists with counts: **deep reads you haven't opened** (the notes are done, the paper is still unread), **papers starred 60+ days ago and still unread**, and **retracted papers**. *See all in Search & Library* opens the full list (the **Stale Gems** filter).
+- **Check for retractions:** looks up starred, plan-linked and collected papers that have a DOI in OpenAlex (its `is_retracted` flag comes from Retraction Watch and Crossref), up to 400 per click, never-checked papers first. From the terminal: `./rf check-retractions` (add `--all` for every paper with a DOI).
+- **Metadata Repair:** **Check 10 more papers** compares titles, authors, DOIs, venues and dates with Crossref (by DOI), arXiv (by ID, including the published DOI an arXiv preprint lists) or a Crossref + DBLP title search (accepted at title similarity of 0.92 or more). Each suggestion shows the old and new value and where it came from; **✓** applies it, **✕** dismisses it. Nothing changes until you apply. A DOI that another paper already has is refused and flagged as a possible duplicate. From the terminal: `./rf repair-metadata --limit 25` (or `--slug <slug>` for one paper).
 - **Pending Deep-Read Queue & Run Health Log:** Inspect upcoming deep-read priority order and recent automation run status/summaries.
 
 ### Settings & Tracked Journals (⚙)

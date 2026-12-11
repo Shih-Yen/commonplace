@@ -41,7 +41,8 @@ Accepts either a JSON **array** of paper objects or a single paper object. Dedup
     "concepts": [
       {
         "name": "Platonic Representation Hypothesis",
-        "note": "Demonstrates constructive unpaired cross-modal alignment via shared neighborhood geometry."
+        "note": "Demonstrates constructive unpaired cross-modal alignment via shared neighborhood geometry.",
+        "overview": "Required only if the concept is new: a 1-2 sentence definition of the concept (not of the paper)."
       }
     ],
     "source_channel": "feed",
@@ -58,7 +59,8 @@ Accepts either a JSON **array** of paper objects or a single paper object. Dedup
 - **`confidence_reason`:** Crisp `<= 160` char score/flag explanation shown in the Web GUI's hover/click confidence popover.
 - **`topics`:** List of active topic slugs from `config/topics.yaml` (first slug is marked `is_primary = 1`).
 - **`plans`:** Optional list of active plan slugs from `config/plans.yaml` — populate *only* when a paper genuinely affects a plan.
-- **`concepts`:** List of strings or `{ "name", "note", "overview" }` dicts; passed through the embedding-gated concept resolver (`CONCEPT_AUTO_REUSE_THRESHOLD = 0.85`) to prevent synonym duplication.
+- **`concepts`:** 1–3 per research paper, as strings or `{ "name", "note", "overview" }` dicts; passed through the embedding-gated concept resolver (`CONCEPT_AUTO_REUSE_THRESHOLD = 0.85`) to prevent synonym duplication. Resolve candidates first with `rf resolve-concepts --file <json>` (a list of names or `{"name", "desc"}`; returns `decision`, `use_name`, `matched` and, for `review`, the top 3 `candidates`). `overview` is required for a concept that does not exist yet; for an existing concept it only fills in an empty description.
+- **Output:** `{"added", "updated", "slugs"}`, plus `new_concepts` (`[{"slug", "name", "has_overview", "closest_existing"}]`) when concepts were created and `concepts_missing_overview` (slugs) when any of them got no description. `rf save-deep-read` / `save-deep-reads-dir` report the same keys per paper.
 - **`source_channel`:** `"feed"` | `"scholar-alert"` | `"linkedin-email"` | `"notion"` | `"inbox"` | `"linkedin"` | `"external-search"` | `"browser-import"`.
 - **`queue_deep_read`:** Boolean shorthand for `deep_read_status: "pending"`.
 
@@ -211,8 +213,8 @@ When using `save-deep-reads-dir`, place one JSON file per paper at `/tmp/rf_dr/d
     {
       "name": "Platonic Representation Hypothesis",
       "note": "Shows alternating Hungarian/Procrustes matching recovers cross-modal alignment without paired data.",
-      "overview": "Optional 1–2 sentence definition if creating a brand-new concept.",
-      "append_findings": "Optional dated finding paragraph appended to the hub concept page."
+      "overview": "1–2 sentence definition; required if the concept is new.",
+      "append_findings": "Optional: this paper's main result for the concept, added as a dated line on the concept page (a repeat deep read replaces it)."
     }
   ]
 }
@@ -266,7 +268,8 @@ Used optionally by `extension/` to resolve the active browser tab against the li
 
 - `POST /api/ext/v1/resolve` — normalizes page/URL identifiers (`doi`, `arxiv_id`, `pmid`, `pmcid`, `biorxiv_id`), checks exact library matches (`exists`) and semantic/title near-duplicates (`possible_duplicate`), resolves metadata via OpenAlex/arXiv, scores confidence, and suggests active topics (`new` | `unresolved`).
 - `POST /api/ext/v1/resolve-pdf` — multipart fallback (`file` + `page` JSON) for raw PDF tabs lacking URL identifiers; extracts Page-1 identifiers/title via `backend/ingest/pdf_identify.py` and runs the same resolve pipeline.
-- `POST /api/ext/v1/import` — enforces `request_id` idempotency (`ext_import_requests`), never overwrites already-existing library entries (`status: "existing"`), writes new entries via `upsert_papers_batch` with `source_channel = "browser-import"` (`is_read = 0`), and returns the upload path for optional PDF attachment (`POST /api/papers/{slug}/pdf` with sanitized `source_url`).
+- `POST /api/ext/v1/import` — enforces `request_id` idempotency (`ext_import_requests`), never overwrites already-existing library entries (`status: "existing"`), writes new entries via `upsert_papers_batch` with `source_channel = "browser-import"` (or `"reader-citation"` from the reader's References tab; `is_read = 0`), and returns the upload path for optional PDF attachment (`POST /api/papers/{slug}/pdf` with sanitized `source_url`). Body: `request_id`, `metadata`, `topic_slugs`, `queue_deep_read` (default `false`; the extension sends `true` unless unticked), `star` (default `true`, like Quick Inbox saves), `source_url`, `source_channel`.
+- `POST /api/external/import` (External Search) — `{"items": [...], "topic_slug", "queue_deep_read", "star"}`; **Add & Deep-Read** sends both flags `true`, **Add only** sends `false`.
 
 ---
 
@@ -290,6 +293,7 @@ Used by the in-app reader (`frontend/src/components/reader/`). All routes are lo
 - `GET /api/papers/{slug}/pdfs/{pdf_id}/references[?refresh=1]` — parsed bibliography (`backend/pdf/references.py`, cached in `pdf_references`) with `doi` / `arxiv_id` and `paper_id` when the entry is already in the library.
 - `POST /api/papers/{slug}/ask` — `{"question", "pdf_id"?, "pages"?: [start, end], "selection"?, "figure"?, "notes_only"?, "provider": "auto", "mode": "auto" | "handoff"}`. Grounds the answer in the paper's notes plus page-tagged PDF text (`pdf_page_text`). Returns `mode` = `answer`, `handoff` (a `$0` prompt to paste into an agent, no LLM call), or `too_long` (with `suggestions`: `notes_only`, `page_range`, `handoff`).
 - `GET /api/ask/status?provider=auto` — which LLM providers are configured.
+- `GET /api/papers/{slug}/deep-read-prompt` — `{"slug", "prompt"}`: a `$0` prompt asking a desktop agent to deep-read this paper now with `skills/deep-read-sweep/SKILL.md` and save it via `rf save-deep-read` (the **Deep-read now** button).
 
 **Tables added in v1.1.0**
 
@@ -301,3 +305,67 @@ Used by the in-app reader (`frontend/src/components/reader/`). All routes are lo
 | `ext_import_requests (request_id)` | Idempotency for `/api/ext/v1/import` |
 | `paper_pdfs.content_sha256`, `last_page`, `last_position_json`, `last_opened_at`, `source_url` | Save-conflict check, resume point, capture source |
 | `papers.key_figures_json` | Where `figures_json` came from: `""` (older set) or `{"source": "auto" \| "user", "items": [...]}` |
+
+## 8. Library Housekeeping API (v1.2.0)
+
+All local-only; none of these sets `is_read`.
+
+**Archive & delete**
+- `PATCH /api/papers/{slug}` and `PATCH /api/topics/{slug}` accept `{"is_archived": true|false}`. Archiving a topic also pauses it (`is_active = 0`); unarchiving resumes it.
+- `GET /api/papers?archived=hide|only|include` (default `hide`). Archived papers are also left out of Ask, exports, `rf queue`, `/api/queue` and `rf queue-imports`.
+- `DELETE /api/papers/{slug}?confirm=<slug>` — permanent: the paper row (topic, plan, concept, collection, survey and PDF links cascade; digest items keep their text), its FTS row and embeddings, then its PDFs, attachments and `pdfs/images/<slug>/`. Returns `{"files_removed": n}`. Without a matching `confirm` it answers `400`.
+- `DELETE /api/topics/{slug}?confirm=<slug>` — permanent; papers stay. Returns `{"papers_left_without_topic": n}`. `config/topics.yaml` is re-exported (archived topics are written with `archived: true`, and `rf init` reads that back).
+
+**Stale gems & retractions**
+- `GET /api/papers?stale=deep|starred|any` — unread papers whose deep read is done (`deep`), unread papers starred 60+ days ago (`starred`; `papers.starred_at`, or `date_added` for stars from before v1.2.0), or both. `retracted=true` lists papers marked retracted.
+- `GET /api/reading/unfinished?limit=8` — `{"deep_read_unread", "starred_unread", "retracted": {"count", "items"}, "retraction_check": {"in_scope", "checked", "last_checked"}}`.
+- `POST /api/reading/check-retractions` — `{"scope": "key" | "all", "limit": 400}`. `key` = starred, plan-linked or collected papers with a DOI. Looks them up in OpenAlex in batches of 40, never-checked first; returns `checked`, `not_found`, `failed_batches`, `retracted`, `newly_retracted`.
+
+**Collections**
+- `GET /api/collections` — every collection with `paper_count`.
+- `POST /api/collections` — `{"name", "color"?: "#rrggbb", "description"?}`. The slug comes from the name (`collection` for a name with no Latin letters; `-2`, `-3` … on a clash). `409` for a name already in use (case-insensitive), `400` for an empty name or a bad color.
+- `PATCH /api/collections/{slug}` — `{"name"?, "color"?, "description"?}`. The slug never changes, so filters (`?collection=<slug>`) and exports keep working after a rename.
+- `DELETE /api/collections/{slug}?confirm=<slug>` — returns `{"papers_unlinked": n}`; the papers stay in the library.
+- The three defaults (`cite-in-grant`, `baseline`, `must-read`) are added once per library (`app_meta.default_collections_seeded`), so a renamed or deleted default stays that way.
+
+**Metadata repair**
+- `POST /api/metadata-suggestions/scan` — `{"limit": 10, "slug"?: "..."}`: checks unchecked papers (no identifier first, then missing authors or venue) and stores suggestions. Changes no paper.
+- `GET /api/metadata-suggestions?status=pending` — `{"items": [...], "pending", "papers_total", "papers_checked"}`.
+- `POST /api/metadata-suggestions/{id}/apply` (`409` if already decided, or if the DOI belongs to another paper) and `POST /api/metadata-suggestions/{id}/dismiss`.
+
+**Advanced search**
+- `GET /api/papers?adv=<JSON>` (also `/api/export/citations`, `/api/export/packet` and `filters.adv` in `POST /api/ask`): a list of rows `{"op": "and"|"or"|"not", "field", "value"}`, combined left to right (`NOT` on the first row excludes). Fields: `any`, `title`, `author` (authors + senior author), `affiliation`, `venue`, `year` (`2021`, `2019-2023`, `>=2020`, `<2015`, `2020-`, `-2015`), `abstract`, `deep_read` (summary, claims, methods, results, limitations, takeaway, lemma, plan implication, body), `notes` (your notes + PDF highlight text), `dataset`, `identifier` (DOI, arXiv, bioRxiv, PMID, PMCID, URL; `doi.org/`, `doi:`, `arxiv:` prefixes are ignored). Words in a value are ANDed; `"quoted phrases"` stay whole; matching is case-insensitive substring. Empty rows are ignored. At most 12 rows and 200 characters per value; a bad query answers `400` with a readable `detail`.
+- `GET /api/advanced-search/fields` — `{"fields": [{"id", "label"}], "ops", "max_rows"}`.
+
+**Synthesis packet**
+- `GET /api/export/packet` — the same selection parameters as `/api/export/citations` (`slug`, `survey`, `q`, `mode` and every Library filter), plus `bibtex=true` (append a BibTeX block) and `download=true` (`Content-Disposition: <stem>-packet.md`). Returns `text/markdown` with `X-Export-Count`. At most 300 papers (oldest first, the BibTeX export's order, so citekeys match); the header says *First 300 of N* when there are more.
+
+**Topic primers**
+- `GET /api/topics/{slug}/primer` — `{"status": "none"|"queued"|"ready", "queued", "primer_md", "source": "agent"|"api"|"emerging-signal", "model", "queued_at", "generated_at", "last_error"}`. `status` is `ready` whenever a primer exists, even if a refresh is `queued`.
+- `POST /api/topics/{slug}/primer/queue` — queue (or re-queue to refresh) for the daily agent run. `DELETE` the same path cancels.
+- `POST /api/topics/{slug}/primer/synthesize` — `{"provider": "auto"}`: one call to a heavier model with web search (OpenAI Responses `web_search`, Gemini `google_search`, Anthropic `web_search`); falls back to no web search (and no external links) if the tool is refused. Model names with `x` resolve to the newest stable match from the provider's model list. External links answering 404/410, unknown hosts and local addresses are unlinked. `400` without a key, `502` when the provider fails (the message is also stored in `last_error`).
+- `GET /api/topics/{slug}/primer-prompt` — a `$0` prompt for a desktop agent. `GET /api/primers/status` — the provider and model pattern Synthesize Now would use (no network call).
+- `GET /api/topics` adds `primer_status`, `primer_queued`, `primer_generated_at`. `POST /api/topics` queues a primer for the new topic; approving an Emerging Signal with `create_topic` saves its `brief_md` as the primer (`source = emerging-signal`), or queues one when it has none.
+- CLI: `rf primer-queue [--limit 2]` (JSON), `rf primer-context --slug S` (instructions + topic + citable `[[slug]]` papers), `rf save-primer --slug S --file F [--source agent] [--model M]` (prints `unlinked_slugs`), `rf queue-primers --slug S | --all-missing`. A primer must be 200–20,000 characters; a leading `# Title` is dropped and `[[slug]]` references to papers not in the library are unlinked.
+
+**Concept upkeep**
+- A description (`concepts.overview`) is **due** when it is empty and the concept has papers, or when at least 2 papers were linked or deep-read (distinct papers with a dated finding line) after `overview_updated_at`.
+- `rf concept-queue [--limit 5] [--min-new 2]` — `{"total", "missing", "items": [{"slug", "name", "tier", "paper_count", "reason": "missing"|"new_evidence", "new_findings", "new_papers", "written_at"}]}`, missing first, then most new evidence.
+- `rf concept-context --slug S` — writing rules, the current description, findings since and before it, up to 20 linked papers (deep-read first) and related concepts with citable `[[paper-slug]]` / `[[concepts/slug|Name]]` links.
+- `rf save-concept-overview --slug S --file F` — 60–4,000 characters; a leading title or `## Overview` heading is dropped and unknown links are unlinked (`unlinked_slugs`). Also rewrites the page's `## Overview` section (added if missing; dated finding lines are kept), stores the old text in `overview_prev` and re-embeds the concept. `--revert` swaps the two texts back. `PATCH /api/concepts/{slug}` with `overview` takes the same path.
+- `rf hygiene [--if-older-than DAYS]` — refreshes tiers and merge suggestions and logs a `concept-hygiene` run; skipped (`"skipped": true`) when the last run is newer than DAYS. Suggestion reasons: `embedding_similarity` (≥ 0.89), `token_permutation`, `new_concept_near_match` (created in the last 45 days after any vault import, ≤ 1 paper, nearest concept ≥ 0.805; the new concept is the merge source). `POST /api/concepts/hygiene/recompute` runs it too.
+- `GET /api/concepts/upkeep` — `{"last_hygiene_run", "descriptions_due", "descriptions_missing", "merge_suggestions_pending", "concepts_without_papers"}`. `GET /api/concepts/{slug}` adds `overview_status` (`due`, `reason`, `written_at`, `new_findings`, `new_papers`, `has_previous`).
+- `rf prune-concepts` — dry run: concepts with no papers, each with `overview_chars`, `inbound_links` (pages linking to it), `has_notes`, `suggestion` (`delete` for leftover files and probes or entries with no description, notes or links; else `keep`) and `why`. `--apply --slug S [--slug T]` or `--apply --suggested` deletes; concepts with papers or notes are refused.
+
+**Tables and columns added in v1.2.0**
+
+| Table / column | Purpose |
+| :--- | :--- |
+| `papers.is_archived`, `topics.is_archived` | Archive flag (hidden from active views, links kept) |
+| `papers.starred_at` | When the paper was starred (`''` for older stars) |
+| `papers.retraction_status`, `retraction_checked_at` | `''` unchecked or not in OpenAlex, `ok`, `retracted`; time of the last lookup |
+| `papers.metadata_checked_at` | Last metadata-repair lookup |
+| `app_meta (key)` | One-off app state: `default_collections_seeded`, `concept_overview_baseline` |
+| `topic_primers (topic_id)` | `status` (`queued` / `ready`), `primer_md`, `source`, `model`, `queued_at`, `generated_at`, `last_error`; deleted with its topic, not exported to `topics.yaml` |
+| `metadata_suggestions (paper_id, field, proposed_value)` | `current_value`, `source` (Crossref / arXiv / DBLP), `basis` (`doi`, `arxiv`, `arxiv-published-doi`, `title`), `similarity`, `note`, `status` (`pending` / `applied` / `dismissed`) |
+| `concepts.overview_updated_at`, `overview_paper_count`, `overview_prev` | When the description was last written (existing ones: the concept's creation), the paper count then, and the text it replaced |

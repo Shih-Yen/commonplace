@@ -188,9 +188,13 @@
             <select id="importTopicSelect" class="field-select">
               <option value="">No topic (assign later)</option>
             </select>
-            <div class="row" style="justify-content: flex-start; gap: 12px;">
-              <label class="chk-row">
-                <input id="importQueueChk" type="checkbox" style="margin: 0;" />
+            <div class="row" style="justify-content: flex-start; gap: 6px 12px; flex-wrap: wrap;">
+              <label class="chk-row" title="Starred papers go first in the deep-read queue (Quick Inbox saves are starred too)">
+                <input id="importStarChk" type="checkbox" checked style="margin: 0;" />
+                <span>Star</span>
+              </label>
+              <label class="chk-row" title="The next deep-read sweep adds the AI summary, key claims and assessment">
+                <input id="importQueueChk" type="checkbox" checked style="margin: 0;" />
                 <span>Queue deep-read</span>
               </label>
               <label class="chk-row">

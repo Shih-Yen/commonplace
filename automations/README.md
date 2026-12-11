@@ -13,7 +13,7 @@ flowchart LR
     A["08:00 (every 2d)<br/>rf-daily-feed"] -->|"Discovers & ranks papers<br/>Writes v2 Digest"| DB[(SQLite + ONNX)]
     B["08:15 (daily)<br/>rf-inbox-sweep"] -->|"Gmail / Notion / GUI Inbox<br/>Queues deep-reads"| DB
     DB --> C["08:30 (daily)<br/>rf-deep-read-sweep"]
-    C -->|"Full-text PDF reading<br/>Concept linking + backup"| DB
+    C -->|"Full-text PDF reading<br/>Concept linking, descriptions,<br/>weekly hygiene + backup"| DB
     D["09:00 (Mon/Thu, optional)<br/>rf-linkedin-sweep"] -->|"Bounded read-only scan"| DB
 ```
 
@@ -21,7 +21,7 @@ flowchart LR
 | :--- | :--- | :--- | :--- | :--- |
 | **`rf-daily-feed`** | `0 8 */2 * *` *(08:00 every 2 days)* | Shell, File R/W, Web Search | — | [`skills/daily-feed/SKILL.md`](../skills/daily-feed/SKILL.md) |
 | **`rf-inbox-sweep`** | `15 8 * * *` *(08:15 daily)* | Shell, File R/W | Gmail (`readonly`), Notion MCP, Web Search | [`skills/inbox-sweep/SKILL.md`](../skills/inbox-sweep/SKILL.md) |
-| **`rf-deep-read-sweep`** | `30 8 * * *` *(08:30 daily)* | Shell, File R/W | `paperclip` CLI, Subagents | [`skills/deep-read-sweep/SKILL.md`](../skills/deep-read-sweep/SKILL.md) |
+| **`rf-deep-read-sweep`** | `30 8 * * *` *(08:30 daily; concept hygiene inside it runs weekly)* | Shell, File R/W, Web Search *(for topic primers)* | `paperclip` CLI, Subagents | [`skills/deep-read-sweep/SKILL.md`](../skills/deep-read-sweep/SKILL.md) + [`skills/topic-primer/SKILL.md`](../skills/topic-primer/SKILL.md) |
 | **`rf-linkedin-sweep`** *(optional)* | `0 9 * * 1,4` *(09:00 Mon/Thu)* | Browser subagent, Shell, File R/W | — | [`skills/linkedin-sweep/SKILL.md`](../skills/linkedin-sweep/SKILL.md) |
 
 > **Why stagger by 15 minutes?** `rf-daily-feed` and `rf-inbox-sweep` both enqueue starred/high-priority papers into SQLite; running `rf-deep-read-sweep` 15 minutes later lets it pick up that morning's newly queued items in one pass without write contention.
@@ -75,6 +75,7 @@ Open this cloned repository in **Google Antigravity**, **Claude Code / Cowork**,
    ln -s "$PWD/skills/inbox-sweep" ~/.agents/skills/rf-inbox-sweep
    ln -s "$PWD/skills/deep-read-sweep" ~/.agents/skills/rf-deep-read-sweep
    ln -s "$PWD/skills/linkedin-sweep" ~/.agents/skills/rf-linkedin-sweep
+   ln -s "$PWD/skills/topic-primer" ~/.agents/skills/rf-topic-primer
    ```
 2. Invoke `/automation` for each entry in [`schedules.yaml`](schedules.yaml), pasting its `cron` (or your custom cadence from the table above), your local timezone, and its `prompt` (with `<REPO_ROOT>` replaced by your actual clone path).
 3. **Optional plugins:**
@@ -93,6 +94,9 @@ If you run a headless CLI agent (e.g., `claude -p`, `gemini -p`, or a custom run
 ```cron
 # Daily consistent SQLite online backup (+ optional cloud mirror) at 23:30
 30 23 * * * /path/to/commonplace/scripts/backup.sh >> /path/to/commonplace/data/backup.log 2>&1
+# Concept hygiene (tiers + merge suggestions); the deep-read sweep already runs it weekly, so this is
+# only needed if you don't schedule that sweep
+0 9 * * 0 /path/to/commonplace/rf hygiene --if-older-than 6 >> /path/to/commonplace/data/hygiene.log 2>&1
 ```
 
 ---
@@ -104,7 +108,7 @@ Every agent running against Commonplace **must** preserve these 6 invariants:
 1. **Never set `is_read = true`:** Read state belongs strictly to the human reader. `upsert_papers_batch` and `save_digest` enforce `is_read = 0` on inserts.
 2. **Never fabricate a deep-read from an abstract:** If a paywalled paper has no local PDF and cannot be fetched via `paperclip` or open access, call `./rf defer-paper --slug <slug> --reason "..."`. The paper appears in **Queue & Health → Deferred** where you can unblock it via drag-and-drop or the optional [Commonplace PDF Catcher](../extension/README.md) browser extension.
 3. **Never scan for pending deep-reads by grepping files:** Always use `./rf queue --limit 10` (SQLite orders by starred → local PDF ready → confidence → oldest).
-4. **Always resolve concepts before creating new ones:** Call `./rf resolve-concept "<name>" --desc "<1-sentence>"` (or rely on the built-in embedding gate in `writer.py`) so synonyms merge into existing hubs instead of fragmenting the concept graph.
+4. **Always resolve concepts before creating new ones, and describe new ones:** Call `./rf resolve-concepts --file <json>` (or `./rf resolve-concept "<name>" --desc "<1-sentence>"`, or rely on the built-in embedding gate in `writer.py`) so synonyms merge into existing hubs instead of fragmenting the concept graph, and pass an `overview` with every concept that does not exist yet.
 5. **Always apply `config/quality-heuristics.md` before picking Top Picks / Big Picture themes:** Tier-3 caution venues (*Scientific Reports*, *Cureus*, *Heliyon*, *PLOS ONE*, *MDPI*, *Frontiers*) default to `low` and are barred from Peer-Reviewed Top Picks; empty "Potemkin" GitHub repos incur `-1.5`; every paper carries a crisp `confidence_reason` (`<= 160` chars) for the UI screening popover.
 6. **Use prefix-matchable single CLI commands in unattended runs:** Write JSON files via file-write tools (never bash heredocs) and call `./rf save-deep-reads-dir --dir /tmp/rf_dr` in one command (never a bash `for` loop).
 

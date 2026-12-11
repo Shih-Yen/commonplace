@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
+from datetime import datetime, timezone
 from typing import Any
 
 import numpy as np
@@ -12,6 +13,8 @@ from backend.config import (
     CONCEPT_AUTO_REUSE_THRESHOLD,
     CONCEPT_HUB_MIN_PAPERS,
     CONCEPT_MERGE_SUGGEST_THRESHOLD,
+    CONCEPT_NEW_NEAR_MATCH_THRESHOLD,
+    CONCEPT_NEW_WINDOW_DAYS,
     CONCEPT_REVIEW_THRESHOLD,
 )
 from backend.db.embeddings import embed_single_concept, embed_texts, load_embedding_matrix
@@ -143,10 +146,26 @@ def resolve_concept(
     }
 
 
+def _vault_import_finished_utc(conn: sqlite3.Connection) -> str:
+    """When the last vault import finished, as UTC 'YYYY-MM-DD HH:MM:SS' ('' if there was none).
+
+    Runs are logged in local time; concepts.created_at is SQLite datetime('now'), which is UTC.
+    """
+    row = conn.execute("SELECT MAX(finished_at) FROM runs WHERE task_name = 'vault-migration'").fetchone()
+    if not row or not row[0]:
+        return ""
+    try:
+        local = datetime.fromisoformat(str(row[0])[:19].replace(" ", "T"))
+    except ValueError:
+        return ""
+    return local.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+
+
 def compute_merge_suggestions(
     conn: sqlite3.Connection,
     threshold: float = CONCEPT_MERGE_SUGGEST_THRESHOLD,
     max_suggestions: int = 300,
+    near_match_threshold: float = CONCEPT_NEW_NEAR_MATCH_THRESHOLD,
 ) -> int:
     """Pairwise embedding + token-permutation pass to surface duplicate concepts."""
     emb_ids, mat = load_embedding_matrix(conn, "concept", "main")
@@ -210,6 +229,40 @@ def compute_merge_suggestions(
             pairs.append((0.97, source_id, target_id, "token_permutation"))
             seen_pairs.add((source_id, target_id))
 
+    # New concepts that still have a single paper and sit close to another concept. They were minted
+    # below the auto-reuse threshold (often by the daily feed, which does not adjudicate), so they are
+    # the likeliest duplicates; the global threshold above misses them.
+    # Concepts brought in by a vault import are not "new": that pool has its own backlog of
+    # near-duplicates, hundreds of pairs at this level, which would bury the fresh ones.
+    young = [
+        r[0]
+        for r in conn.execute(
+            "SELECT id FROM concepts WHERE paper_count <= 1 AND created_at >= datetime('now', ?) AND created_at > ?",
+            (f"-{int(CONCEPT_NEW_WINDOW_DAYS)} days", _vault_import_finished_utc(conn)),
+        ).fetchall()
+    ]
+    if young:
+        pos = {cid: i for i, cid in enumerate(emb_ids)}
+        for cid in young:
+            i = pos.get(cid)
+            if i is None:
+                continue
+            j = int(sims[i].argmax())
+            sim = float(sims[i, j])
+            other = emb_ids[j]
+            if sim < near_match_threshold or other not in meta or cid not in meta:
+                continue
+            # Fold the new concept into the established one, unless that one has fewer papers.
+            if meta[other]["count"] >= meta[cid]["count"]:
+                target_id, source_id = other, cid
+            else:
+                target_id, source_id = cid, other
+            if (source_id, target_id) in dismissed or (source_id, target_id) in seen_pairs:
+                continue
+            pairs.append((sim, source_id, target_id, "new_concept_near_match"))
+            seen_pairs.add((source_id, target_id))
+            seen_pairs.add((target_id, source_id))
+
     pairs.sort(key=lambda x: x[0], reverse=True)
     pairs = pairs[:max_suggestions]
 
@@ -224,6 +277,52 @@ def compute_merge_suggestions(
     )
     conn.commit()
     return len(pairs)
+
+
+_OVERVIEW_HEADING = re.compile(r"^##[ \t]+overview[ \t]*$", re.I | re.M)
+# A section ends at the next H1/H2 heading or at the first dated finding line a deep read appended.
+_SECTION_END = re.compile(r"^(#{1,2}\s|- \[\[[^\]]+\]\] \(\d{4}-\d{2}-\d{2}\):)", re.M)
+
+
+def replace_overview_section(body_md: str, name: str, overview: str) -> str:
+    """Put `overview` into the page's `## Overview` section, adding the section if there is none."""
+    overview = overview.strip()
+    body = body_md or ""
+    if not body.strip():
+        return f"# {name}\n\n## Overview\n\n{overview}\n"
+    m = _OVERVIEW_HEADING.search(body)
+    if m:
+        rest = body[m.end():]
+        end = _SECTION_END.search(rest)
+        tail = rest[end.start():] if end else ""
+        return body[: m.end()] + f"\n\n{overview}\n\n" + tail.lstrip("\n")
+    title = re.match(r"^#\s+.*$", body, re.M)
+    if title and not body[: title.start()].strip():
+        return body[: title.end()] + f"\n\n## Overview\n\n{overview}\n\n" + body[title.end():].lstrip("\n")
+    return f"## Overview\n\n{overview}\n\n" + body.lstrip("\n")
+
+
+def write_overview(conn: sqlite3.Connection, concept_id: int, overview: str) -> None:
+    """Set a concept's description, keep the previous text, and mark it current as of now."""
+    row = conn.execute(
+        "SELECT canonical_name, overview, body_md FROM concepts WHERE id = ?", (concept_id,)
+    ).fetchone()
+    if not row:
+        raise ValueError("Concept not found.")
+    old = (row["overview"] or "").strip()
+    text = overview.strip()
+    conn.execute(
+        """
+        UPDATE concepts
+        SET overview = ?, overview_prev = CASE WHEN ? != '' AND ? != ? THEN ? ELSE overview_prev END,
+            overview_updated_at = datetime('now'), overview_paper_count = paper_count,
+            body_md = ?, updated_at = datetime('now')
+        WHERE id = ?
+        """,
+        (text, old, old, text, old, replace_overview_section(row["body_md"] or "", row["canonical_name"], text), concept_id),
+    )
+    sync_concept_fts(conn, concept_id)
+    embed_single_concept(conn, concept_id)
 
 
 def merge_concepts(conn: sqlite3.Connection, source_id: int, target_id: int) -> dict[str, Any]:

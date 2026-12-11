@@ -1,16 +1,19 @@
 import React, { useEffect, useState } from 'react'
-import { ArrowLeft, BookOpen, Check, Eye, FolderKanban, Globe, Plus, Sparkles, Tag, Users, X } from 'lucide-react'
+import { Archive, ArchiveRestore, ArrowLeft, BookOpen, Check, Eye, FolderKanban, Globe, Plus, Search, Sparkles, Tag, Trash2, Users, X } from 'lucide-react'
 import { api } from '../api'
 import { PlanItem, ProposalItem, TopicItem } from '../types'
 import { MarkdownView } from '../components/MarkdownView'
 import { TopicLabsModal } from '../components/TopicLabsModal'
 import { ExportCitationsMenu } from '../components/ExportCitationsMenu'
+import { TopicPrimerPage } from '../components/TopicPrimerPage'
+import { matchesTopicQuery } from './LibraryView'
 
 interface Props {
   initialProposalId?: number | null
   onClearInitialProposal?: () => void
   onOpenPaper: (slug: string) => void
   onSearchTopicExternal?: (topicSlug: string, query: string) => void
+  onOpenLibraryFiltered?: (filters: { topic?: string; plan?: string }) => void
   onStatsChange: () => void
 }
 
@@ -19,9 +22,12 @@ export const TopicsView: React.FC<Props> = ({
   onClearInitialProposal,
   onOpenPaper,
   onSearchTopicExternal,
+  onOpenLibraryFiltered,
   onStatsChange,
 }) => {
   const [topics, setTopics] = useState<TopicItem[]>([])
+  const [topicQuery, setTopicQuery] = useState('')
+  const [showArchivedTopics, setShowArchivedTopics] = useState(false)
   const [plans, setPlans] = useState<PlanItem[]>([])
   const [proposals, setProposals] = useState<ProposalItem[]>([])
 
@@ -49,6 +55,8 @@ export const TopicsView: React.FC<Props> = ({
 
   // Proposal Primer Page state
   const [activeProposal, setActiveProposal] = useState<ProposalItem | null>(null)
+  // Topic primer page (Roadmap: Topic Primers)
+  const [primerTopic, setPrimerTopic] = useState<TopicItem | null>(null)
   const [loadingProposal, setLoadingProposal] = useState(false)
 
   const openProposalPrimer = async (id: number) => {
@@ -177,6 +185,23 @@ export const TopicsView: React.FC<Props> = ({
     onStatsChange()
   }
 
+  if (primerTopic) {
+    return (
+      <TopicPrimerPage
+        topic={primerTopic}
+        onBack={() => {
+          setPrimerTopic(null)
+          api.topics().then(setTopics) // a primer may have been saved meanwhile (agent run, CLI)
+        }}
+        onOpenPaper={onOpenPaper}
+        onOpenLibraryFiltered={onOpenLibraryFiltered}
+        onChanged={() => {
+          api.topics().then(setTopics)
+        }}
+      />
+    )
+  }
+
   if (activeProposal) {
     const wordCount = (activeProposal.brief_md || activeProposal.summary || '').split(/\s+/).filter(Boolean).length
     const readMin = Math.max(1, Math.round(wordCount / 220))
@@ -291,6 +316,31 @@ export const TopicsView: React.FC<Props> = ({
     )
   }
 
+  const liveTopics = topics.filter((t) => !t.is_archived)
+  const archivedTopics = topics.filter((t) => t.is_archived)
+
+  const archiveTopic = async (t: TopicItem, archived: boolean) => {
+    await api.updateTopic(t.slug, { is_archived: archived })
+    await loadAll()
+    onStatsChange()
+  }
+
+  const deleteTopic = async (t: TopicItem) => {
+    const ok = window.confirm(
+      `Delete the topic "${t.name}" permanently?\n\n` +
+        `Its ${t.paper_count} papers stay in your library; they only lose this topic. ` +
+        `Key Labs pins for this topic are removed.\n\nThis cannot be undone (except from a backup).`,
+    )
+    if (!ok) return
+    try {
+      await api.deleteTopic(t.slug)
+      await loadAll()
+      onStatsChange()
+    } catch (e: any) {
+      window.alert(`Could not delete: ${e?.message || e}`)
+    }
+  }
+
   return (
     <main className="h-full overflow-y-auto p-6">
       <div className="max-w-6xl mx-auto space-y-8 pb-16">
@@ -307,12 +357,24 @@ export const TopicsView: React.FC<Props> = ({
                 — no prompt or script edits required.
               </p>
             </div>
-            <button
-              onClick={() => setShowNewTopic(!showNewTopic)}
-              className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium flex items-center gap-1"
-            >
-              <Plus className="w-3.5 h-3.5" /> Add Topic
-            </button>
+            <div className="flex items-center gap-2 shrink-0">
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-stone-400 absolute left-2 top-1/2 -translate-y-1/2" />
+                <input
+                  value={topicQuery}
+                  onChange={(e) => setTopicQuery(e.target.value)}
+                  placeholder="Filter topics & plans…"
+                  aria-label="Filter topics and plans"
+                  className="w-56 border border-stone-200 rounded-lg pl-7 pr-2 py-1.5 bg-white text-xs"
+                />
+              </div>
+              <button
+                onClick={() => setShowNewTopic(!showNewTopic)}
+                className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium flex items-center gap-1"
+              >
+                <Plus className="w-3.5 h-3.5" /> Add Topic
+              </button>
+            </div>
           </div>
 
           {showNewTopic && (
@@ -364,7 +426,12 @@ export const TopicsView: React.FC<Props> = ({
           )}
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {topics.map((t) => (
+            {liveTopics.filter((t) => matchesTopicQuery(t, topicQuery)).length === 0 && (
+              <p className="text-xs text-stone-400">
+                {topicQuery ? `No topics match “${topicQuery}”.` : 'No topics yet.'}
+              </p>
+            )}
+            {liveTopics.filter((t) => matchesTopicQuery(t, topicQuery)).map((t) => (
               <div
                 key={t.slug}
                 className={`bg-white border rounded-xl p-4 space-y-2.5 ${
@@ -375,15 +442,54 @@ export const TopicsView: React.FC<Props> = ({
                   <div>
                     <div className="flex items-center gap-2">
                       <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: t.color }} />
-                      <h3 className="font-semibold text-sm text-stone-900">{t.name}</h3>
+                      <h3 className="font-semibold text-sm text-stone-900">
+                        {onOpenLibraryFiltered ? (
+                          <button
+                            onClick={() => onOpenLibraryFiltered({ topic: t.slug })}
+                            title={`Show the ${t.paper_count} papers in this topic in Search & Library`}
+                            className="text-left hover:text-indigo-700 hover:underline"
+                          >
+                            {t.name}
+                          </button>
+                        ) : (
+                          t.name
+                        )}
+                      </h3>
                     </div>
                     <div className="flex items-center gap-2 text-[11px] text-stone-400 mt-0.5">
                       <span className="uppercase font-medium text-stone-500">{t.tier}</span>
                       <span>·</span>
-                      <span>{t.paper_count} papers</span>
+                      {onOpenLibraryFiltered && t.paper_count > 0 ? (
+                        <button
+                          onClick={() => onOpenLibraryFiltered({ topic: t.slug })}
+                          className="text-indigo-600 hover:text-indigo-800 hover:underline"
+                        >
+                          {t.paper_count} papers →
+                        </button>
+                      ) : (
+                        <span>{t.paper_count} papers</span>
+                      )}
                     </div>
                   </div>
                   <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                    <button
+                      onClick={() => setPrimerTopic(t)}
+                      title={
+                        t.primer_status === 'ready'
+                          ? `Read the ~2-minute primer for ${t.name}`
+                          : t.primer_queued
+                            ? 'Queued: the next daily agent run writes this primer (or write it now)'
+                            : 'Get a ~2-minute primer for this topic'
+                      }
+                      className={`px-2 py-1 rounded border font-medium inline-flex items-center gap-1 ${
+                        t.primer_status === 'ready'
+                          ? 'border-amber-200 bg-amber-50 hover:bg-amber-100 text-amber-800'
+                          : 'border-dashed border-stone-300 bg-white hover:bg-stone-50 text-stone-500'
+                      }`}
+                    >
+                      <BookOpen className="w-3 h-3" />
+                      {t.primer_status === 'ready' ? 'Primer' : t.primer_queued ? 'Primer queued' : 'Add primer'}
+                    </button>
                     <button
                       onClick={() => setLabsTopic(t)}
                       title="View & curate Key PIs / Labs (Hall of Fame) for this topic"
@@ -430,6 +536,13 @@ export const TopicsView: React.FC<Props> = ({
                     >
                       {t.is_active ? 'Active' : 'Paused'}
                     </button>
+                    <button
+                      onClick={() => archiveTopic(t, true)}
+                      title="Archive: pause this topic and hide it here and in the Library sidebar (its papers keep the topic)"
+                      className="p-1 rounded border border-stone-200 hover:bg-stone-50 text-stone-500"
+                    >
+                      <Archive className="w-3.5 h-3.5" />
+                    </button>
                   </div>
                 </div>
 
@@ -473,6 +586,51 @@ export const TopicsView: React.FC<Props> = ({
               </div>
             ))}
           </div>
+
+          {archivedTopics.length > 0 && (
+            <div className="text-xs">
+              <button
+                onClick={() => setShowArchivedTopics(!showArchivedTopics)}
+                className="text-stone-500 hover:text-stone-800 font-medium"
+              >
+                {showArchivedTopics ? '▾' : '▸'} Archived topics ({archivedTopics.length})
+              </button>
+              {showArchivedTopics && (
+                <div className="mt-2 bg-white border border-stone-200 rounded-xl divide-y divide-stone-100">
+                  {archivedTopics.map((t) => (
+                    <div key={t.slug} className="px-4 py-2.5 flex items-center justify-between gap-3">
+                      <div className="min-w-0">
+                        <span className="font-medium text-stone-700">{t.name}</span>
+                        <span className="text-stone-400 ml-2">{t.paper_count} papers</span>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {onOpenLibraryFiltered && t.paper_count > 0 && (
+                          <button
+                            onClick={() => onOpenLibraryFiltered({ topic: t.slug })}
+                            className="px-2 py-1 rounded border border-stone-200 hover:bg-stone-50 text-stone-600"
+                          >
+                            Papers
+                          </button>
+                        )}
+                        <button
+                          onClick={() => archiveTopic(t, false)}
+                          className="px-2 py-1 rounded border border-stone-200 hover:bg-stone-50 text-stone-700 inline-flex items-center gap-1"
+                        >
+                          <ArchiveRestore className="w-3 h-3" /> Unarchive
+                        </button>
+                        <button
+                          onClick={() => deleteTopic(t)}
+                          className="px-2 py-1 rounded border border-rose-200 hover:bg-rose-50 text-rose-700 inline-flex items-center gap-1"
+                        >
+                          <Trash2 className="w-3 h-3" /> Delete
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
         </section>
 
         {/* Optional Research Plans Overlay */}
@@ -518,7 +676,7 @@ export const TopicsView: React.FC<Props> = ({
           )}
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-            {plans.map((p) => (
+            {plans.filter((p) => matchesTopicQuery(p, topicQuery)).map((p) => (
               <div
                 key={p.slug}
                 className={`bg-white border border-stone-200 rounded-xl p-4 flex items-start justify-between gap-3 ${
@@ -526,9 +684,30 @@ export const TopicsView: React.FC<Props> = ({
                 }`}
               >
                 <div>
-                  <div className="font-semibold text-sm text-stone-900">{p.name}</div>
+                  <div className="font-semibold text-sm text-stone-900">
+                    {onOpenLibraryFiltered ? (
+                      <button
+                        onClick={() => onOpenLibraryFiltered({ plan: p.slug })}
+                        title={`Show the ${p.paper_count} papers linked to this plan in Search & Library`}
+                        className="text-left hover:text-violet-700 hover:underline"
+                      >
+                        {p.name}
+                      </button>
+                    ) : (
+                      p.name
+                    )}
+                  </div>
                   <p className="text-xs text-stone-500 mt-1">{p.description}</p>
-                  <div className="text-[11px] text-stone-400 mt-1">{p.paper_count} linked papers</div>
+                  {onOpenLibraryFiltered && p.paper_count > 0 ? (
+                    <button
+                      onClick={() => onOpenLibraryFiltered({ plan: p.slug })}
+                      className="text-[11px] text-violet-600 hover:text-violet-800 hover:underline mt-1"
+                    >
+                      {p.paper_count} linked papers →
+                    </button>
+                  ) : (
+                    <div className="text-[11px] text-stone-400 mt-1">{p.paper_count} linked papers</div>
+                  )}
                 </div>
                 <div className="flex items-center gap-1.5 shrink-0">
                   {p.paper_count > 0 && (

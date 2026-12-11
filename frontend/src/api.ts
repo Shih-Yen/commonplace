@@ -1,4 +1,4 @@
-import type { KeyFigureRef, KeyFiguresState } from './types'
+import type { ConceptUpkeep, KeyFigureRef, KeyFiguresState, PrimerProviderStatus, TopicPrimer } from './types'
 
 const BASE = ''
 
@@ -40,6 +40,25 @@ export const api = {
     if (opts?.replace_pdf_id !== undefined) fd.append('replace_pdf_id', String(opts.replace_pdf_id))
     return req<any>(`/api/papers/${encodeURIComponent(slug)}/pdf`, { method: 'POST', body: fd })
   },
+  metadataSuggestions: () => req<any>('/api/metadata-suggestions'),
+  scanMetadata: (body: { limit?: number; slug?: string } = {}) =>
+    req<any>('/api/metadata-suggestions/scan', { method: 'POST', body: JSON.stringify(body) }),
+  applyMetadataSuggestion: (id: number) => req<any>(`/api/metadata-suggestions/${id}/apply`, { method: 'POST' }),
+  dismissMetadataSuggestion: (id: number) => req<any>(`/api/metadata-suggestions/${id}/dismiss`, { method: 'POST' }),
+  unfinishedReading: (limit = 8) => req<any>(`/api/reading/unfinished?limit=${limit}`),
+  checkRetractions: (body: { scope?: 'key' | 'all'; limit?: number } = {}) =>
+    req<any>('/api/reading/check-retractions', { method: 'POST', body: JSON.stringify(body) }),
+  // Permanent; the server requires confirm=<slug>.
+  deletePaper: (slug: string) =>
+    req<{ ok: boolean; files_removed: number }>(
+      `/api/papers/${encodeURIComponent(slug)}?confirm=${encodeURIComponent(slug)}`,
+      { method: 'DELETE' },
+    ),
+  deleteTopic: (slug: string) =>
+    req<{ ok: boolean; papers_left_without_topic: number }>(
+      `/api/topics/${encodeURIComponent(slug)}?confirm=${encodeURIComponent(slug)}`,
+      { method: 'DELETE' },
+    ),
   updatePaperPdf: (slug: string, pdfId: number, body: { label?: string; set_primary?: boolean }) =>
     req<any>(`/api/papers/${encodeURIComponent(slug)}/pdfs/${pdfId}`, {
       method: 'PATCH',
@@ -68,6 +87,8 @@ export const api = {
     req<any>(`/api/papers/${encodeURIComponent(slug)}/pdfs/${pdfId}/sync-annotations`, { method: 'POST' }),
   paperPdfFigures: (slug: string, pdfId: number, refresh = false) =>
     req<any>(`/api/papers/${encodeURIComponent(slug)}/pdfs/${pdfId}/figures${refresh ? '?refresh=1' : ''}`),
+  deepReadPrompt: (slug: string) =>
+    req<{ slug: string; prompt: string }>(`/api/papers/${encodeURIComponent(slug)}/deep-read-prompt`),
   setKeyFigures: (slug: string, body: { items?: KeyFigureRef[]; auto?: boolean }) =>
     req<{ ok: boolean; figures: string[]; key_figures: KeyFiguresState }>(
       `/api/papers/${encodeURIComponent(slug)}/key-figures`,
@@ -96,6 +117,7 @@ export const api = {
     metadata: any
     topic_slugs?: string[]
     queue_deep_read?: boolean
+    star?: boolean
     source_url?: string
     source_channel?: string
   }) => req<any>('/api/ext/v1/import', { method: 'POST', body: JSON.stringify(body) }),
@@ -110,7 +132,7 @@ export const api = {
     window?: 'any' | '3y' | '1y' | '90d'
     limit?: number
   }) => req<any>('/api/external/search', { method: 'POST', body: JSON.stringify(body) }),
-  externalImport: (body: { items: any[]; topic_slug?: string | null; queue_deep_read?: boolean }) =>
+  externalImport: (body: { items: any[]; topic_slug?: string | null; queue_deep_read?: boolean; star?: boolean }) =>
     req<any>('/api/external/import', { method: 'POST', body: JSON.stringify(body) }),
 
   concepts: (q = '', tier = 'hub', limit = 80, offset = 0) =>
@@ -128,8 +150,22 @@ export const api = {
   dismissSuggestion: (suggestion_id: number) =>
     req<any>('/api/concepts/hygiene/dismiss', { method: 'POST', body: JSON.stringify({ suggestion_id }) }),
   recomputeHygiene: () => req<any>('/api/concepts/hygiene/recompute', { method: 'POST' }),
+  conceptUpkeep: () => req<ConceptUpkeep>('/api/concepts/upkeep'),
 
   topics: () => req<any>('/api/topics'),
+  topicPrimer: (slug: string) => req<TopicPrimer>(`/api/topics/${encodeURIComponent(slug)}/primer`),
+  queuePrimer: (slug: string) =>
+    req<TopicPrimer>(`/api/topics/${encodeURIComponent(slug)}/primer/queue`, { method: 'POST' }),
+  cancelPrimerQueue: (slug: string) =>
+    req<TopicPrimer>(`/api/topics/${encodeURIComponent(slug)}/primer/queue`, { method: 'DELETE' }),
+  synthesizePrimer: (slug: string, provider = 'auto') =>
+    req<TopicPrimer>(`/api/topics/${encodeURIComponent(slug)}/primer/synthesize`, {
+      method: 'POST',
+      body: JSON.stringify({ provider }),
+    }),
+  primerPrompt: (slug: string) =>
+    req<{ slug: string; prompt: string }>(`/api/topics/${encodeURIComponent(slug)}/primer-prompt`),
+  primerStatus: () => req<PrimerProviderStatus>('/api/primers/status'),
   createTopic: (body: Record<string, any>) => req<any>('/api/topics', { method: 'POST', body: JSON.stringify(body) }),
   updateTopic: (slug: string, body: Record<string, any>) =>
     req<any>(`/api/topics/${encodeURIComponent(slug)}`, { method: 'PATCH', body: JSON.stringify(body) }),
@@ -190,7 +226,17 @@ export const api = {
 
   collections: () => req<any>('/api/collections'),
   createCollection: (body: Record<string, any>) =>
-    req<any>('/api/collections', { method: 'POST', body: JSON.stringify(body) }),
+    req<{ ok: boolean; slug: string; name: string; color: string }>('/api/collections', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  updateCollection: (slug: string, body: { name?: string; color?: string; description?: string }) =>
+    req<any>(`/api/collections/${encodeURIComponent(slug)}`, { method: 'PATCH', body: JSON.stringify(body) }),
+  deleteCollection: (slug: string) =>
+    req<{ ok: boolean; papers_unlinked: number }>(
+      `/api/collections/${encodeURIComponent(slug)}?confirm=${encodeURIComponent(slug)}`,
+      { method: 'DELETE' },
+    ),
 
   proposals: () => req<any>('/api/proposals'),
   proposal: (id: number) => req<any>(`/api/proposals/${id}`),

@@ -395,6 +395,45 @@ CREATE TABLE IF NOT EXISTS embeddings (
 );
 CREATE INDEX IF NOT EXISTS idx_embeddings_type ON embeddings(entity_type, field);
 
+-- Metadata repair (backend/ingest/metadata_repair.py): proposed fixes from Crossref / arXiv /
+-- DBLP that you apply or dismiss. Nothing is changed on papers until a suggestion is applied.
+CREATE TABLE IF NOT EXISTS metadata_suggestions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    paper_id INTEGER NOT NULL REFERENCES papers(id) ON DELETE CASCADE,
+    field TEXT NOT NULL,
+    current_value TEXT DEFAULT '',
+    proposed_value TEXT NOT NULL,
+    source TEXT DEFAULT '',
+    basis TEXT DEFAULT '',
+    similarity REAL DEFAULT 0,
+    note TEXT DEFAULT '',
+    status TEXT DEFAULT 'pending',
+    created_at TEXT DEFAULT (datetime('now')),
+    decided_at TEXT DEFAULT '',
+    UNIQUE(paper_id, field, proposed_value)
+);
+CREATE INDEX IF NOT EXISTS idx_metadata_suggestions_status ON metadata_suggestions(status, paper_id);
+
+-- Topic primers (backend/ingest/primers.py): a ~2-minute, source-grounded intro per topic.
+-- status 'queued' = waiting for the daily agent run (a queued topic may already have an older primer).
+CREATE TABLE IF NOT EXISTS topic_primers (
+    topic_id INTEGER PRIMARY KEY REFERENCES topics(id) ON DELETE CASCADE,
+    status TEXT DEFAULT 'queued',
+    primer_md TEXT DEFAULT '',
+    source TEXT DEFAULT '',
+    model TEXT DEFAULT '',
+    queued_at TEXT DEFAULT '',
+    generated_at TEXT DEFAULT '',
+    last_error TEXT DEFAULT '',
+    updated_at TEXT DEFAULT (datetime('now'))
+);
+
+-- One-off app state (e.g. whether the default collections were seeded, so a default you delete stays deleted).
+CREATE TABLE IF NOT EXISTS app_meta (
+    key TEXT PRIMARY KEY,
+    value TEXT DEFAULT ''
+);
+
 -- FTS5 virtual tables (standalone; synchronized via Python helpers)
 CREATE VIRTUAL TABLE IF NOT EXISTS papers_fts USING fts5(
     paper_id UNINDEXED,
@@ -467,9 +506,28 @@ def init_db(db_path: Path | str | None = None) -> sqlite3.Connection:
         # Where papers.figures_json came from: '' legacy, else {"source": "auto"|"user", "items": [...]}
         # (backend/pdf/key_figures.py).
         ("key_figures_json", "TEXT DEFAULT ''"),
+        # Archived papers are hidden from Library, search, Ask and the deep-read queue, but keep
+        # their links (digests, concepts, collections) and can be unarchived.
+        ("is_archived", "INTEGER DEFAULT 0"),
+        # When the paper was starred ('' = before v1.2.0; date_added stands in), for "Stale gems".
+        ("starred_at", "TEXT DEFAULT ''"),
+        # backend/ingest/retractions.py: '' unchecked, 'ok', 'retracted'.
+        ("retraction_status", "TEXT DEFAULT ''"),
+        ("retraction_checked_at", "TEXT DEFAULT ''"),
+        # Last metadata-repair lookup ('' = never), so each scan moves on to unchecked papers.
+        ("metadata_checked_at", "TEXT DEFAULT ''"),
     ]:
         if col not in pcols:
             conn.execute(f"ALTER TABLE papers ADD COLUMN {col} {ddl}")
+
+    tcols = {r[1] for r in conn.execute("PRAGMA table_info(topics)").fetchall()}
+    for col, ddl in [
+        # Archived topics are paused (is_active = 0) and hidden from Topics & Plans and the
+        # Library sidebar; papers keep their topic links.
+        ("is_archived", "INTEGER DEFAULT 0"),
+    ]:
+        if col not in tcols:
+            conn.execute(f"ALTER TABLE topics ADD COLUMN {col} {ddl}")
 
     dcols = {r[1] for r in conn.execute("PRAGMA table_info(digests)").fetchall()}
     for col, ddl in [
@@ -509,6 +567,27 @@ def init_db(db_path: Path | str | None = None) -> sqlite3.Connection:
         if col not in ppcols:
             conn.execute(f"ALTER TABLE paper_pdfs ADD COLUMN {col} {ddl}")
 
+    ccols = {r[1] for r in conn.execute("PRAGMA table_info(concepts)").fetchall()}
+    for col, ddl in [
+        # Concept descriptions (backend/ingest/concept_upkeep.py): when `overview` was last written,
+        # how many papers the concept had then, and the text it replaced (for a one-step revert).
+        ("overview_updated_at", "TEXT DEFAULT ''"),
+        ("overview_paper_count", "INTEGER DEFAULT 0"),
+        ("overview_prev", "TEXT DEFAULT ''"),
+    ]:
+        if col not in ccols:
+            conn.execute(f"ALTER TABLE concepts ADD COLUMN {col} {ddl}")
+    # Once per library: existing descriptions count as written when the concept was created, with
+    # today's paper count as the baseline, so only findings added after creation make them due.
+    if not conn.execute("SELECT 1 FROM app_meta WHERE key = 'concept_overview_baseline'").fetchone():
+        conn.execute(
+            "UPDATE concepts SET overview_updated_at = created_at, overview_paper_count = paper_count "
+            "WHERE COALESCE(overview_updated_at, '') = ''"
+        )
+        conn.execute(
+            "INSERT OR REPLACE INTO app_meta (key, value) VALUES ('concept_overview_baseline', datetime('now'))"
+        )
+
     scols = {r[1] for r in conn.execute("PRAGMA table_info(surveys)").fetchall()}
     for col, ddl in [
         ("is_pinned", "INTEGER DEFAULT 0"),
@@ -516,16 +595,21 @@ def init_db(db_path: Path | str | None = None) -> sqlite3.Connection:
     ]:
         if col not in scols:
             conn.execute(f"ALTER TABLE surveys ADD COLUMN {col} {ddl}")
-    # Seed default workflow collections
-    defaults = [
-        ("cite-in-grant", "Cite in Grant", "Papers flagged for grant proposals", "#f59e0b"),
-        ("baseline", "Baselines & Benchmarks", "Key baselines and benchmark studies", "#3b82f6"),
-        ("must-read", "Must Read", "High-priority reading list", "#ef4444"),
-    ]
-    conn.executemany(
-        "INSERT OR IGNORE INTO collections (slug, name, description, color) VALUES (?, ?, ?, ?)",
-        defaults,
-    )
+    # Seed the default workflow collections once per library. They are ordinary collections after
+    # that: rename, recolor or delete them in Search & Library, and a deleted one stays deleted.
+    if not conn.execute("SELECT 1 FROM app_meta WHERE key = 'default_collections_seeded'").fetchone():
+        defaults = [
+            ("cite-in-grant", "Cite in Grant", "Papers flagged for grant proposals", "#f59e0b"),
+            ("baseline", "Baselines & Benchmarks", "Key baselines and benchmark studies", "#3b82f6"),
+            ("must-read", "Must Read", "High-priority reading list", "#ef4444"),
+        ]
+        conn.executemany(
+            "INSERT OR IGNORE INTO collections (slug, name, description, color) VALUES (?, ?, ?, ?)",
+            defaults,
+        )
+        conn.execute(
+            "INSERT OR REPLACE INTO app_meta (key, value) VALUES ('default_collections_seeded', datetime('now'))"
+        )
     # Seed paper_pdfs from existing papers.pdf_path (idempotent)
     conn.execute(
         """

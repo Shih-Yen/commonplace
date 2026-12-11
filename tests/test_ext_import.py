@@ -247,7 +247,8 @@ def test_import_idempotent_replay_and_existing_no_overwrite(
     assert row["source_channel"] == "browser-import"
     assert row["deep_read_status"] == "pending"
     assert row["is_read"] == 0
-    assert row["is_starred"] == 0
+    # Starred by default, like Quick Inbox saves (an extension that sends no `star` flag included).
+    assert row["is_starred"] == 1
 
     # Replaying same request_id returns replayed and creates no duplicate
     r2 = client.post(

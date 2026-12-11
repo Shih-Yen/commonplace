@@ -6,6 +6,8 @@ import json
 import mimetypes
 import os
 import re
+import shutil
+import sqlite3
 import time
 from pathlib import Path
 from typing import Any
@@ -16,7 +18,7 @@ mimetypes.add_type("application/wasm", ".wasm")
 mimetypes.add_type("text/plain", ".ftl")
 
 from dotenv import load_dotenv
-from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -37,12 +39,29 @@ from backend.api.helpers import (
 from backend.api.security import LocalOnlyMiddleware
 from backend.api.routes_ext import router as ext_router
 from backend.config import DB_PATH, IMAGES_DIR, PDF_DIR, ROOT_DIR
+from backend.db.advanced_search import FIELD_LABELS as ADV_FIELD_LABELS
+from backend.db.advanced_search import MAX_ROWS as ADV_MAX_ROWS
+from backend.db.advanced_search import AdvancedQueryError
+from backend.db.advanced_search import describe_advanced, parse_advanced
+from backend.api.packet import MAX_PACKET_PAPERS, build_packet
+from backend.ingest.primers import (
+    PrimerConfigError,
+    PrimerError,
+    cancel_primer_queue,
+    get_primer,
+    primer_prompt,
+    primer_status,
+    queue_primer,
+    seed_primer_from_signal,
+    synthesize_primer,
+)
 from backend.db.concepts import (
-    compute_merge_suggestions,
     merge_concepts,
     refresh_concept_counts_and_tiers,
     resolve_concept,
+    write_overview,
 )
+from backend.ingest.concept_upkeep import overview_status, run_hygiene, upkeep_status
 from backend.db.embeddings import embed_single_concept, embed_single_paper, embed_single_survey, embed_single_topic
 from backend.db.schema import get_conn, init_db, sync_concept_fts, sync_paper_fts, sync_survey_fts
 from backend.db.search import search_concepts, search_papers
@@ -67,7 +86,7 @@ from backend.pdf.references import sync_pdf_references
 
 load_dotenv(ROOT_DIR / ".env")
 
-app = FastAPI(title="Commonplace", version="1.1.0")
+app = FastAPI(title="Commonplace", version="1.2.0")
 # Order matters: Starlette wraps each added middleware around the previous ones, so
 # LocalOnlyMiddleware (Host/Origin guard, backend/api/security.py) is added first and
 # CORSMiddleware stays outermost; 403s from the guard still carry CORS headers.
@@ -116,6 +135,7 @@ class PaperUpdate(BaseModel):
     topic_slugs: list[str] | None = None
     plan_slugs: list[str] | None = None
     collection_slugs: list[str] | None = None
+    is_archived: bool | None = None
 
 
 class DigestUpdate(BaseModel):
@@ -164,6 +184,7 @@ class TopicUpdate(BaseModel):
     seed_queries: list[str] | None = None
     color: str | None = None
     is_active: bool | None = None
+    is_archived: bool | None = None
 
 
 class TopicBackfillReq(BaseModel):
@@ -191,6 +212,37 @@ class CollectionCreate(BaseModel):
     name: str
     description: str = ""
     color: str = "#10b981"
+
+
+class CollectionUpdate(BaseModel):
+    name: str | None = None
+    description: str | None = None
+    color: str | None = None
+
+
+_COLLECTION_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
+
+
+def _clean_collection_name(name: str) -> str:
+    cleaned = " ".join((name or "").split())
+    if not cleaned:
+        raise HTTPException(400, "A collection needs a name.")
+    if len(cleaned) > 80:
+        raise HTTPException(400, "Collection names are limited to 80 characters.")
+    return cleaned
+
+
+def _check_collection_color(color: str) -> str:
+    if not _COLLECTION_COLOR_RE.match(color or ""):
+        raise HTTPException(400, "Color must look like #3b82f6.")
+    return color.lower()
+
+
+def _collection_name_taken(conn: sqlite3.Connection, name: str, except_id: int | None = None) -> bool:
+    row = conn.execute(
+        "SELECT id FROM collections WHERE lower(name) = lower(?) AND id IS NOT ?", (name, except_id)
+    ).fetchone()
+    return row is not None
 
 
 class SourceCreate(BaseModel):
@@ -270,6 +322,7 @@ class ExternalImportReq(BaseModel):
     items: list[dict[str, Any]]
     topic_slug: str | None = None
     queue_deep_read: bool = False
+    star: bool = False
 
 
 def _slugify(text: str) -> str:
@@ -285,8 +338,12 @@ def get_stats() -> dict[str, Any]:
         papers_unread = conn.execute("SELECT COUNT(*) FROM papers WHERE is_read = 0").fetchone()[0]
         papers_starred = conn.execute("SELECT COUNT(*) FROM papers WHERE is_starred = 1").fetchone()[0]
         deep_complete = conn.execute("SELECT COUNT(*) FROM papers WHERE deep_read_status = 'complete'").fetchone()[0]
-        deep_pending = conn.execute("SELECT COUNT(*) FROM papers WHERE deep_read_status = 'pending'").fetchone()[0]
-        deep_deferred = conn.execute("SELECT COUNT(*) FROM papers WHERE deep_read_status = 'deferred'").fetchone()[0]
+        deep_pending = conn.execute(
+            "SELECT COUNT(*) FROM papers WHERE deep_read_status = 'pending' AND COALESCE(is_archived, 0) = 0"
+        ).fetchone()[0]
+        deep_deferred = conn.execute(
+            "SELECT COUNT(*) FROM papers WHERE deep_read_status = 'deferred' AND COALESCE(is_archived, 0) = 0"
+        ).fetchone()[0]
         pdfs_count = conn.execute("SELECT COUNT(*) FROM papers WHERE pdf_path != ''").fetchone()[0]
         concept_tiers = dict(conn.execute("SELECT tier, COUNT(*) FROM concepts GROUP BY tier").fetchall())
         merge_pending = conn.execute("SELECT COUNT(*) FROM concept_merge_suggestions WHERE status = 'pending'").fetchone()[0]
@@ -329,6 +386,7 @@ def get_facets() -> dict[str, Any]:
                 """
                 SELECT t.slug, t.name, t.tier, t.color, t.is_active, COUNT(pt.paper_id) AS paper_count
                 FROM topics t LEFT JOIN paper_topics pt ON pt.topic_id = t.id
+                WHERE COALESCE(t.is_archived, 0) = 0
                 GROUP BY t.id ORDER BY t.sort_order ASC, t.id ASC
                 """
             ).fetchall()
@@ -551,10 +609,7 @@ def update_digest(slug: str, body: DigestUpdate) -> dict[str, Any]:
 
 
 # ---- Papers & Search ----
-@app.get("/api/papers")
-def list_or_search_papers(
-    q: str = "",
-    mode: str = "hybrid",
+def library_filters(
     topic: str | None = None,
     plan: str | None = None,
     concept: str | None = None,
@@ -572,34 +627,101 @@ def list_or_search_papers(
     year_min: str | None = None,
     year_max: str | None = None,
     hide_downvoted: bool = True,
+    archived: str = "hide",
+    stale: str | None = None,
+    retracted: bool | None = None,
+    adv: str | None = None,
+) -> dict[str, Any]:
+    """The Search & Library filters, shared by the list, citation export and the synthesis packet,
+    so an export always covers exactly what the Library shows. `adv` = advanced search rows (JSON)."""
+    return {
+        "topic": topic,
+        "plan": plan,
+        "concept": concept,
+        "collection": collection,
+        "confidence": confidence,
+        "modality": modality,
+        "dataset": dataset,
+        "venue": venue,
+        "source_channel": source_channel,
+        "deep_read_status": deep_read_status,
+        "is_read": is_read,
+        "is_starred": is_starred,
+        "has_code": has_code,
+        "has_pdf": has_pdf,
+        "year_min": year_min,
+        "year_max": year_max,
+        "hide_downvoted": hide_downvoted,
+        "archived": archived,
+        "stale": stale,
+        "retracted": retracted,
+        "adv": adv,
+    }
+
+
+@app.get("/api/papers")
+def list_or_search_papers(
+    q: str = "",
+    mode: str = "hybrid",
     sort: str = "relevance",
     limit: int = Query(30, ge=1, le=200),
     offset: int = Query(0, ge=0),
+    filters: dict[str, Any] = Depends(library_filters),
 ) -> dict[str, Any]:
     conn = get_conn()
     try:
-        filters = {
-            "topic": topic,
-            "plan": plan,
-            "concept": concept,
-            "collection": collection,
-            "confidence": confidence,
-            "modality": modality,
-            "dataset": dataset,
-            "venue": venue,
-            "source_channel": source_channel,
-            "deep_read_status": deep_read_status,
-            "is_read": is_read,
-            "is_starred": is_starred,
-            "has_code": has_code,
-            "has_pdf": has_pdf,
-            "year_min": year_min,
-            "year_max": year_max,
-            "hide_downvoted": hide_downvoted,
-        }
         return search_papers(conn, query=q, filters=filters, mode=mode, sort=sort, limit=limit, offset=offset)
+    except AdvancedQueryError as e:
+        raise HTTPException(400, str(e))
     finally:
         conn.close()
+
+
+@app.get("/api/advanced-search/fields")
+def advanced_search_fields() -> dict[str, Any]:
+    """Fields for the fielded (EndNote-style) advanced search."""
+    return {
+        "fields": [{"id": k, "label": v} for k, v in ADV_FIELD_LABELS.items()],
+        "ops": ["and", "or", "not"],
+        "max_rows": ADV_MAX_ROWS,
+    }
+
+
+@app.get("/api/papers/{slug}/deep-read-prompt")
+def deep_read_prompt(slug: str) -> dict[str, Any]:
+    """A `$0` prompt asking a desktop agent (Antigravity, Claude) to deep-read this paper now,
+    with the same skill as the scheduled deep-read sweep, instead of waiting for the sweep."""
+    conn = get_conn()
+    try:
+        p = conn.execute(
+            "SELECT slug, title, doi, arxiv_id, url, pdf_path FROM papers WHERE slug = ?", (slug,)
+        ).fetchone()
+    finally:
+        conn.close()
+    if not p:
+        raise HTTPException(404, "Paper not found")
+    root = str(ROOT_DIR)
+    ids = [f"- {name}: {p[col]}" for name, col in (("DOI", "doi"), ("arXiv", "arxiv_id"), ("URL", "url")) if p[col]]
+    pdf_line = (
+        f"- Local PDF: {root}/{p['pdf_path']}"
+        if p["pdf_path"] and (ROOT_DIR / p["pdf_path"]).is_file()
+        else "- No local PDF yet: use Step A to find the full text, and defer the paper if there is none."
+    )
+    lines = [
+        "Deep-read one paper in my Commonplace library now.",
+        "",
+        f"Follow {root}/skills/deep-read-sweep/SKILL.md, Phase 2 (Steps A-D), for this paper only instead of the queue:",
+        f"- slug: {p['slug']}",
+        f"- title: {p['title']}",
+        *ids,
+        pdf_line,
+        "",
+        "Save it with:",
+        f"{root}/rf save-deep-read --slug {p['slug']} --file /tmp/rf_dr/dr_{p['slug']}.json",
+        "",
+        "Never set is_read, and never write a deep read from the abstract alone.",
+    ]
+    return {"slug": p["slug"], "prompt": "\n".join(lines)}
 
 
 @app.get("/api/papers/{slug}")
@@ -736,6 +858,9 @@ def get_paper(slug: str) -> dict[str, Any]:
             "code_url": r["code_url"],
             "has_code": bool(r["has_code"]),
             "pdf_path": r["pdf_path"],
+            "is_archived": bool(r["is_archived"]),
+            "retraction_status": r["retraction_status"],
+            "retraction_checked_at": r["retraction_checked_at"],
             "pdfs": pdfs,
             "figures": json.loads(r["figures_json"] or "[]"),
             "confidence": r["confidence"],
@@ -791,101 +916,88 @@ def get_paper_bibtex(slug: str) -> str:
         conn.close()
 
 
+def _export_scope(
+    conn: Any,
+    *,
+    slug: str | None,
+    survey: str | None,
+    q: str,
+    mode: str,
+    filters: dict[str, Any],
+    limit: int,
+) -> tuple[list[int], list[str]]:
+    """Paper ids (oldest first, then slug) and file-name parts for an export: one paper, a survey,
+    or whatever Search & Library shows for these filters (collection, plan, topic, advanced search …)."""
+    fname_parts: list[str] = ["commonplace"]
+    if slug:
+        r = conn.execute("SELECT id FROM papers WHERE slug = ?", (slug,)).fetchone()
+        if not r:
+            raise HTTPException(404, "Paper not found")
+        return [int(r[0])], [slug]
+    if survey:
+        rows = conn.execute(
+            """
+            SELECT p.id FROM survey_papers sp
+            JOIN surveys s ON s.id = sp.survey_id
+            JOIN papers p ON p.id = sp.paper_id
+            WHERE s.slug = ?
+            ORDER BY p.pub_date ASC, p.slug ASC
+            LIMIT ?
+            """,
+            (survey, limit),
+        ).fetchall()
+        return [int(r[0]) for r in rows], fname_parts + [f"survey-{survey}"]
+    try:
+        res = search_papers(conn, query=q, mode=mode, filters=filters, sort="newest", limit=limit, offset=0)
+    except AdvancedQueryError as e:
+        raise HTTPException(400, str(e))
+    ids = [int(it["id"]) for it in res.get("items", []) if it.get("id")]
+    if ids:
+        ph = ",".join("?" for _ in ids)
+        ids = [
+            int(r[0])
+            for r in conn.execute(
+                f"SELECT p.id FROM papers p WHERE p.id IN ({ph}) ORDER BY p.pub_date ASC, p.slug ASC", ids
+            ).fetchall()
+        ]
+    for key in ("collection", "plan", "topic", "concept"):
+        if filters.get(key):
+            fname_parts.append(str(filters[key]))
+            break
+    else:
+        if filters.get("is_starred"):
+            fname_parts.append("starred")
+        elif q.strip() or filters.get("adv"):
+            fname_parts.append("search")
+        else:
+            fname_parts.append("library")
+    return ids, fname_parts
+
+
+def _rows_by_ids(conn: Any, cols: str, ids: list[int]) -> list[Any]:
+    if not ids:
+        return []
+    ph = ",".join("?" for _ in ids)
+    by_id = {int(r["id"]): r for r in conn.execute(f"SELECT {cols} FROM papers p WHERE p.id IN ({ph})", ids)}
+    return [by_id[i] for i in ids if i in by_id]
+
+
 @app.get("/api/export/citations")
 def export_citations(
     fmt: str = Query("bib", pattern="^(bib|ris|csljson)$"),
     slug: str | None = None,
-    collection: str | None = None,
-    plan: str | None = None,
-    topic: str | None = None,
     survey: str | None = None,
-    concept: str | None = None,
     q: str = "",
     mode: str = "hybrid",
-    confidence: str | None = None,
-    modality: str | None = None,
-    dataset: str | None = None,
-    venue: str | None = None,
-    source_channel: str | None = None,
-    deep_read_status: str | None = None,
-    is_read: bool | None = None,
-    is_starred: bool | None = None,
-    has_code: bool | None = None,
-    has_pdf: bool | None = None,
-    year_min: str | None = None,
-    year_max: str | None = None,
-    hide_downvoted: bool = True,
     limit: int = Query(1000, ge=1, le=5000),
+    filters: dict[str, Any] = Depends(library_filters),
 ) -> Response:
     """Export a scoped slice (single paper, collection, plan, topic, survey, or filtered library) as BibTeX, RIS, or CSL-JSON."""
     cols = "p.id, p.slug, p.title, p.authors, p.venue, p.pub_date, p.date_added, p.doi, p.arxiv_id, p.pmid, p.url, p.summary"
     conn = get_conn()
     try:
-        rows: list[Any] = []
-        fname_parts: list[str] = ["commonplace"]
-
-        if slug:
-            r = conn.execute(f"SELECT {cols} FROM papers p WHERE p.slug = ?", (slug,)).fetchone()
-            if not r:
-                raise HTTPException(404, "Paper not found")
-            rows = [r]
-            fname_parts = [slug]
-        elif survey:
-            rows = conn.execute(
-                f"""
-                SELECT {cols}
-                FROM survey_papers sp
-                JOIN surveys s ON s.id = sp.survey_id
-                JOIN papers p ON p.id = sp.paper_id
-                WHERE s.slug = ?
-                ORDER BY p.pub_date ASC, p.slug ASC
-                LIMIT ?
-                """,
-                (survey, limit),
-            ).fetchall()
-            fname_parts.append(f"survey-{survey}")
-        else:
-            filters = {
-                "topic": topic,
-                "plan": plan,
-                "concept": concept,
-                "collection": collection,
-                "confidence": confidence,
-                "modality": modality,
-                "dataset": dataset,
-                "venue": venue,
-                "source_channel": source_channel,
-                "deep_read_status": deep_read_status,
-                "is_read": is_read,
-                "is_starred": is_starred,
-                "has_code": has_code,
-                "has_pdf": has_pdf,
-                "year_min": year_min,
-                "year_max": year_max,
-                "hide_downvoted": hide_downvoted,
-            }
-            res = search_papers(conn, query=q, mode=mode, filters=filters, sort="newest", limit=limit, offset=0)
-            ids = [int(it["id"]) for it in res.get("items", []) if it.get("id")]
-            if ids:
-                ph = ",".join("?" for _ in ids)
-                rows = conn.execute(
-                    f"SELECT {cols} FROM papers p WHERE p.id IN ({ph}) ORDER BY p.pub_date ASC, p.slug ASC",
-                    ids,
-                ).fetchall()
-            if collection:
-                fname_parts.append(collection)
-            elif plan:
-                fname_parts.append(plan)
-            elif topic:
-                fname_parts.append(topic)
-            elif concept:
-                fname_parts.append(concept)
-            elif is_starred:
-                fname_parts.append("starred")
-            elif q.strip():
-                fname_parts.append("search")
-            else:
-                fname_parts.append("library")
+        ids, fname_parts = _export_scope(conn, slug=slug, survey=survey, q=q, mode=mode, filters=filters, limit=limit)
+        rows = _rows_by_ids(conn, cols, ids)
     finally:
         conn.close()
 
@@ -913,6 +1025,68 @@ def export_citations(
     )
 
 
+def _packet_scope_label(conn: Any, *, slug: str | None, survey: str | None, q: str, filters: dict[str, Any]) -> str:
+    if slug:
+        r = conn.execute("SELECT title FROM papers WHERE slug = ?", (slug,)).fetchone()
+        return f"Paper: {r['title']}" if r else slug
+    if survey:
+        r = conn.execute("SELECT title FROM surveys WHERE slug = ?", (survey,)).fetchone()
+        return f"Survey: {r['title']}" if r else f"Survey: {survey}"
+    parts: list[str] = []
+    for key, table, col, label in (
+        ("collection", "collections", "name", "Collection"),
+        ("plan", "research_plans", "name", "Research plan"),
+        ("topic", "topics", "name", "Topic"),
+        ("concept", "concepts", "canonical_name", "Concept"),
+    ):
+        if filters.get(key):
+            r = conn.execute(f"SELECT {col} FROM {table} WHERE slug = ?", (filters[key],)).fetchone()
+            parts.append(f"{label}: {r[0] if r else filters[key]}")
+    if filters.get("adv"):
+        try:
+            parts.append(f"Advanced search: {describe_advanced(parse_advanced(filters['adv']))}")
+        except AdvancedQueryError:
+            pass
+    if q.strip():
+        parts.append(f'Search: "{q.strip()}"')
+    if filters.get("is_starred"):
+        parts.append("Starred")
+    if filters.get("stale"):
+        parts.append("Stale gems")
+    if filters.get("retracted"):
+        parts.append("Retracted")
+    return " · ".join(parts) or "Library"
+
+
+@app.get("/api/export/packet")
+def export_packet(
+    slug: str | None = None,
+    survey: str | None = None,
+    q: str = "",
+    mode: str = "hybrid",
+    limit: int = Query(MAX_PACKET_PAPERS, ge=1, le=5000),
+    bibtex: bool = False,
+    download: bool = False,
+    filters: dict[str, Any] = Depends(library_filters),
+) -> Response:
+    """Synthesis packet (Markdown): citekeys, takeaways, lemmas, claims, limitations, your notes and
+    PDF highlights for the same selection as the citation export. At most 300 papers."""
+    conn = get_conn()
+    try:
+        ids, fname_parts = _export_scope(conn, slug=slug, survey=survey, q=q, mode=mode, filters=filters, limit=limit)
+        total = len(ids)
+        rows = _rows_by_ids(conn, "p.*", ids[:MAX_PACKET_PAPERS])
+        label = _packet_scope_label(conn, slug=slug, survey=survey, q=q, filters=filters)
+        text = build_packet(conn, rows, scope_label=label, total_matching=total, include_bibtex=bibtex)
+    finally:
+        conn.close()
+    headers = {"X-Export-Count": str(len(rows))}
+    if download:
+        safe_stem = re.sub(r"[^a-zA-Z0-9._-]+", "-", "-".join(fname_parts + ["packet"])).strip("-")[:80]
+        headers["Content-Disposition"] = f'attachment; filename="{safe_stem or "commonplace-packet"}.md"'
+    return Response(content=text.encode("utf-8"), media_type="text/markdown; charset=utf-8", headers=headers)
+
+
 @app.patch("/api/papers/{slug}")
 def update_paper(slug: str, body: PaperUpdate) -> dict[str, Any]:
     conn = get_conn()
@@ -930,6 +1104,9 @@ def update_paper(slug: str, body: PaperUpdate) -> dict[str, Any]:
         if body.is_starred is not None:
             updates.append("is_starred = ?")
             vals.append(1 if body.is_starred else 0)
+            # Keep the original star time when re-starring an already-starred paper.
+            updates.append("starred_at = CASE WHEN ? = 1 THEN (CASE WHEN is_starred = 1 AND starred_at != '' THEN starred_at ELSE datetime('now') END) ELSE '' END")
+            vals.append(1 if body.is_starred else 0)
         if body.user_feedback is not None:
             updates.append("user_feedback = ?")
             vals.append(max(-1, min(1, body.user_feedback)))
@@ -944,6 +1121,9 @@ def update_paper(slug: str, body: PaperUpdate) -> dict[str, Any]:
         if body.user_notes is not None:
             updates.append("user_notes = ?")
             vals.append(body.user_notes)
+        if body.is_archived is not None:
+            updates.append("is_archived = ?")
+            vals.append(1 if body.is_archived else 0)
         if body.confidence is not None:
             cval = body.confidence.strip().lower()
             if cval not in {"high", "medium", "low", ""}:
@@ -1227,6 +1407,78 @@ def update_paper_pdf(slug: str, pdf_id: int, body: dict[str, Any]) -> dict[str, 
             )
         conn.commit()
         return {"ok": True, "id": pdf_id}
+    finally:
+        conn.close()
+
+
+@app.delete("/api/papers/{slug}")
+def delete_paper(slug: str, confirm: str = "") -> dict[str, Any]:
+    """Permanently delete a paper: its row (topic, plan, concept, collection, survey and PDF links
+    cascade), search index entries, embeddings, PDF files and extracted images. Digest items keep
+    their text but lose the link. `confirm` must repeat the slug, so a stray call deletes nothing."""
+    if confirm != slug:
+        raise HTTPException(400, "Pass confirm=<slug> to delete this paper permanently")
+    conn = get_conn()
+    try:
+        row = conn.execute("SELECT id, pdf_path FROM papers WHERE slug = ?", (slug,)).fetchone()
+        if not row:
+            raise HTTPException(404, "Paper not found")
+        pid = row["id"]
+        files = {r["file_path"] for r in conn.execute("SELECT file_path FROM paper_pdfs WHERE paper_id = ?", (pid,))}
+        if row["pdf_path"]:
+            files.add(row["pdf_path"])
+        concept_ids = [r[0] for r in conn.execute("SELECT concept_id FROM paper_concepts WHERE paper_id = ?", (pid,))]
+        conn.execute("DELETE FROM papers_fts WHERE paper_id = ?", (pid,))
+        conn.execute("DELETE FROM embeddings WHERE entity_type = 'paper' AND entity_id = ?", (pid,))
+        conn.execute("DELETE FROM papers WHERE id = ?", (pid,))
+        if concept_ids:
+            refresh_concept_counts_and_tiers(conn, concept_ids)
+        conn.commit()
+    finally:
+        conn.close()
+
+    # Files go only after the database commit, and only from inside pdfs/.
+    pdf_root = PDF_DIR.resolve()
+    removed = 0
+    for rel in files:
+        target = (ROOT_DIR / rel).resolve()
+        if target.is_relative_to(pdf_root) and target.is_file():
+            target.unlink()
+            removed += 1
+    if slug and "/" not in slug and slug not in (".", ".."):
+        for folder in (PDF_DIR / "attachments" / slug, IMAGES_DIR / slug):
+            folder = folder.resolve()
+            if folder.is_relative_to(pdf_root) and folder != pdf_root and folder.is_dir():
+                shutil.rmtree(folder)
+    return {"ok": True, "slug": slug, "files_removed": removed}
+
+
+@app.delete("/api/topics/{slug}")
+def delete_topic(slug: str, confirm: str = "") -> dict[str, Any]:
+    """Permanently delete a topic. Its papers stay in the library (they only lose this topic);
+    Key Labs pins for the topic go with it. `confirm` must repeat the slug."""
+    if confirm != slug:
+        raise HTTPException(400, "Pass confirm=<slug> to delete this topic permanently")
+    conn = get_conn()
+    try:
+        row = conn.execute("SELECT id FROM topics WHERE slug = ?", (slug,)).fetchone()
+        if not row:
+            raise HTTPException(404, "Topic not found")
+        tid = row["id"]
+        untagged = conn.execute(
+            """
+            SELECT COUNT(*) FROM paper_topics pt
+            WHERE pt.topic_id = ? AND NOT EXISTS (
+                SELECT 1 FROM paper_topics o WHERE o.paper_id = pt.paper_id AND o.topic_id != pt.topic_id
+            )
+            """,
+            (tid,),
+        ).fetchone()[0]
+        conn.execute("DELETE FROM embeddings WHERE entity_type = 'topic' AND entity_id = ?", (tid,))
+        conn.execute("DELETE FROM topics WHERE id = ?", (tid,))
+        conn.commit()
+        export_yaml_configs(conn)
+        return {"ok": True, "slug": slug, "papers_left_without_topic": untagged}
     finally:
         conn.close()
 
@@ -1780,7 +2032,10 @@ async def ask_paper(slug: str, req: PaperAskReq) -> dict[str, Any]:
 async def ask_library(req: AskReq) -> dict[str, Any]:
     conn = get_conn()
     try:
-        p_res = search_papers(conn, query=req.question, filters=req.filters, mode="hybrid", limit=req.top_k)
+        try:
+            p_res = search_papers(conn, query=req.question, filters=req.filters, mode="hybrid", limit=req.top_k)
+        except AdvancedQueryError as e:
+            raise HTTPException(400, str(e))
         c_res = search_concepts(conn, query=req.question, tier="hub", limit=5)
 
         ctx_lines = ["### Top Matching Papers"]
@@ -1856,6 +2111,8 @@ def external_import(req: ExternalImportReq) -> dict[str, Any]:
                 tracked_researchers=tracked_researchers,
             )
             if item:
+                if req.star:
+                    item["is_starred"] = 1
                 prepared.append(item)
         if not prepared:
             return {"ok": True, "added": 0, "updated": 0, "slugs": []}
@@ -1942,9 +2199,18 @@ def api_dismiss_suggestion(req: DismissReq) -> dict[str, Any]:
 def api_recompute_hygiene() -> dict[str, Any]:
     conn = get_conn()
     try:
-        refresh_concept_counts_and_tiers(conn)
-        n = compute_merge_suggestions(conn)
-        return {"ok": True, "suggestions": n}
+        res = run_hygiene(conn)
+        return {"ok": True, "suggestions": res["merge_suggestions"], **res}
+    finally:
+        conn.close()
+
+
+@app.get("/api/concepts/upkeep")
+def api_concept_upkeep() -> dict[str, Any]:
+    """Last hygiene run, descriptions due for a rewrite, pending merges, concepts without papers."""
+    conn = get_conn()
+    try:
+        return upkeep_status(conn)
     finally:
         conn.close()
 
@@ -2139,6 +2405,7 @@ def get_concept(slug: str) -> dict[str, Any]:
             "aliases": json.loads(r["aliases_json"] or "[]"),
             "tier": r["tier"],
             "overview": r["overview"],
+            "overview_status": overview_status(r),
             "key_papers_md": r["key_papers_md"],
             "open_questions": r["open_questions"],
             "connections_md": r["connections_md"],
@@ -2173,8 +2440,9 @@ def update_concept(slug: str, body: ConceptUpdate) -> dict[str, Any]:
             updates.append("tier = ?")
             vals.append(body.tier)
         if body.overview is not None:
-            updates.append("overview = ?")
-            vals.append(body.overview)
+            # Same path as the agent's rewrites: keeps the old text and the page's Overview section.
+            write_overview(conn, cid, body.overview)
+            conn.commit()
         if body.open_questions is not None:
             updates.append("open_questions = ?")
             vals.append(body.open_questions)
@@ -2194,6 +2462,81 @@ def update_concept(slug: str, body: ConceptUpdate) -> dict[str, Any]:
 
 
 # ---- Topics, Plans, Collections & Proposals ----
+# ---- Topic primers (backend/ingest/primers.py) ----
+@app.get("/api/primers/status")
+def primers_status() -> dict[str, Any]:
+    """Whether Synthesize Primer Now can run (an OpenAI or Gemini key), with which model pattern."""
+    return primer_status()
+
+
+@app.get("/api/topics/{slug}/primer")
+def topic_primer(slug: str) -> dict[str, Any]:
+    conn = get_conn()
+    try:
+        return get_primer(conn, slug)
+    except PrimerError as e:
+        raise HTTPException(404, str(e))
+    finally:
+        conn.close()
+
+
+@app.post("/api/topics/{slug}/primer/queue")
+def queue_topic_primer(slug: str) -> dict[str, Any]:
+    """Queue (or re-queue, to refresh) a primer for the daily agent run."""
+    conn = get_conn()
+    try:
+        return queue_primer(conn, slug)
+    except PrimerError as e:
+        raise HTTPException(404, str(e))
+    finally:
+        conn.close()
+
+
+@app.delete("/api/topics/{slug}/primer/queue")
+def cancel_topic_primer(slug: str) -> dict[str, Any]:
+    conn = get_conn()
+    try:
+        return cancel_primer_queue(conn, slug)
+    except PrimerError as e:
+        raise HTTPException(404, str(e))
+    finally:
+        conn.close()
+
+
+class PrimerSynthReq(BaseModel):
+    provider: str = "auto"
+
+
+@app.post("/api/topics/{slug}/primer/synthesize")
+async def synthesize_topic_primer(slug: str, body: PrimerSynthReq | None = None) -> dict[str, Any]:
+    """Synthesize Primer Now: a heavier API model with web search (costs an API call)."""
+    conn = get_conn()
+    try:
+        get_primer(conn, slug)
+    except PrimerError as e:
+        raise HTTPException(404, str(e))
+    finally:
+        conn.close()
+    try:
+        return await synthesize_primer(get_conn, slug, (body.provider if body else "auto") or "auto")
+    except PrimerConfigError as e:
+        raise HTTPException(400, str(e))
+    except PrimerError as e:
+        raise HTTPException(502, str(e))
+
+
+@app.get("/api/topics/{slug}/primer-prompt")
+def topic_primer_prompt(slug: str) -> dict[str, Any]:
+    """A `$0` prompt for a desktop agent to write this primer now with skills/topic-primer/SKILL.md."""
+    conn = get_conn()
+    try:
+        return {"slug": slug, "prompt": primer_prompt(conn, slug, str(ROOT_DIR))}
+    except PrimerError as e:
+        raise HTTPException(404, str(e))
+    finally:
+        conn.close()
+
+
 @app.get("/api/topics")
 def list_topics() -> list[dict[str, Any]]:
     conn = get_conn()
@@ -2202,10 +2545,14 @@ def list_topics() -> list[dict[str, Any]]:
             """
             SELECT t.*,
                    COUNT(DISTINCT pt.paper_id) AS paper_count,
-                   COUNT(DISTINCT CASE WHEN tr.status = 'pinned' THEN tr.researcher_id END) AS pinned_pi_count
+                   COUNT(DISTINCT CASE WHEN tr.status = 'pinned' THEN tr.researcher_id END) AS pinned_pi_count,
+                   MAX(tp.status) AS primer_row_status,
+                   MAX(LENGTH(COALESCE(tp.primer_md, ''))) AS primer_len,
+                   MAX(tp.generated_at) AS primer_generated_at
             FROM topics t
             LEFT JOIN paper_topics pt ON pt.topic_id = t.id
             LEFT JOIN topic_researchers tr ON tr.topic_id = t.id
+            LEFT JOIN topic_primers tp ON tp.topic_id = t.id
             GROUP BY t.id ORDER BY t.sort_order ASC, t.id ASC
             """
         ).fetchall()
@@ -2213,7 +2560,12 @@ def list_topics() -> list[dict[str, Any]]:
         for r in rows:
             d = dict(r)
             d["is_active"] = bool(d["is_active"])
+            d["is_archived"] = bool(d.get("is_archived"))
             d["seed_queries"] = json.loads(d.pop("seed_queries_json") or "[]")
+            row_status, plen = d.pop("primer_row_status", None), d.pop("primer_len", 0) or 0
+            d["primer_status"] = "ready" if plen else ("queued" if row_status == "queued" else "none")
+            d["primer_queued"] = row_status == "queued"
+            d["primer_generated_at"] = d.get("primer_generated_at") or ""
             out.append(d)
         return out
     finally:
@@ -2234,6 +2586,8 @@ def create_topic(body: TopicCreate) -> dict[str, Any]:
         )
         tid = conn.execute("SELECT id FROM topics WHERE slug = ?", (slug,)).fetchone()[0]
         conn.commit()
+        # New topics get a primer from the next daily agent run (Synthesize Primer Now is optional).
+        queue_primer(conn, slug)
         embed_single_topic(conn, tid)
         export_yaml_configs(conn)
         # Auto-backfill high-confidence existing paper matches (sim >= 0.78)
@@ -2297,7 +2651,13 @@ def update_topic(slug: str, body: TopicUpdate) -> dict[str, Any]:
         if body.color is not None:
             updates.append("color = ?")
             vals.append(body.color)
-        if body.is_active is not None:
+        if body.is_archived is not None:
+            # Archiving also pauses the topic so sweeps and ranking skip it; unarchiving resumes it.
+            updates.append("is_archived = ?")
+            vals.append(1 if body.is_archived else 0)
+            updates.append("is_active = ?")
+            vals.append(0 if body.is_archived else 1)
+        elif body.is_active is not None:
             updates.append("is_active = ?")
             vals.append(1 if body.is_active else 0)
         if updates:
@@ -2798,17 +3158,72 @@ def list_collections() -> list[dict[str, Any]]:
 
 @app.post("/api/collections")
 def create_collection(body: CollectionCreate) -> dict[str, Any]:
+    name = _clean_collection_name(body.name)
+    color = _check_collection_color(body.color)
     conn = get_conn()
     try:
-        slug = body.slug or _slugify(body.name)
+        if _collection_name_taken(conn, name):
+            raise HTTPException(409, f"There is already a collection called \"{name}\".")
+        # The slug is the collection's permanent id (filters and exports use it); renaming keeps it.
+        base = _slugify(body.slug or name) or "collection"
+        slug, n = base, 2
+        while conn.execute("SELECT 1 FROM collections WHERE slug = ?", (slug,)).fetchone():
+            slug, n = f"{base}-{n}", n + 1
         conn.execute(
             "INSERT INTO collections (slug, name, description, color) VALUES (?, ?, ?, ?)",
-            (slug, body.name, body.description, body.color),
+            (slug, name, (body.description or "").strip(), color),
         )
         conn.commit()
-        return {"ok": True, "slug": slug}
-    except sqlite3.IntegrityError:
-        raise HTTPException(409, "Collection already exists")
+        return {"ok": True, "slug": slug, "name": name, "color": color}
+    finally:
+        conn.close()
+
+
+@app.patch("/api/collections/{slug}")
+def update_collection(slug: str, body: CollectionUpdate) -> dict[str, Any]:
+    conn = get_conn()
+    try:
+        row = conn.execute("SELECT id FROM collections WHERE slug = ?", (slug,)).fetchone()
+        if not row:
+            raise HTTPException(404, "Collection not found")
+        sets: list[str] = []
+        vals: list[Any] = []
+        if body.name is not None:
+            name = _clean_collection_name(body.name)
+            if _collection_name_taken(conn, name, except_id=row[0]):
+                raise HTTPException(409, f"There is already a collection called \"{name}\".")
+            sets.append("name = ?")
+            vals.append(name)
+        if body.color is not None:
+            sets.append("color = ?")
+            vals.append(_check_collection_color(body.color))
+        if body.description is not None:
+            sets.append("description = ?")
+            vals.append(body.description.strip())
+        if sets:
+            conn.execute(f"UPDATE collections SET {', '.join(sets)} WHERE id = ?", (*vals, row[0]))
+            conn.commit()
+        out = conn.execute("SELECT slug, name, description, color FROM collections WHERE id = ?", (row[0],)).fetchone()
+        return {"ok": True, **dict(out)}
+    finally:
+        conn.close()
+
+
+@app.delete("/api/collections/{slug}")
+def delete_collection(slug: str, confirm: str = "") -> dict[str, Any]:
+    """Delete a collection. Its papers stay in the library; they only leave this collection."""
+    if confirm != slug:
+        raise HTTPException(400, "Pass ?confirm=<slug> to delete this collection.")
+    conn = get_conn()
+    try:
+        row = conn.execute("SELECT id FROM collections WHERE slug = ?", (slug,)).fetchone()
+        if not row:
+            raise HTTPException(404, "Collection not found")
+        n = conn.execute("SELECT COUNT(*) FROM paper_collections WHERE collection_id = ?", (row[0],)).fetchone()[0]
+        conn.execute("DELETE FROM paper_collections WHERE collection_id = ?", (row[0],))
+        conn.execute("DELETE FROM collections WHERE id = ?", (row[0],))
+        conn.commit()
+        return {"ok": True, "papers_unlinked": n}
     finally:
         conn.close()
 
@@ -2876,6 +3291,11 @@ def update_proposal(proposal_id: int, body: ProposalUpdate) -> dict[str, Any]:
             )
             tid = conn.execute("SELECT id FROM topics WHERE slug = ?", (tslug,)).fetchone()[0]
             conn.commit()
+            if not conn.execute("SELECT 1 FROM topic_primers WHERE topic_id = ?", (tid,)).fetchone():
+                try:
+                    seed_primer_from_signal(conn, tslug, row["brief_md"] or "")
+                except PrimerError:
+                    queue_primer(conn, tslug)
             embed_single_topic(conn, tid)
             export_yaml_configs(conn)
             created_topic = tslug
@@ -3056,6 +3476,151 @@ def delete_survey(slug: str) -> dict[str, Any]:
 
 
 # ---- Queue, Inbox, Runs & Backup ----
+class MetadataScanReq(BaseModel):
+    limit: int = 10
+    slug: str | None = None
+
+
+@app.get("/api/metadata-suggestions")
+def list_metadata_suggestions(status: str = "pending", limit: int = Query(200, ge=1, le=1000)) -> dict[str, Any]:
+    conn = get_conn()
+    try:
+        rows = conn.execute(
+            """
+            SELECT s.*, p.slug, p.title AS paper_title
+            FROM metadata_suggestions s JOIN papers p ON p.id = s.paper_id
+            WHERE s.status = ? ORDER BY s.paper_id, s.field LIMIT ?
+            """,
+            (status, limit),
+        ).fetchall()
+        counts = conn.execute(
+            """
+            SELECT COUNT(*) AS total,
+                   SUM(CASE WHEN metadata_checked_at != '' THEN 1 ELSE 0 END) AS checked
+            FROM papers WHERE COALESCE(is_archived, 0) = 0 AND COALESCE(is_non_paper, 0) = 0
+            """
+        ).fetchone()
+        pending = conn.execute("SELECT COUNT(*) FROM metadata_suggestions WHERE status = 'pending'").fetchone()[0]
+        return {
+            "items": [dict(r) for r in rows],
+            "pending": pending,
+            "papers_total": counts["total"] or 0,
+            "papers_checked": counts["checked"] or 0,
+        }
+    finally:
+        conn.close()
+
+
+@app.post("/api/metadata-suggestions/scan")
+def scan_metadata(body: MetadataScanReq) -> dict[str, Any]:
+    """Look up `limit` unchecked papers (or one slug) in Crossref / arXiv / DBLP and store
+    suggestions. Changes nothing on the papers themselves."""
+    from backend.ingest.metadata_repair import scan
+
+    conn = get_conn()
+    try:
+        return scan(conn, limit=max(1, min(body.limit, 50)), slug=body.slug or None)
+    finally:
+        conn.close()
+
+
+@app.post("/api/metadata-suggestions/{sid}/apply")
+def apply_metadata_suggestion(sid: int) -> dict[str, Any]:
+    from backend.ingest.metadata_repair import apply_suggestion
+
+    conn = get_conn()
+    try:
+        res = apply_suggestion(conn, sid)
+        if not res.get("ok"):
+            raise HTTPException(404 if res.get("error") == "not_found" else 409, res.get("error"))
+        sync_paper_fts(conn, res["paper_id"])
+        if res["field"] in ("title", "authors", "venue"):
+            embed_single_paper(conn, res["paper_id"])
+        conn.commit()
+        return res
+    finally:
+        conn.close()
+
+
+@app.post("/api/metadata-suggestions/{sid}/dismiss")
+def dismiss_metadata_suggestion(sid: int) -> dict[str, Any]:
+    conn = get_conn()
+    try:
+        cur = conn.execute(
+            "UPDATE metadata_suggestions SET status = 'dismissed', decided_at = datetime('now') WHERE id = ? AND status = 'pending'",
+            (sid,),
+        )
+        conn.commit()
+        if not cur.rowcount:
+            raise HTTPException(404, "No pending suggestion with that id")
+        return {"ok": True, "id": sid}
+    finally:
+        conn.close()
+
+
+class RetractionCheckReq(BaseModel):
+    scope: str = "key"  # "key" = starred, plan-linked or in a collection; "all" = every paper with a DOI
+    limit: int = 400
+
+
+@app.get("/api/reading/unfinished")
+def unfinished_reading(limit: int = Query(8, ge=1, le=100)) -> dict[str, Any]:
+    """Stale gems (deep reads never opened; papers starred 60+ days ago, still unread) and
+    retracted papers, for the Queue & Health view. Archived and downvoted papers are left out."""
+    conn = get_conn()
+    try:
+        from backend.db.search import _paper_filter_sql
+        from backend.ingest.retractions import KEY_SCOPE_SQL
+
+        def bucket(filters: dict[str, Any], order: str) -> dict[str, Any]:
+            where, params = _paper_filter_sql(filters)
+            count = conn.execute(f"SELECT COUNT(*) FROM papers p WHERE {where}", params).fetchone()[0]
+            rows = conn.execute(
+                f"""
+                SELECT p.slug, p.title, p.venue, p.pub_date, p.date_added, p.is_starred, p.confidence,
+                       COALESCE(NULLIF(p.starred_at, ''), p.date_added) AS starred_since
+                FROM papers p WHERE {where} ORDER BY {order} LIMIT ?
+                """,
+                [*params, limit],
+            ).fetchall()
+            return {"count": count, "items": [dict(r) for r in rows]}
+
+        conf_rank = "CASE p.confidence WHEN 'high' THEN 0 WHEN 'medium' THEN 1 ELSE 2 END"
+        checked = conn.execute(
+            f"""
+            SELECT COUNT(*) AS in_scope,
+                   SUM(CASE WHEN p.retraction_checked_at != '' THEN 1 ELSE 0 END) AS checked,
+                   MAX(p.retraction_checked_at) AS last_checked
+            FROM papers p
+            WHERE p.doi != '' AND COALESCE(p.is_archived, 0) = 0 AND {KEY_SCOPE_SQL}
+            """
+        ).fetchone()
+        return {
+            "deep_read_unread": bucket({"stale": "deep"}, f"p.is_starred DESC, {conf_rank}, p.date_added ASC"),
+            "starred_unread": bucket({"stale": "starred"}, "starred_since ASC"),
+            "retracted": bucket({"retracted": True, "archived": "include"}, "p.title ASC"),
+            "retraction_check": {
+                "in_scope": checked["in_scope"] or 0,
+                "checked": checked["checked"] or 0,
+                "last_checked": checked["last_checked"] or "",
+            },
+        }
+    finally:
+        conn.close()
+
+
+@app.post("/api/reading/check-retractions")
+def check_retractions_now(body: RetractionCheckReq) -> dict[str, Any]:
+    """Look up up to `limit` papers (never-checked first) in OpenAlex for retractions."""
+    from backend.ingest.retractions import check_retractions
+
+    conn = get_conn()
+    try:
+        return check_retractions(conn, scope="all" if body.scope == "all" else "key", limit=max(1, min(body.limit, 2000)))
+    finally:
+        conn.close()
+
+
 @app.get("/api/queue")
 def get_deep_read_queue() -> dict[str, Any]:
     conn = get_conn()
@@ -3067,7 +3632,7 @@ def get_deep_read_queue() -> dict[str, Any]:
                 SELECT id, slug, title, authors, venue, pub_date, date_added, confidence,
                        is_starred, pdf_path, url, doi, arxiv_id, deep_read_status
                 FROM papers
-                WHERE deep_read_status = 'pending'
+                WHERE deep_read_status = 'pending' AND COALESCE(is_archived, 0) = 0
                 ORDER BY is_starred DESC, (pdf_path != '') DESC,
                          CASE confidence WHEN 'high' THEN 0 WHEN 'medium' THEN 1 ELSE 2 END,
                          date_added ASC
@@ -3081,7 +3646,7 @@ def get_deep_read_queue() -> dict[str, Any]:
                 SELECT id, slug, title, authors, venue, pub_date, date_added, confidence,
                        is_starred, pdf_path, url, doi, arxiv_id, deferred_reason, deep_read_status
                 FROM papers
-                WHERE deep_read_status = 'deferred'
+                WHERE deep_read_status = 'deferred' AND COALESCE(is_archived, 0) = 0
                 ORDER BY is_starred DESC, date_added DESC
                 """
             ).fetchall()

@@ -403,6 +403,9 @@ class ExtImportReq(BaseModel):
     metadata: dict[str, Any]
     topic_slugs: list[str] = []
     queue_deep_read: bool = False
+    # Deliberate saves are starred like Quick Inbox items (starred papers go first in the
+    # deep-read queue). Defaults to true so extensions that predate the flag behave the same.
+    star: bool = True
     source_url: str = ""
     source_channel: str = "browser-import"
 
@@ -538,7 +541,7 @@ def import_from_extension(req: ExtImportReq) -> dict[str, Any]:
         )
         if not item:
             raise HTTPException(400, "Could not prepare paper payload for import.")
-        item["is_starred"] = 0
+        item["is_starred"] = 1 if req.star else 0
 
         res = upsert_papers_batch(conn, [item])
         slugs = res.get("slugs") or []

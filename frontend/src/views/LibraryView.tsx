@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import {
   BookOpen,
   Check,
@@ -9,6 +9,7 @@ import {
   Filter,
   Globe,
   Search,
+  SlidersHorizontal,
   Sparkles,
   Star,
   X,
@@ -20,6 +21,8 @@ import { ExternalSearchPane } from '../components/ExternalSearchPane'
 import { ConfidenceBadge, SourceTypeBadge } from '../components/ConfidenceBadge'
 import { ExportCitationsMenu } from '../components/ExportCitationsMenu'
 import { useExtensionBridge } from '../hooks/useExtensionBridge'
+import { CollectionManager, apiErrorText } from '../components/CollectionManager'
+import { AdvancedSearchPanel, describeAdv, parseAdv } from '../components/AdvancedSearchPanel'
 
 interface Props {
   onOpenPaper: (slug: string) => void
@@ -29,6 +32,17 @@ interface Props {
   onClearInitialConcept?: () => void
   initialExternalSeed?: { query: string; topicSlug?: string } | null
   onClearInitialExternalSeed?: () => void
+  initialFilters?: Record<string, any> | null
+  onClearInitialFilters?: () => void
+  // Bumped by App whenever the paper page changes a paper (collections, topics, star, archive …).
+  refreshTick?: number
+}
+
+// Case-insensitive match on a topic's or plan's name (and description, if any).
+export const matchesTopicQuery = (item: { name?: string; description?: string }, q: string) => {
+  const needle = q.trim().toLowerCase()
+  if (!needle) return true
+  return `${item.name || ''} ${item.description || ''}`.toLowerCase().includes(needle)
 }
 
 export const LibraryView: React.FC<Props> = ({
@@ -39,11 +53,15 @@ export const LibraryView: React.FC<Props> = ({
   onClearInitialConcept,
   initialExternalSeed,
   onClearInitialExternalSeed,
+  initialFilters,
+  onClearInitialFilters,
+  refreshTick,
 }) => {
   const [query, setQuery] = useState('')
   const [mode, setMode] = useState<'hybrid' | 'semantic' | 'keyword'>('hybrid')
   const [sort, setSort] = useState('date_added')
-  const [filters, setFilters] = useState<Record<string, any>>({})
+  // Start with the Topics & Plans filter (if any) so the first search is already the filtered one.
+  const [filters, setFilters] = useState<Record<string, any>>(() => (initialFilters ? { ...initialFilters } : {}))
   const [facets, setFacets] = useState<any>(null)
   const [results, setResults] = useState<{ total: number; items: PaperSummary[]; mode: string }>({
     total: 0,
@@ -62,10 +80,26 @@ export const LibraryView: React.FC<Props> = ({
   // External Split-View state
   const [externalOpen, setExternalOpen] = useState(false)
   const [externalSeedQuery, setExternalSeedQuery] = useState('')
+  const [topicQuery, setTopicQuery] = useState('')
+  const [managingCollections, setManagingCollections] = useState(false)
+  const [advOpen, setAdvOpen] = useState(false)
+  const [searchError, setSearchError] = useState<string | null>(null)
+
+  const reloadFacets = () => api.facets().then(setFacets)
 
   useEffect(() => {
-    api.facets().then(setFacets)
+    reloadFacets()
   }, [])
+
+  // Keep the sidebar (collections and their counts, topics, plans) current after edits made on a
+  // paper page, e.g. a collection created there with "+ New…". The result list is left alone so
+  // your place in it is kept.
+  const seenRefreshTick = useRef(refreshTick)
+  useEffect(() => {
+    if (refreshTick === seenRefreshTick.current) return
+    seenRefreshTick.current = refreshTick
+    reloadFacets()
+  }, [refreshTick])
 
   useEffect(() => {
     if (initialConcept) {
@@ -73,6 +107,15 @@ export const LibraryView: React.FC<Props> = ({
       onClearInitialConcept?.()
     }
   }, [initialConcept])
+
+  // Opened from Topics & Plans: show just that topic's (or plan's) papers.
+  useEffect(() => {
+    if (initialFilters) {
+      setQuery('')
+      setFilters({ ...initialFilters })
+      onClearInitialFilters?.()
+    }
+  }, [initialFilters])
 
   useEffect(() => {
     if (initialExternalSeed) {
@@ -99,6 +142,10 @@ export const LibraryView: React.FC<Props> = ({
       })
       setResults(res)
       setOffset(nextOffset)
+      setSearchError(null)
+    } catch (e) {
+      setSearchError(apiErrorText(e))
+      setResults({ total: 0, items: [], mode: 'filter' })
     } finally {
       setLoading(false)
     }
@@ -170,6 +217,9 @@ export const LibraryView: React.FC<Props> = ({
               { label: 'Deep-Read', k: 'deep_read_status', v: 'complete' },
               { label: 'Has Code', k: 'has_code', v: true },
               { label: 'Has PDF', k: 'has_pdf', v: true },
+              { label: 'Stale Gems', k: 'stale', v: 'any' },
+              { label: 'Retracted', k: 'retracted', v: true },
+              { label: 'Archived', k: 'archived', v: 'only' },
             ].map((b) => {
               const active = filters[b.k] === b.v
               return (
@@ -213,7 +263,16 @@ export const LibraryView: React.FC<Props> = ({
         {facets?.topics && (
           <div className="space-y-1">
             <div className="font-semibold text-stone-500 uppercase tracking-wider text-[11px]">Research Topics</div>
-            {facets.topics.map((t: any) => (
+            {facets.topics.length + (facets.plans?.length || 0) > 8 && (
+              <input
+                value={topicQuery}
+                onChange={(e) => setTopicQuery(e.target.value)}
+                placeholder="Filter topics & plans…"
+                aria-label="Filter topics and plans"
+                className="w-full border border-stone-200 rounded-md px-2 py-1 bg-white text-stone-700"
+              />
+            )}
+            {facets.topics.filter((t: any) => matchesTopicQuery(t, topicQuery) || filters.topic === t.slug).map((t: any) => (
               <button
                 key={t.slug}
                 onClick={() => setFilter('topic', t.slug)}
@@ -237,7 +296,7 @@ export const LibraryView: React.FC<Props> = ({
             <div className="font-semibold text-stone-500 uppercase tracking-wider text-[11px]">
               Research Plans (Optional)
             </div>
-            {facets.plans.map((p: any) => (
+            {facets.plans.filter((p: any) => matchesTopicQuery(p, topicQuery) || filters.plan === p.slug).map((p: any) => (
               <button
                 key={p.slug}
                 onClick={() => setFilter('plan', p.slug)}
@@ -255,21 +314,51 @@ export const LibraryView: React.FC<Props> = ({
         {/* Collections */}
         {facets?.collections && (
           <div className="space-y-1">
-            <div className="font-semibold text-stone-500 uppercase tracking-wider text-[11px]">Collections</div>
-            {facets.collections.map((c: any) => (
+            <div className="flex items-center justify-between">
+              <div className="font-semibold text-stone-500 uppercase tracking-wider text-[11px]">Collections</div>
               <button
-                key={c.slug}
-                onClick={() => setFilter('collection', c.slug)}
-                className={`w-full flex items-center justify-between px-2 py-1 rounded-md text-left ${
-                  filters.collection === c.slug
-                    ? 'bg-emerald-50 text-emerald-800 font-medium'
-                    : 'text-stone-600 hover:bg-stone-50'
-                }`}
+                onClick={() => setManagingCollections((v) => !v)}
+                title="Create, rename, recolor or delete collections"
+                className="text-[11px] text-stone-400 hover:text-stone-700"
               >
-                <span className="truncate">{c.name}</span>
-                <span className="text-stone-400 font-mono">{c.paper_count}</span>
+                {managingCollections ? 'Done' : 'Manage'}
               </button>
-            ))}
+            </div>
+            {managingCollections ? (
+              <CollectionManager
+                collections={facets.collections}
+                onChanged={() => {
+                  reloadFacets()
+                  runSearch(0)
+                }}
+                onDeleted={(slug) => {
+                  if (filters.collection === slug) setFilter('collection', undefined)
+                }}
+              />
+            ) : (
+              <>
+                {facets.collections.length === 0 && (
+                  <div className="px-2 text-stone-400 text-[11px]">None yet: click Manage to add one.</div>
+                )}
+                {facets.collections.map((c: any) => (
+                  <button
+                    key={c.slug}
+                    onClick={() => setFilter('collection', c.slug)}
+                    className={`w-full flex items-center justify-between gap-2 px-2 py-1 rounded-md text-left ${
+                      filters.collection === c.slug
+                        ? 'bg-emerald-50 text-emerald-800 font-medium'
+                        : 'text-stone-600 hover:bg-stone-50'
+                    }`}
+                  >
+                    <span className="flex items-center gap-1.5 min-w-0">
+                      <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: c.color }} />
+                      <span className="truncate">{c.name}</span>
+                    </span>
+                    <span className="text-stone-400 font-mono">{c.paper_count}</span>
+                  </button>
+                ))}
+              </>
+            )}
           </div>
         )}
 
@@ -387,9 +476,36 @@ export const LibraryView: React.FC<Props> = ({
               <Globe className="w-3.5 h-3.5" />
               {externalOpen ? 'Hide External' : 'Search External'}
             </button>
+            <button
+              onClick={() => setAdvOpen((v) => !v)}
+              title="Fielded search: Author, Title, Venue, Year, DOI / arXiv, Dataset, Notes & highlights, with AND / OR / NOT"
+              className={`px-3 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 border transition ${
+                advOpen || filters.adv
+                  ? 'bg-stone-800 border-stone-800 text-white'
+                  : 'bg-white border-stone-200 text-stone-700 hover:bg-stone-50'
+              }`}
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5" />
+              Advanced
+            </button>
           </div>
 
           {/* Active Filters */}
+          {advOpen && (
+            <AdvancedSearchPanel
+              initial={parseAdv(filters.adv)}
+              onClose={() => setAdvOpen(false)}
+              onApply={(rows) => {
+                setFilters((prev) => {
+                  const next = { ...prev }
+                  if (rows.length) next.adv = JSON.stringify(rows)
+                  else delete next.adv
+                  return next
+                })
+              }}
+            />
+          )}
+
           {activeFilterEntries.length > 0 && (
             <div className="flex flex-wrap items-center gap-1.5 text-xs">
               {activeFilterEntries.map(([k, v]) => (
@@ -397,13 +513,25 @@ export const LibraryView: React.FC<Props> = ({
                   key={k}
                   className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200"
                 >
-                  {k}: <strong>{String(v)}</strong>
-                  <button onClick={() => setFilter(k, undefined)}>
+                  {k === 'adv' ? (
+                    <button onClick={() => setAdvOpen(true)} title="Edit the advanced search" className="text-left">
+                      advanced: <strong>{describeAdv(parseAdv(v))}</strong>
+                    </button>
+                  ) : (
+                    <>
+                      {k}: <strong>{String(v)}</strong>
+                    </>
+                  )}
+                  <button onClick={() => setFilter(k, undefined)} aria-label={`Remove the ${k} filter`}>
                     <X className="w-3 h-3" />
                   </button>
                 </span>
               ))}
             </div>
+          )}
+
+          {searchError && (
+            <div className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2">{searchError}</div>
           )}
 
           {/* Ask My Library Panel */}
@@ -604,6 +732,11 @@ export const LibraryView: React.FC<Props> = ({
                 )}
 
                 <div className="flex flex-wrap items-center gap-1.5 mt-2.5 text-[11px]">
+                  {p.retraction_status === 'retracted' && (
+                    <span className="px-1.5 py-0.5 rounded bg-rose-600 text-white font-semibold" title="Marked retracted in OpenAlex (Retraction Watch / Crossref)">
+                      Retracted
+                    </span>
+                  )}
                   <SourceTypeBadge sourceType={p.source_type} venueTier={p.venue_tier} />
                   <ConfidenceBadge confidence={p.confidence} reason={p.confidence_reason} />
                   {p.topics.map((t) => (

@@ -28,6 +28,7 @@ export default function App() {
   const [targetConceptSlug, setTargetConceptSlug] = useState<string | null>(null)
   const [targetProposalId, setTargetProposalId] = useState<number | null>(null)
   const [externalSeed, setExternalSeed] = useState<{ query: string; topicSlug?: string } | null>(null)
+  const [libraryFilterSeed, setLibraryFilterSeed] = useState<Record<string, any> | null>(null)
   const [paperMutationTick, setPaperMutationTick] = useState(0)
 
   useEffect(() => {
@@ -79,6 +80,13 @@ export default function App() {
     setOpenPaperSlug(null)
     setTargetProposalId(proposalId)
     setTab('topics')
+  }
+
+  // Topics & Plans → Search & Library, filtered to one topic or plan.
+  const handleOpenLibraryFiltered = (filters: Record<string, any>) => {
+    setOpenPaperSlug(null)
+    setLibraryFilterSeed(filters)
+    setTab('library')
   }
 
   const handleSearchTopicExternal = (topicSlug: string, query: string) => {
@@ -227,6 +235,9 @@ export default function App() {
             onStatsChange={refreshStats}
             initialExternalSeed={externalSeed}
             onClearInitialExternalSeed={() => setExternalSeed(null)}
+            initialFilters={libraryFilterSeed}
+            onClearInitialFilters={() => setLibraryFilterSeed(null)}
+            refreshTick={paperMutationTick}
           />
         )}
         {tab === 'concepts' && (
@@ -243,6 +254,7 @@ export default function App() {
             onClearInitialProposal={() => setTargetProposalId(null)}
             onOpenPaper={setOpenPaperSlug}
             onSearchTopicExternal={handleSearchTopicExternal}
+            onOpenLibraryFiltered={handleOpenLibraryFiltered}
             onStatsChange={refreshStats}
           />
         )}
@@ -250,7 +262,11 @@ export default function App() {
           <SurveysView onOpenPaper={setOpenPaperSlug} onOpenConcept={handleOpenConcept} />
         )}
         {tab === 'queue' && (
-          <QueueHealthView onOpenPaper={setOpenPaperSlug} onStatsChange={refreshStats} />
+          <QueueHealthView
+            onOpenPaper={setOpenPaperSlug}
+            onOpenLibraryFiltered={handleOpenLibraryFiltered}
+            onStatsChange={refreshStats}
+          />
         )}
         {tab === 'settings' && <SettingsView />}
       </div>

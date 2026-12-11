@@ -19,6 +19,7 @@ const importMetaLine = document.getElementById('importMetaLine');
 const importWarnBox = document.getElementById('importWarnBox');
 const importTopicSelect = document.getElementById('importTopicSelect');
 const importQueueChk = document.getElementById('importQueueChk');
+const importStarChk = document.getElementById('importStarChk');
 const importAttachChk = document.getElementById('importAttachChk');
 const importAttachLbl = document.getElementById('importAttachLbl');
 const importBtn = document.getElementById('importBtn');
@@ -165,6 +166,7 @@ function renderResolved(resolved) {
     importTitleInput.disabled = true;
     importTopicSelect.style.display = 'none';
     importQueueChk.closest('label').style.display = 'none';
+    importStarChk.closest('label').style.display = 'none';
     if (hasPdfCand) {
       importBtn.style.display = 'block';
       importBtn.disabled = false;
@@ -179,6 +181,7 @@ function renderResolved(resolved) {
   importTitleInput.disabled = false;
   importTopicSelect.style.display = 'block';
   importQueueChk.closest('label').style.display = 'flex';
+  importStarChk.closest('label').style.display = 'flex';
   showOpenInCommonplace(null);
 
   if (status === 'possible_duplicate' && (resolved.near_duplicates || []).length > 0) {
@@ -289,6 +292,7 @@ async function runDirectImport({ useExistingMatchSlug = null, useExistingMatchTi
       metadata: meta,
       topic_slugs: importTopicSelect.value ? [importTopicSelect.value] : [],
       queue_deep_read: importQueueChk.checked,
+      star: importStarChk.checked,
       source_url: activeTab.url,
       attach_pdf: importAttachChk.checked && !importAttachChk.disabled,
       existing_slug: targetExistingSlug || '',

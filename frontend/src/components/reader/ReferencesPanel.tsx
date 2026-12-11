@@ -61,7 +61,8 @@ export const ReferencesPanel: React.FC<Props> = ({
         request_id: reqId,
         metadata: resolved.metadata,
         topic_slugs: (resolved.suggested_topics || []).slice(0, 2).map((t: any) => t.slug),
-        queue_deep_read: false,
+        queue_deep_read: true,
+        star: true,
         source_channel: 'reader-citation',
       })
       if (imp.slug) onImportedRef(ref.idx, imp.slug)
@@ -140,7 +141,7 @@ export const ReferencesPanel: React.FC<Props> = ({
                     onClick={() => handleImport(r)}
                     disabled={importingIdx === r.idx}
                     className="px-1.5 py-0.5 rounded bg-indigo-950 border border-indigo-800 text-indigo-200 hover:bg-indigo-900 text-[10px] inline-flex items-center gap-1 disabled:opacity-40"
-                    title="Resolve & import cited paper into library"
+                    title="Resolve & import the cited paper: starred and queued for a deep read, like Quick Inbox saves"
                   >
                     {importingIdx === r.idx ? (
                       <Loader2 className="w-2.5 h-2.5 animate-spin" />

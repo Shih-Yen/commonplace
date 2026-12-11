@@ -2,6 +2,51 @@
 
 All notable changes to Commonplace. Versions follow [Semantic Versioning](https://semver.org/); the format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.2.0] — 2026-12-11
+
+Imported papers get the same treatment as Quick Inbox saves; the library gets housekeeping tools (clickable topics, custom collections, archive and delete, stale-gem and retraction checks, metadata repair) and three research tools: advanced fielded search, a synthesis packet for writing, and topic primers. Concept descriptions are kept up to date for the first time since the vault migration.
+
+### Changed
+- **Every new paper gets concepts, and every new concept gets a description.** The daily feed, inbox and LinkedIn skills now attach 1–3 concepts to each paper, resolved in one `./rf resolve-concepts --file <json>` call, and pass a 1–2 sentence `overview` for any concept that does not exist yet. `upsert-papers` and `save-deep-read` report the concepts they created (`new_concepts`) and any without a description (`concepts_missing_overview`); a description passed for an existing concept that has none fills it in.
+- A repeat deep read of a paper replaces that paper's finding line on the concept page instead of adding a second one.
+- **Imports are starred and queued for a deep read by default**, so the next deep-read sweep writes their AI summary, key claims and assessment (Quick Inbox saves already worked this way). This covers the browser extension's **Import to Library** (new **Star** checkbox; **Star** and **Queue deep-read** start ticked), External Search (**Add & Deep-Read** is now the main button, **Add only** the alternative) and imports from the reader's References tab and citation cards.
+
+### Added
+- **Deep read queued** banner on the paper page: says the AI summary and assessment arrive with the next deep-read sweep, and when the summary is still the abstract or the confidence score is automatic.
+- **Deep-read now ($0)** on that banner copies a prompt for Antigravity or Claude to deep-read the paper right away with the same skill as the sweep, or shows it for copying by hand if the browser blocks the clipboard (`GET /api/papers/{slug}/deep-read-prompt`).
+- `./rf queue-imports [--dry-run]` queues deep reads for earlier imports that never got one (skips downvoted papers, non-papers and anything already queued, deferred or done; never stars).
+- **Clickable topics and plans:** in **Topics & Plans**, a topic's or plan's name (or its paper count) opens **Search & Library** filtered to it. A **Filter topics & plans…** box narrows the lists there and in the Library sidebar.
+- **Custom collections:** click **Manage** beside *Collections* in the Search & Library sidebar to add, rename, recolor or delete collections, or use **+ New…** on a paper page to create one with that paper in it. The built-in *Cite in Grant*, *Baselines & Benchmarks* and *Must Read* are now ordinary collections: they are only added to a new library, so renaming or deleting them sticks.
+- **Archive and delete** for papers and topics. Archived papers are hidden from Library, search, Ask, exports and the deep-read queue but keep their links (find them with the **Archived** filter); archived topics are paused and hidden. **Delete permanently** (papers: from the archived banner; topics: from *Archived topics*) asks for confirmation and removes the paper with its PDFs and images, or the topic (its papers stay).
+- **Unfinished Reading** in Queue & Health: deep reads you never opened, papers starred 60+ days ago and still unread, and retracted papers (Library filters **Stale Gems** and **Retracted**).
+- **Retraction check:** starred, plan-linked and collected papers with a DOI are looked up in OpenAlex (`is_retracted`, from Retraction Watch / Crossref). Retracted papers get a red banner and badge. Run it from Queue & Health or with `./rf check-retractions`.
+- **Advanced search** (Search & Library → **Advanced**): EndNote-style rows on Any field, Title, Author, Affiliation, Venue, Year (`2021`, `2019-2023`, `>=2020`, `<2015`), Abstract, Deep read, Notes & highlights, Dataset or DOI / arXiv / PMID, combined left to right with AND / OR / NOT. It works with the other filters, and Ask, exports and the synthesis packet follow it (`?adv=`).
+- **Synthesis packet** in every Export menu (Library, collections, plans, topics, surveys, a single paper): **Copy synthesis packet** puts one Markdown block on the clipboard with citekeys that match the `.bib` export, takeaways, lemmas, key claims, limitations, plan implications, your notes and your PDF highlights with page numbers; **Download packet (.md)** adds the BibTeX (`GET /api/export/packet`, up to 300 papers).
+- **Topic primers:** a ~2-minute introduction per topic (mental models, trade-offs, why it matters to your work, 3–5 papers in your library to start with, 3–5 explainers), grounded in 2–3 vetted sources. Topics created in the app are queued, and the daily deep-read sweep writes up to 2 per run with web research at no API cost (`skills/topic-primer/SKILL.md`, `./rf primer-queue`, `primer-context`, `save-primer`, `queue-primers`). **Synthesize Now** writes one right away with a heavier API model and web search (by default the newest `gpt-6.x-sol`, else the newest `gemini-x-neon`) and unlinks dead links; **Copy prompt ($0)** hands it to your desktop agent. A promoted Emerging Signal keeps its primer.
+- **Concept upkeep.** Concept descriptions were written once and never revisited (1,750 of them unchanged since the vault migration). Now a description is due for a rewrite when it is missing or two or more papers were added or deep-read after it was written; the daily deep-read sweep rewrites up to 5 per run from the linked papers and their findings (Phase 2.6: `./rf concept-queue`, `concept-context`, `save-concept-overview`). The rewritten text also replaces the page's *Overview* section, and the previous text is kept (`./rf save-concept-overview --slug <slug> --revert`). The concept page says when its description was last updated and whether a rewrite is due.
+- **Weekly concept hygiene:** the sweep runs `./rf hygiene --if-older-than 7`, which refreshes tiers and merge suggestions and logs a `concept-hygiene` run. Hygiene now also flags **new concepts that are close to an existing one** (created in the last 45 days, still one paper, embedding similarity ≥ 0.805), the duplicates the daily feed mints just under the 0.85 reuse threshold; the global 0.89 pass is unchanged, since lowering it would list about 400 pairs from the migrated pool. Concepts → **Concept Hygiene** shows an *Upkeep* summary and why each pair was suggested.
+- `./rf prune-concepts` lists concepts with no papers and suggests which to delete (leftover files and probes, or entries with no description, notes or links); `--apply --slug <slug>` (or `--suggested`) deletes them, refusing any that have papers or notes.
+- **Metadata Repair** in Queue & Health and `./rf repair-metadata`: suggests title, author, DOI, venue and date fixes from Crossref, arXiv and DBLP (exact DOI match, or title similarity ≥ 0.92). Nothing changes until you apply a suggestion; a DOI another paper already has is refused and flagged as a possible duplicate.
+
+### Fixed
+- Citation exports now cover exactly what the Library shows: they ignored the **Archived**, **Stale Gems** and **Retracted** filters.
+- Paper and concept links inside Markdown (concept pages, surveys, Emerging Signal primers, deep-read text) open the paper or concept again; they had become empty links that reloaded the app.
+- Creating a topic whose slug already exists now answers with a clear "already exists" error instead of a server error.
+- Duplicate check on import (External Search, browser extension): a near-identical title is now found anywhere in the library, not only among the papers with the most similar abstracts, so papers that share a boilerplate abstract no longer hide a real title match.
+- Concept cards and merge suggestions show descriptions as plain text instead of raw Markdown.
+
+### Known issues
+- **Chained merge suggestions lose a link.** When one suggestion folds concept A into B and another folds B into C, merging B into C first deletes the A → B suggestion with B, and a re-scan does not bring back A → C (A's similarity to the merged C can fall below the cutoff), so A stays a separate near-duplicate. Until this is fixed, merge from the start of the chain: A into B, then B into C. A stale Hygiene list (a second window) can also send a merge for a concept that is already gone; it fails with "Source or target concept not found" and the page shows no message.
+- **Links to a merged concept's old page open nothing.** The old slug is kept as an alias of the surviving concept, but concept pages are looked up by their current slug only, so `[[concepts/<old-slug>|…]]` links elsewhere stop working after a merge.
+
+### Upgrade notes
+- Reload the unpacked extension so it picks up version 1.2.0 (the server also stars imports from older extension builds, but only 1.2.0 ticks **Queue deep-read** by default).
+- Optional: `./rf queue-imports --dry-run`, then `./rf queue-imports`, to queue earlier imports.
+- The database gains `papers.is_archived`, `starred_at`, `retraction_status`, `retraction_checked_at`, `metadata_checked_at`, `topics.is_archived` and the `metadata_suggestions`, `topic_primers` and `app_meta` tables; they are added automatically on first start (back up first, as always).
+- `concepts` gains `overview_updated_at`, `overview_paper_count` and `overview_prev`. On first start, existing descriptions are dated to their concept's creation and today's paper count becomes the baseline, so only findings added since then make a description due. Concepts brought in by a vault import are left out of the new-concept duplicate check.
+- Existing topics have no primer until you queue them: `./rf queue-primers --all-missing` (the daily sweep then writes 2 per run), or **Primer** on a topic card. The deep-read sweep needs web search for primers; without it they stay queued.
+- Optional `.env` settings for **Synthesize Now**: `RF_PRIMER_PROVIDER` (`openai`, `gemini` or `anthropic`), `RF_PRIMER_OPENAI_MODEL` (default `gpt-6.x-sol`), `RF_PRIMER_GEMINI_MODEL` (default `gemini-x-neon`), `RF_PRIMER_ANTHROPIC_MODEL` (default `claude-opus-5-5`). An `x` in a model name means "the newest available".
+
 ## [1.1.0] — 2026-12-10
 
 A new in-app PDF reader, accurate Key Figures, and one-click paper import from the browser. The reader and import ideas were inspired by [boyden/PaperDesk](https://github.com/boyden/PaperDesk) and written independently (no PaperDesk code is used; see [`docs/plans/paperdesk-overhaul.md`](docs/plans/paperdesk-overhaul.md)).
@@ -52,5 +97,6 @@ Initial public release of Commonplace: structured editorial briefings, 3-tier cr
 
 > Earlier `v2.x` tags belong to the private *Research Feed* history before the public restart at 1.0.0 and are not part of this changelog.
 
+[1.2.0]: https://github.com/Shih-Yen/commonplace/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/Shih-Yen/commonplace/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/Shih-Yen/commonplace/releases/tag/v1.0.0

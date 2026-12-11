@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react'
 import {
   AppWindow,
+  Archive,
+  ArchiveRestore,
   BookOpen,
   Check,
   CheckCircle2,
@@ -26,6 +28,7 @@ import { MarkdownView } from './MarkdownView'
 import { ConfidenceBadge, SourceTypeBadge } from './ConfidenceBadge'
 import { PdfReaderModal } from './PdfReaderModal'
 import { appendToNotes, formatAnnotationsBlock } from '../lib/annotations'
+import { apiErrorText, nextCollectionColor } from './CollectionManager'
 import { ExportCitationsMenu } from './ExportCitationsMenu'
 import { resolvePaperSourceUrl, useExtensionBridge } from '../hooks/useExtensionBridge'
 
@@ -43,6 +46,8 @@ export const PaperModal: React.FC<Props> = ({ slug, onClose, onOpenPaper, onOpen
   const [notes, setNotes] = useState('')
   const [savingNotes, setSavingNotes] = useState(false)
   const [copiedBib, setCopiedBib] = useState(false)
+  const [deepReadPromptState, setDeepReadPromptState] = useState<'idle' | 'copied' | 'error'>('idle')
+  const [deepReadPrompt, setDeepReadPrompt] = useState<string | null>(null)
   const [uploading, setUploading] = useState(false)
   const [pdfNotice, setPdfNotice] = useState<string | null>(null)
   const [syncingPdfId, setSyncingPdfId] = useState<number | null>(null)
@@ -51,6 +56,9 @@ export const PaperModal: React.FC<Props> = ({ slug, onClose, onOpenPaper, onOpen
   const [expandedAnnPdfId, setExpandedAnnPdfId] = useState<number | null>(null)
   const [readerPdfId, setReaderPdfId] = useState<number | null>(null)
   const [allCollections, setAllCollections] = useState<{ slug: string; name: string; color: string }[]>([])
+  // "+ New" collection from the paper page: null = closed, otherwise the name being typed.
+  const [newCollection, setNewCollection] = useState<string | null>(null)
+  const [newCollectionError, setNewCollectionError] = useState<string | null>(null)
   const [allTopics, setAllTopics] = useState<{ slug: string; name: string; color?: string; is_active: boolean }[]>([])
   const [showPinPicker, setShowPinPicker] = useState(false)
   const [pinSelectedTopics, setPinSelectedTopics] = useState<Set<string>>(new Set())
@@ -67,6 +75,8 @@ export const PaperModal: React.FC<Props> = ({ slug, onClose, onOpenPaper, onOpen
     setLoading(true)
     setShowPinPicker(false)
     setPinNotice(null)
+    setNewCollection(null)
+    setNewCollectionError(null)
     setEditingConf(false)
     Promise.all([api.paper(slug), api.collections(), api.topics()])
       .then(([p, cols, tops]) => {
@@ -110,6 +120,22 @@ export const PaperModal: React.FC<Props> = ({ slug, onClose, onOpenPaper, onOpen
   // Latest notes (incl. unsaved textarea edits), so back-to-back appends from the reader don't drop text.
   const notesRef = useRef(notes)
   notesRef.current = notes
+
+  // Prefetch the "Deep-read now" prompt for queued papers (see copyDeepReadPrompt below).
+  const queuedSlug = paper?.deep_read_status === 'pending' && !paper.is_archived ? paper.slug : null
+  useEffect(() => {
+    setDeepReadPrompt(null)
+    setDeepReadPromptState('idle')
+    if (!queuedSlug) return
+    let cancelled = false
+    api
+      .deepReadPrompt(queuedSlug)
+      .then((res) => !cancelled && setDeepReadPrompt(res.prompt))
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [queuedSlug])
 
   if (!slug) return null
 
@@ -245,11 +271,65 @@ export const PaperModal: React.FC<Props> = ({ slug, onClose, onOpenPaper, onOpen
     await patch({ collection_slugs: Array.from(current) })
   }
 
+  // Create a collection and put this paper in it.
+  const createCollectionWithPaper = async () => {
+    if (!paper || !newCollection?.trim()) return
+    setNewCollectionError(null)
+    try {
+      const created = await api.createCollection({
+        name: newCollection.trim(),
+        color: nextCollectionColor(allCollections),
+      })
+      setAllCollections(await api.collections())
+      await patch({ collection_slugs: [...paper.collections.map((c) => c.slug), created.slug] })
+      setNewCollection(null)
+    } catch (e) {
+      setNewCollectionError(apiErrorText(e))
+    }
+  }
+
   const copyBibtex = () => {
     if (!paper) return
     navigator.clipboard.writeText(paper.bibtex)
     setCopiedBib(true)
     setTimeout(() => setCopiedBib(false), 1800)
+  }
+
+  // Permanent delete, offered only on archived papers (archive first, then delete).
+  const handleDeletePaper = async () => {
+    if (!paper) return
+    const pdfCount = paper.pdfs?.length || 0
+    const ok = window.confirm(
+      `Delete "${paper.title}" permanently?\n\n` +
+        `This removes the paper with its notes, deep read and topic/collection links` +
+        (pdfCount ? `, plus its ${pdfCount} PDF file${pdfCount === 1 ? '' : 's'} on disk` : '') +
+        `. Digests keep their text but no longer link to it.\n\nThis cannot be undone (except from a backup).`,
+    )
+    if (!ok) return
+    try {
+      await api.deletePaper(paper.slug)
+      onUpdated?.()
+      onClose()
+    } catch (e: any) {
+      window.alert(`Could not delete: ${e?.message || e}`)
+    }
+  }
+
+  // $0 "Deep-read now": copy a prompt for a desktop agent instead of waiting for the scheduled sweep.
+  // The prompt is fetched ahead of the click so the copy runs inside the click itself (Safari
+  // refuses clipboard writes that follow an await); if the copy is refused anyway, the prompt is
+  // shown for copying by hand.
+  const copyDeepReadPrompt = async () => {
+    if (!paper) return
+    try {
+      const text = deepReadPrompt ?? (await api.deepReadPrompt(paper.slug)).prompt
+      if (!deepReadPrompt) setDeepReadPrompt(text)
+      await navigator.clipboard.writeText(text)
+      setDeepReadPromptState('copied')
+      setTimeout(() => setDeepReadPromptState('idle'), 4000)
+    } catch {
+      setDeepReadPromptState('error')
+    }
   }
 
   const handleSaveConfidence = async () => {
@@ -391,6 +471,21 @@ export const PaperModal: React.FC<Props> = ({ slug, onClose, onOpenPaper, onOpen
                   }`}
                 >
                   <ThumbsDown className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  onClick={() => patch({ is_archived: !paper.is_archived })}
+                  title={
+                    paper.is_archived
+                      ? 'Unarchive: show it in Library, search and the deep-read queue again'
+                      : 'Archive: hide from Library, search and the deep-read queue (links and notes are kept)'
+                  }
+                  className={`p-1.5 rounded-md border ${
+                    paper.is_archived
+                      ? 'bg-stone-700 text-white border-stone-700'
+                      : 'bg-white text-stone-500 border-stone-200 hover:bg-stone-50'
+                  }`}
+                >
+                  {paper.is_archived ? <ArchiveRestore className="w-3.5 h-3.5" /> : <Archive className="w-3.5 h-3.5" />}
                 </button>
                 <button
                   onClick={copyBibtex}
@@ -689,6 +784,87 @@ export const PaperModal: React.FC<Props> = ({ slug, onClose, onOpenPaper, onOpen
               )}
             </div>
 
+            {paper.retraction_status === 'retracted' && (
+              <div className="bg-rose-50 border border-rose-300 rounded-xl px-4 py-3 text-xs">
+                <div className="font-semibold text-rose-800">Retracted</div>
+                <div className="text-rose-700 mt-0.5">
+                  OpenAlex marks this paper as retracted (from Retraction Watch / Crossref)
+                  {paper.retraction_checked_at ? `, checked ${paper.retraction_checked_at.slice(0, 10)}` : ''}. Check the
+                  retraction notice before citing it or building on its results.
+                </div>
+              </div>
+            )}
+
+            {/* Archived: hidden from Library, search, Ask and the deep-read queue */}
+            {paper.is_archived && (
+              <div className="bg-stone-100 border border-stone-300 rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+                <div className="min-w-0 flex-1">
+                  <div className="font-semibold text-stone-800">Archived</div>
+                  <div className="text-stone-600 mt-0.5">
+                    Hidden from Library, search, Ask and the deep-read queue. Digests, concepts, collections and your
+                    notes still link to it. Find archived papers with the Archived filter in Search &amp; Library.
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    onClick={() => patch({ is_archived: false })}
+                    className="px-2.5 py-1 rounded-md border border-stone-300 bg-white hover:bg-stone-50 text-stone-800 font-medium flex items-center gap-1.5"
+                  >
+                    <ArchiveRestore className="w-3.5 h-3.5" /> Unarchive
+                  </button>
+                  <button
+                    onClick={handleDeletePaper}
+                    className="px-2.5 py-1 rounded-md border border-rose-300 bg-white hover:bg-rose-50 text-rose-700 font-medium flex items-center gap-1.5"
+                    title="Delete this paper, its PDFs and its notes permanently"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" /> Delete permanently
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Queued deep read: say what is still to come (imports start with the abstract and an automatic score) */}
+            {paper.deep_read_status === 'pending' && !paper.is_archived && (
+              <div className="bg-sky-50/80 border border-sky-200 rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+                <div className="min-w-0 flex-1">
+                  <div className="font-semibold text-sky-900">Deep read queued</div>
+                  <div className="text-sky-800/90 mt-0.5">
+                    The next deep-read sweep adds the AI summary, key claims and assessment.
+                    {!!paper.abstract &&
+                      !!paper.summary &&
+                      paper.abstract.trim().startsWith(paper.summary.trim().slice(0, 300)) &&
+                      ' Until then, the summary is the abstract.'}
+                    {(paper.confidence_reason || '').startsWith('Auto-screened') &&
+                      ' The confidence score is automatic (venue, authors, citations).'}
+                  </div>
+                </div>
+                <button
+                  onClick={copyDeepReadPrompt}
+                  className="shrink-0 px-2.5 py-1 rounded-md border border-sky-300 bg-white hover:bg-sky-100/60 text-sky-900 font-medium flex items-center gap-1.5"
+                  title="Copy a prompt that asks Antigravity or Claude to deep-read this paper now, with the same skill as the sweep ($0)"
+                >
+                  {deepReadPromptState === 'copied' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                  {deepReadPromptState === 'copied'
+                    ? 'Copied: paste into your agent'
+                    : deepReadPromptState === 'error' && !deepReadPrompt
+                      ? 'Could not load the prompt'
+                      : 'Deep-read now ($0)'}
+                </button>
+                {deepReadPromptState === 'error' && deepReadPrompt && (
+                  <div className="basis-full">
+                    <div className="text-sky-900 mb-1">The browser blocked copying. Copy the prompt below and paste it into Antigravity or Claude:</div>
+                    <textarea
+                      readOnly
+                      value={deepReadPrompt}
+                      rows={8}
+                      onFocus={(e) => e.currentTarget.select()}
+                      className="w-full font-mono text-[11px] leading-snug p-2 rounded-md border border-sky-200 bg-white text-stone-800"
+                    />
+                  </div>
+                )}
+              </div>
+            )}
+
             {/* Deferred Deep-Read status banner with Cancel / Re-queue controls */}
             {paper.deep_read_status === 'deferred' && (
               <div className="bg-amber-50/80 border border-amber-200 rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
@@ -738,24 +914,68 @@ export const PaperModal: React.FC<Props> = ({ slug, onClose, onOpenPaper, onOpen
                   Plan: {p.name}
                 </span>
               ))}
-              <div className="ml-auto flex items-center gap-1.5">
+              <div className="ml-auto flex flex-wrap items-center justify-end gap-1.5">
                 {allCollections.map((c) => {
                   const active = paper.collections.some((pc) => pc.slug === c.slug)
                   return (
                     <button
                       key={c.slug}
                       onClick={() => toggleCollection(c.slug)}
-                      className={`text-xs px-2 py-0.5 rounded border transition ${
+                      className={`text-xs px-2 py-0.5 rounded border transition whitespace-nowrap inline-flex items-center gap-1 ${
                         active
                           ? 'bg-stone-800 text-white border-stone-800'
                           : 'bg-white text-stone-500 border-stone-200 hover:border-stone-400'
                       }`}
                     >
+                      <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ backgroundColor: c.color }} />
                       {active ? '✓ ' : '+ '}
                       {c.name}
                     </button>
                   )
                 })}
+                {newCollection === null ? (
+                  <button
+                    onClick={() => {
+                      setNewCollection('')
+                      setNewCollectionError(null)
+                    }}
+                    title="Create a collection and add this paper to it"
+                    className="text-xs px-2 py-0.5 rounded border border-dashed border-stone-300 text-stone-400 hover:text-stone-700 hover:border-stone-400 whitespace-nowrap"
+                  >
+                    + New…
+                  </button>
+                ) : (
+                  <span className="flex items-center gap-1">
+                    <input
+                      autoFocus
+                      value={newCollection}
+                      onChange={(e) => setNewCollection(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') createCollectionWithPaper()
+                        if (e.key === 'Escape') setNewCollection(null)
+                      }}
+                      placeholder="Collection name"
+                      aria-label="New collection name"
+                      maxLength={80}
+                      className="text-xs w-36 px-2 py-0.5 rounded border border-stone-300 bg-white"
+                    />
+                    <button
+                      onClick={createCollectionWithPaper}
+                      disabled={!newCollection.trim()}
+                      className="text-xs px-2 py-0.5 rounded bg-stone-800 text-white disabled:opacity-40"
+                    >
+                      Add
+                    </button>
+                    <button
+                      onClick={() => setNewCollection(null)}
+                      aria-label="Cancel new collection"
+                      className="text-xs px-1 text-stone-400 hover:text-stone-700"
+                    >
+                      ✕
+                    </button>
+                  </span>
+                )}
+                {newCollectionError && <span className="text-[11px] text-red-600">{newCollectionError}</span>}
               </div>
             </div>
 

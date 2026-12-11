@@ -6,6 +6,7 @@ import re
 import sqlite3
 from typing import Any
 
+from backend.db.advanced_search import advanced_sql, parse_advanced
 from backend.db.embeddings import embed_query, load_embedding_matrix
 from backend.ingest.provenance import classify_venue_tier
 
@@ -103,6 +104,37 @@ def _paper_filter_sql(filters: dict[str, Any]) -> tuple[str, list[Any]]:
     if filters.get("hide_downvoted", True):
         clauses.append("p.user_feedback >= 0")
 
+    # "Stale gems": deep reads you never opened, and papers starred 60+ days ago still unread.
+    stale = filters.get("stale")
+    deep_unread = "(p.deep_read_status = 'complete' AND p.is_read = 0)"
+    starred_unread = (
+        "(p.is_starred = 1 AND p.is_read = 0 AND "
+        "COALESCE(NULLIF(p.starred_at, ''), p.date_added) <= datetime('now', '-60 days'))"
+    )
+    if stale == "deep":
+        clauses.append(deep_unread)
+    elif stale == "starred":
+        clauses.append(starred_unread)
+    elif stale:
+        clauses.append(f"({deep_unread} OR {starred_unread})")
+
+    if filters.get("retracted"):
+        clauses.append("p.retraction_status = 'retracted'")
+
+    # Archived papers: hidden unless asked for ("only" = just archived, "include" = both).
+    archived = filters.get("archived") or "hide"
+    if archived == "only":
+        clauses.append("COALESCE(p.is_archived, 0) = 1")
+    elif archived != "include":
+        clauses.append("COALESCE(p.is_archived, 0) = 0")
+
+    # Fielded advanced search rows (JSON); raises AdvancedQueryError for a bad query.
+    if filters.get("adv"):
+        adv_sql, adv_params = advanced_sql(parse_advanced(filters["adv"]))
+        if adv_sql:
+            clauses.append(adv_sql)
+            params.extend(adv_params)
+
     return " AND ".join(clauses), params
 
 
@@ -192,6 +224,8 @@ def _hydrate_papers(conn: sqlite3.Connection, ids: list[int], scores: dict[int, 
             "figures": json.loads(r["figures_json"] or "[]"),
             "confidence": r["confidence"],
             "confidence_reason": r["confidence_reason"],
+            "is_archived": bool(r["is_archived"]) if "is_archived" in r.keys() else False,
+            "retraction_status": r["retraction_status"] if "retraction_status" in r.keys() else "",
             "summary": r["summary"] or r["abstract"],
             "key_takeaway": r["key_takeaway"],
             "lemma": r["lemma"],

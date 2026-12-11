@@ -8,6 +8,10 @@ export interface TagChip {
 export interface PaperSummary {
   id: number
   slug: string
+  is_archived?: boolean
+  // '' never checked (or no OpenAlex record), 'ok', 'retracted'
+  retraction_status?: string
+  retraction_checked_at?: string
   title: string
   authors: string
   senior_author?: string
@@ -336,7 +340,25 @@ export interface ConceptSummary {
   topics?: ConceptTopicTag[]
 }
 
+export interface ConceptOverviewStatus {
+  due: boolean
+  reason: '' | 'missing' | 'new_evidence'
+  written_at: string
+  new_findings: number
+  new_papers: number
+  has_previous: boolean
+}
+
+export interface ConceptUpkeep {
+  last_hygiene_run: string
+  descriptions_due: number
+  descriptions_missing: number
+  merge_suggestions_pending: number
+  concepts_without_papers: number
+}
+
 export interface ConceptDetail extends ConceptSummary {
+  overview_status?: ConceptOverviewStatus
   key_papers_md: string
   open_questions: string
   connections_md: string
@@ -386,8 +408,35 @@ export interface TopicItem {
   seed_queries: string[]
   color: string
   is_active: boolean
+  is_archived?: boolean
   paper_count: number
   pinned_pi_count?: number
+  primer_status?: 'none' | 'queued' | 'ready'
+  primer_queued?: boolean
+  primer_generated_at?: string
+}
+
+export interface TopicPrimer {
+  topic_slug: string
+  topic_name: string
+  status: 'none' | 'queued' | 'ready'
+  queued: boolean
+  primer_md: string
+  source: string
+  model: string
+  queued_at: string
+  generated_at: string
+  last_error: string
+  unlinked_slugs?: string[]
+  web_search?: boolean
+  dead_links_removed?: string[]
+}
+
+export interface PrimerProviderStatus {
+  available: boolean
+  provider: string | null
+  model: string | null
+  providers: { id: string; model: string; configured: boolean }[]
 }
 
 export interface TopicResearcher {

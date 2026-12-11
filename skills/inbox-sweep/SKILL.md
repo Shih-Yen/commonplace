@@ -46,8 +46,22 @@ Read these IDs from `<REPO_ROOT>/.env` (skip Part 2 if unset or Notion MCP is no
 1. Run `<REPO_ROOT>/rf inbox-list` to get pending items dropped via the Web GUI.
 2. Resolve each via `<REPO_ROOT>/rf lookup` (or `search_web` for blog/news URLs), upsert into `papers` (`source_channel: "inbox"`), and mark processed via `<REPO_ROOT>/rf inbox-done --id <id> --paper-slug <slug>`.
 
+## Concepts on every paper
+Concepts tie papers together across topics, so every research paper you upsert gets **1–3 concepts**
+(non-paper items may skip them). Pick reusable ideas — methods, problems, phenomena — never a label
+that only names this paper's system.
+1. Write the candidates to `/tmp/rf_concepts.json` as `[{"name": "...", "desc": "1-sentence definition"}]`
+   and resolve them all in one call: `<REPO_ROOT>/rf resolve-concepts --file /tmp/rf_concepts.json`.
+2. `reuse` → use the returned `use_name`. `review` → reuse the closest candidate unless the paper's idea
+   is clearly different. `new_candidate` → keep your name.
+3. Give each paper `"concepts": [{"name", "note", "overview"}]`: `note` is one line on what this paper
+   adds; `overview` (1–2 sentences defining the concept, not the paper) is **required for any concept
+   that does not exist yet**.
+4. If the upsert output lists `concepts_missing_overview`, write a short description for each and save it
+   with `<REPO_ROOT>/rf save-concept-overview --slug <slug> --file <file>`.
+
 ## Part 4 — Persist, Log & Backup
-1. Run `<REPO_ROOT>/rf upsert-papers --file /tmp/rf_inbox_papers.json`.
+1. Run `<REPO_ROOT>/rf upsert-papers --file /tmp/rf_inbox_papers.json` (with concepts as above; the deep read adds findings later).
 2. Run `<REPO_ROOT>/rf log-run --task inbox-sweep --status ok --added N --summary "..."`.
 3. Run `<REPO_ROOT>/rf backup` if any papers were added.
 4. Return a 4–8 line concise summary (counts per source + any blocked/unresolvable items).

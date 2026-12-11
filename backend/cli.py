@@ -9,8 +9,8 @@ import time
 from pathlib import Path
 
 from backend.api.helpers import run_safe_backup
-from backend.config import BACKUP_DIR, CONFIG_DIR, DATA_DIR, IMAGES_DIR, PDF_DIR
-from backend.db.concepts import compute_merge_suggestions, refresh_concept_counts_and_tiers, resolve_concept
+from backend.config import BACKUP_DIR, CONCEPT_OVERVIEW_REFRESH_MIN_NEW, CONFIG_DIR, DATA_DIR, IMAGES_DIR, PDF_DIR
+from backend.db.concepts import resolve_concept
 from backend.db.embeddings import sync_all_embeddings
 from backend.db.schema import get_conn, init_db
 from backend.db.search import search_papers
@@ -67,8 +67,8 @@ def cmd_init(args: argparse.Namespace) -> None:
             cur = conn.execute(
                 """
                 INSERT OR IGNORE INTO topics
-                  (slug, name, tier, description, scope_guards, seed_queries_json, color, sort_order, is_active)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                  (slug, name, tier, description, scope_guards, seed_queries_json, color, sort_order, is_active, is_archived)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     t["slug"],
@@ -79,7 +79,8 @@ def cmd_init(args: argparse.Namespace) -> None:
                     json.dumps(t.get("seed_queries") or []),
                     t.get("color", "#3b82f6"),
                     int(t.get("sort_order", idx + 1)),
-                    1 if t.get("is_active", True) else 0,
+                    1 if t.get("is_active", True) and not t.get("archived") else 0,
+                    1 if t.get("archived") else 0,
                 ),
             )
             counts["topics_added"] += cur.rowcount
@@ -307,7 +308,7 @@ def cmd_queue(args: argparse.Namespace) -> None:
         """
         SELECT slug, title, authors, venue, pub_date, date_added, doi, arxiv_id, url, pdf_path, confidence, is_starred
         FROM papers
-        WHERE deep_read_status = 'pending'
+        WHERE deep_read_status = 'pending' AND COALESCE(is_archived, 0) = 0
         ORDER BY is_starred DESC, (pdf_path != '') DESC,
                  CASE confidence WHEN 'high' THEN 0 WHEN 'medium' THEN 1 ELSE 2 END,
                  date_added ASC
@@ -316,6 +317,140 @@ def cmd_queue(args: argparse.Namespace) -> None:
         (args.limit,),
     ).fetchall()
     print(json.dumps([dict(r) for r in rows], indent=2))
+
+
+# Channels where a paper is added directly by the user, without an agent sweep writing its notes.
+IMPORT_CHANNELS = ("browser-import", "external-search", "reader-citation")
+
+
+def cmd_queue_imports(args: argparse.Namespace) -> None:
+    """Queue deep reads for imported papers that never got one (browser extension, External
+    Search, reader references), so they get the AI summary and assessment like Quick Inbox saves.
+
+    Skips downvoted papers, non-papers and anything already queued, deferred or deep-read.
+    Never stars papers (starring is a taste signal; new imports are starred when saved).
+    """
+    conn = init_db()
+    try:
+        marks = ",".join("?" for _ in IMPORT_CHANNELS)
+        rows = conn.execute(
+            f"""
+            SELECT id, slug, source_channel FROM papers
+            WHERE source_channel IN ({marks}) AND deep_read_status = 'none'
+              AND COALESCE(user_feedback, 0) >= 0 AND COALESCE(is_non_paper, 0) = 0
+              AND COALESCE(is_archived, 0) = 0
+            ORDER BY date_added ASC
+            """,
+            IMPORT_CHANNELS,
+        ).fetchall()
+        if rows and not args.dry_run:
+            conn.executemany(
+                "UPDATE papers SET deep_read_status = 'pending', deferred_reason = '', updated_at = datetime('now') WHERE id = ?",
+                [(r["id"],) for r in rows],
+            )
+            conn.commit()
+        print(json.dumps({
+            "ok": True,
+            "dry_run": bool(args.dry_run),
+            "queued": len(rows),
+            "papers": [{"slug": r["slug"], "source_channel": r["source_channel"]} for r in rows],
+        }))
+    finally:
+        conn.close()
+
+
+def cmd_check_retractions(args: argparse.Namespace) -> None:
+    """Check starred, plan-linked and collected papers (or --all) for retractions via OpenAlex."""
+    from backend.ingest.retractions import check_retractions, papers_in_scope
+
+    conn = init_db()
+    try:
+        scope = "all" if args.all else "key"
+        if args.dry_run:
+            rows = papers_in_scope(conn, scope, args.limit or None)
+            print(json.dumps({"ok": True, "dry_run": True, "scope": scope, "would_check": len(rows)}))
+            return
+        print(json.dumps(check_retractions(conn, scope=scope, limit=args.limit or None)))
+    finally:
+        conn.close()
+
+
+def cmd_repair_metadata(args: argparse.Namespace) -> None:
+    """Store metadata fix suggestions from Crossref / arXiv / DBLP (apply them in Queue & Health)."""
+    from backend.ingest.metadata_repair import scan
+
+    conn = init_db()
+    try:
+        print(json.dumps(scan(conn, limit=args.limit, slug=args.slug or None)))
+    finally:
+        conn.close()
+
+
+def cmd_primer_queue(args: argparse.Namespace) -> None:
+    """Topics waiting for a primer from the daily agent run (oldest request first)."""
+    from backend.ingest.primers import queued_primers
+
+    conn = init_db()
+    try:
+        print(json.dumps(queued_primers(conn, limit=args.limit), indent=2))
+    finally:
+        conn.close()
+
+
+def cmd_primer_context(args: argparse.Namespace) -> None:
+    """Instructions, topic definition and citable library papers for writing one primer."""
+    from backend.ingest.primers import PRIMER_GUIDE, PrimerError, primer_context
+
+    conn = init_db()
+    try:
+        print(PRIMER_GUIDE + "\n\n" + primer_context(conn, args.slug))
+    except PrimerError as e:
+        print(json.dumps({"ok": False, "error": str(e)}))
+        sys.exit(1)
+    finally:
+        conn.close()
+
+
+def cmd_save_primer(args: argparse.Namespace) -> None:
+    """Save a primer written by the agent (Markdown file)."""
+    from backend.ingest.primers import PrimerError, save_primer
+
+    text = Path(args.file).read_text(encoding="utf-8")
+    conn = init_db()
+    try:
+        saved = save_primer(conn, args.slug, text, source=args.source, model=args.model)
+        print(json.dumps({
+            "ok": True,
+            "slug": args.slug,
+            "chars": len(saved["primer_md"]),
+            "unlinked_slugs": saved["unlinked_slugs"],
+        }))
+    except PrimerError as e:
+        print(json.dumps({"ok": False, "error": str(e)}))
+        sys.exit(1)
+    finally:
+        conn.close()
+
+
+def cmd_queue_primers(args: argparse.Namespace) -> None:
+    """Queue primers for the daily agent run: one topic, or every active topic without one."""
+    from backend.ingest.primers import PrimerError, queue_missing_primers, queue_primer
+
+    conn = init_db()
+    try:
+        if args.slug:
+            queue_primer(conn, args.slug)
+            print(json.dumps({"ok": True, "queued": [args.slug]}))
+        elif args.all_missing:
+            print(json.dumps({"ok": True, "queued": queue_missing_primers(conn)}))
+        else:
+            print(json.dumps({"ok": False, "error": "Pass --slug <topic> or --all-missing."}))
+            sys.exit(2)
+    except PrimerError as e:
+        print(json.dumps({"ok": False, "error": str(e)}))
+        sys.exit(1)
+    finally:
+        conn.close()
 
 
 def cmd_inbox_list(_args: argparse.Namespace) -> None:
@@ -348,11 +483,100 @@ def cmd_embed(_args: argparse.Namespace) -> None:
     print(json.dumps(sync_all_embeddings(conn), indent=2))
 
 
-def cmd_hygiene(_args: argparse.Namespace) -> None:
-    conn = get_conn()
-    refresh_concept_counts_and_tiers(conn)
-    n = compute_merge_suggestions(conn)
-    print(json.dumps({"merge_suggestions": n}, indent=2))
+def cmd_hygiene(args: argparse.Namespace) -> None:
+    """Refresh concept tiers and merge suggestions; --if-older-than N skips it if it ran recently."""
+    from backend.ingest.concept_upkeep import run_hygiene
+
+    conn = init_db()
+    try:
+        print(json.dumps(run_hygiene(conn, if_older_than_days=args.if_older_than), indent=2))
+    finally:
+        conn.close()
+
+
+def cmd_concept_queue(args: argparse.Namespace) -> None:
+    """Concepts whose description is missing or has fallen behind its findings (JSON)."""
+    from backend.ingest.concept_upkeep import concept_queue
+
+    conn = init_db()
+    try:
+        print(json.dumps(concept_queue(conn, limit=args.limit, min_new=args.min_new), indent=2))
+    finally:
+        conn.close()
+
+
+def cmd_concept_context(args: argparse.Namespace) -> None:
+    """Instructions, current description, findings and papers for rewriting one description."""
+    from backend.ingest.concept_upkeep import CONCEPT_GUIDE, ConceptUpkeepError, concept_context
+
+    conn = init_db()
+    try:
+        print(CONCEPT_GUIDE + "\n" + concept_context(conn, args.slug))
+    except ConceptUpkeepError as e:
+        print(json.dumps({"ok": False, "error": str(e)}))
+        sys.exit(1)
+    finally:
+        conn.close()
+
+
+def cmd_save_concept_overview(args: argparse.Namespace) -> None:
+    """Save a concept description from a file, or --revert to the text it replaced."""
+    from backend.ingest.concept_upkeep import ConceptUpkeepError, revert_concept_overview, save_concept_overview
+
+    conn = init_db()
+    try:
+        if args.revert:
+            res = revert_concept_overview(conn, args.slug)
+        elif args.file:
+            res = save_concept_overview(conn, args.slug, Path(args.file).read_text(encoding="utf-8"))
+        else:
+            print(json.dumps({"ok": False, "error": "Pass --file <file> or --revert."}))
+            sys.exit(2)
+        print(json.dumps(res))
+    except ConceptUpkeepError as e:
+        print(json.dumps({"ok": False, "error": str(e)}))
+        sys.exit(1)
+    finally:
+        conn.close()
+
+
+def cmd_prune_concepts(args: argparse.Namespace) -> None:
+    """List concepts with no papers (dry run), or delete the ones named with --apply."""
+    from backend.ingest.concept_upkeep import delete_concepts, prune_candidates
+
+    conn = init_db()
+    try:
+        cands = prune_candidates(conn)
+        if not args.apply:
+            print(json.dumps({
+                "dry_run": True,
+                "total": len(cands),
+                "suggest_delete": [c["slug"] for c in cands if c["suggestion"] == "delete"],
+                "items": cands,
+            }, indent=2))
+            return
+        slugs = list(args.slug or [])
+        if args.suggested:
+            slugs += [c["slug"] for c in cands if c["suggestion"] == "delete"]
+        if not slugs:
+            print(json.dumps({"ok": False, "error": "With --apply, name concepts with --slug or pass --suggested."}))
+            sys.exit(2)
+        print(json.dumps(delete_concepts(conn, slugs), indent=2))
+    finally:
+        conn.close()
+
+
+def cmd_resolve_concepts(args: argparse.Namespace) -> None:
+    """Resolve many candidate concepts at once: JSON list of names or {"name", "desc"} objects."""
+    from backend.ingest.concept_upkeep import resolve_many
+
+    raw = sys.stdin.read() if args.file == "-" else Path(args.file).read_text(encoding="utf-8")
+    entries = json.loads(raw)
+    conn = init_db()
+    try:
+        print(json.dumps(resolve_many(conn, entries if isinstance(entries, list) else [entries]), indent=2))
+    finally:
+        conn.close()
 
 
 def cmd_horizon(args: argparse.Namespace) -> None:
@@ -578,6 +802,50 @@ def main() -> None:
     qp.add_argument("--limit", type=int, default=10)
     qp.set_defaults(func=cmd_queue)
 
+    qi = sub.add_parser(
+        "queue-imports",
+        help="Queue deep reads for imported papers (browser, External Search, reader references) that never got one",
+    )
+    qi.add_argument("--dry-run", action="store_true", help="Only list the papers that would be queued")
+    qi.set_defaults(func=cmd_queue_imports)
+
+    cr = sub.add_parser(
+        "check-retractions",
+        help="Check starred, plan-linked and collected papers for retractions (OpenAlex / Retraction Watch)",
+    )
+    cr.add_argument("--all", action="store_true", help="Check every paper with a DOI, not just key papers")
+    cr.add_argument("--limit", type=int, default=0, help="Check at most N papers (never-checked first)")
+    cr.add_argument("--dry-run", action="store_true", help="Only count the papers that would be checked")
+    cr.set_defaults(func=cmd_check_retractions)
+
+    rm = sub.add_parser(
+        "repair-metadata",
+        help="Suggest title / author / DOI / venue fixes from Crossref, arXiv and DBLP (nothing changes until applied)",
+    )
+    rm.add_argument("--limit", type=int, default=25, help="Papers to check this run (unchecked, broken-looking first)")
+    rm.add_argument("--slug", default="", help="Check just this paper (even if checked before)")
+    rm.set_defaults(func=cmd_repair_metadata)
+
+    pq = sub.add_parser("primer-queue", help="Topics waiting for a primer from the daily agent run (JSON)")
+    pq.add_argument("--limit", type=int, default=2)
+    pq.set_defaults(func=cmd_primer_queue)
+
+    pc = sub.add_parser("primer-context", help="Instructions, topic and citable library papers for one primer")
+    pc.add_argument("--slug", required=True, help="Topic slug")
+    pc.set_defaults(func=cmd_primer_context)
+
+    spr = sub.add_parser("save-primer", help="Save a topic primer written by the agent (Markdown file)")
+    spr.add_argument("--slug", required=True, help="Topic slug")
+    spr.add_argument("--file", required=True, help="Markdown file with the primer")
+    spr.add_argument("--source", default="agent", help="Who wrote it (default: agent)")
+    spr.add_argument("--model", default="", help="Optional: the model that wrote it")
+    spr.set_defaults(func=cmd_save_primer)
+
+    qpr = sub.add_parser("queue-primers", help="Queue topic primers for the daily agent run")
+    qpr.add_argument("--slug", default="", help="Queue (or refresh) this topic")
+    qpr.add_argument("--all-missing", action="store_true", help="Queue every active topic without a primer")
+    qpr.set_defaults(func=cmd_queue_primers)
+
     sub.add_parser("inbox-list").set_defaults(func=cmd_inbox_list)
 
     idn = sub.add_parser("inbox-done", help="Mark a GUI inbox item as processed")
@@ -597,7 +865,36 @@ def main() -> None:
 
     sub.add_parser("backup").set_defaults(func=cmd_backup)
     sub.add_parser("embed").set_defaults(func=cmd_embed)
-    sub.add_parser("hygiene").set_defaults(func=cmd_hygiene)
+    hy = sub.add_parser("hygiene", help="Refresh concept tiers and merge suggestions (logs a concept-hygiene run)")
+    hy.add_argument("--if-older-than", type=float, default=None, metavar="DAYS",
+                    help="Skip if the last hygiene run is newer than this many days")
+    hy.set_defaults(func=cmd_hygiene)
+
+    cq = sub.add_parser("concept-queue", help="Concepts whose description is missing or behind (JSON)")
+    cq.add_argument("--limit", type=int, default=5)
+    cq.add_argument("--min-new", type=int, default=CONCEPT_OVERVIEW_REFRESH_MIN_NEW,
+                    help="Findings or papers added since the description that make it due")
+    cq.set_defaults(func=cmd_concept_queue)
+
+    cc = sub.add_parser("concept-context", help="Instructions, findings and papers for rewriting one description")
+    cc.add_argument("--slug", required=True, help="Concept slug")
+    cc.set_defaults(func=cmd_concept_context)
+
+    sco = sub.add_parser("save-concept-overview", help="Save a concept description written by the agent")
+    sco.add_argument("--slug", required=True, help="Concept slug")
+    sco.add_argument("--file", default="", help="Text file with the description")
+    sco.add_argument("--revert", action="store_true", help="Restore the description this one replaced")
+    sco.set_defaults(func=cmd_save_concept_overview)
+
+    prc = sub.add_parser("prune-concepts", help="List concepts with no papers; --apply deletes the ones you name")
+    prc.add_argument("--apply", action="store_true")
+    prc.add_argument("--slug", action="append", help="Concept to delete (repeatable; needs --apply)")
+    prc.add_argument("--suggested", action="store_true", help="With --apply: delete every suggested one")
+    prc.set_defaults(func=cmd_prune_concepts)
+
+    rcs = sub.add_parser("resolve-concepts", help="Resolve several candidate concepts at once (JSON file or -)")
+    rcs.add_argument("--file", required=True)
+    rcs.set_defaults(func=cmd_resolve_concepts)
 
     hp = sub.add_parser("horizon")
     hp.add_argument("--days", type=int, default=14)
