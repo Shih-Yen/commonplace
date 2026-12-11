@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import {
   BookOpen,
   Check,
@@ -32,6 +32,8 @@ interface Props {
   onClearInitialExternalSeed?: () => void
   initialFilters?: Record<string, any> | null
   onClearInitialFilters?: () => void
+  // Bumped by App whenever the paper page changes a paper (collections, topics, star, archive …).
+  refreshTick?: number
 }
 
 // Case-insensitive match on a topic's or plan's name (and description, if any).
@@ -51,6 +53,7 @@ export const LibraryView: React.FC<Props> = ({
   onClearInitialExternalSeed,
   initialFilters,
   onClearInitialFilters,
+  refreshTick,
 }) => {
   const [query, setQuery] = useState('')
   const [mode, setMode] = useState<'hybrid' | 'semantic' | 'keyword'>('hybrid')
@@ -83,6 +86,16 @@ export const LibraryView: React.FC<Props> = ({
   useEffect(() => {
     reloadFacets()
   }, [])
+
+  // Keep the sidebar (collections and their counts, topics, plans) current after edits made on a
+  // paper page, e.g. a collection created there with "+ New…". The result list is left alone so
+  // your place in it is kept.
+  const seenRefreshTick = useRef(refreshTick)
+  useEffect(() => {
+    if (refreshTick === seenRefreshTick.current) return
+    seenRefreshTick.current = refreshTick
+    reloadFacets()
+  }, [refreshTick])
 
   useEffect(() => {
     if (initialConcept) {

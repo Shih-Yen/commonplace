@@ -237,6 +237,7 @@ export default function App() {
             onClearInitialExternalSeed={() => setExternalSeed(null)}
             initialFilters={libraryFilterSeed}
             onClearInitialFilters={() => setLibraryFilterSeed(null)}
+            refreshTick={paperMutationTick}
           />
         )}
         {tab === 'concepts' && (
