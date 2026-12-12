@@ -15,6 +15,7 @@ from backend.config import CONFIG_DIR, DB_PATH, IMAGES_DIR, OLD_VAULT_DIR, PDF_D
 from backend.db.concepts import compute_merge_suggestions, refresh_concept_counts_and_tiers
 from backend.db.embeddings import sync_all_embeddings
 from backend.db.paper_concepts import link_paper_concept
+from backend.db.paper_labels import link_paper_plan, link_paper_topic
 from backend.db.schema import init_db, rebuild_all_fts
 
 # Broadened general research topics (decoupled from rigid 4-thrust research plans)
@@ -560,36 +561,24 @@ def import_entities(
         primary_topic = THRUST_TO_TOPIC.get(raw_thrust)
         assigned_topics: set[str] = set()
         if primary_topic and primary_topic in topic_ids:
-            conn.execute(
-                "INSERT OR IGNORE INTO paper_topics (paper_id, topic_id, is_primary, score) VALUES (?, ?, 1, 1.0)",
-                (pid, topic_ids[primary_topic]),
-            )
+            link_paper_topic(conn, pid, topic_ids[primary_topic], primary=True)
             assigned_topics.add(primary_topic)
 
         for tag in tags_set:
             if tag in THRUST_TO_TOPIC:
                 tslug = THRUST_TO_TOPIC[tag]
                 if tslug in topic_ids and tslug not in assigned_topics:
-                    conn.execute(
-                        "INSERT OR IGNORE INTO paper_topics (paper_id, topic_id, is_primary, score) VALUES (?, ?, ?, 0.85)",
-                        (pid, topic_ids[tslug], 1 if not assigned_topics else 0),
-                    )
+                    link_paper_topic(conn, pid, topic_ids[tslug], primary=not assigned_topics, score=0.85)
                     assigned_topics.add(tslug)
             if tag in THRUST_TO_PLAN:
                 pslug = THRUST_TO_PLAN[tag]
                 if pslug in plan_ids:
-                    conn.execute(
-                        "INSERT OR IGNORE INTO paper_plans (paper_id, plan_id) VALUES (?, ?)",
-                        (pid, plan_ids[pslug]),
-                    )
+                    link_paper_plan(conn, pid, plan_ids[pslug])
 
         if raw_thrust in THRUST_TO_PLAN:
             pslug = THRUST_TO_PLAN[raw_thrust]
             if pslug in plan_ids:
-                conn.execute(
-                    "INSERT OR IGNORE INTO paper_plans (paper_id, plan_id) VALUES (?, ?)",
-                    (pid, plan_ids[pslug]),
-                )
+                link_paper_plan(conn, pid, plan_ids[pslug])
 
         # Workflow collections
         for col_slug in ("cite-in-grant", "baseline"):

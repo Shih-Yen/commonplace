@@ -6,7 +6,7 @@ A tab-by-tab handbook for every feature in the **Commonplace** Web GUI (`http://
 
 ## Navigation & Reading Themes
 
-The top bar contains six primary workspaces, a **Settings** gear icon, and a 3-way reading theme switcher (**Light · Warm Paper (Sepia) · Dark**) that persists locally without flash on reload:
+The top bar contains six primary workspaces, a **Settings** gear icon, and a 3-way reading theme switcher (**Light · Warm Paper (Sepia) · Dark**) that persists locally without flash on reload. The **←** button left of the logo goes back to where you were (the paper you opened a concept from, the previous concept page, your Library search); a paper has its own **Back** at the top. The browser's Back button and the trackpad swipe work too. Tabs stay open in the background, so switching between them keeps your place.
 
 | Tab | What It Is For |
 | :--- | :--- |
@@ -75,7 +75,9 @@ Each digest is structured for a 6–10 minute high-signal scan rather than an en
 Click any paper anywhere in the app to open the slide-over **Paper Detail** drawer:
 
 - **Quick Actions:** `Mark Read`, `Star`, `Queue Deep-Read` / `Deferred · Cancel`, `Not Relevant` (feeds negative taste penalty in future sweeps), `BibTeX` (1-click copy), and `Cite ▾` (download `.bib` / `.ris` / `.json`).
-- **Collections:** the buttons at the right of the tag row add the paper to a collection or take it out; **+ New…** creates a collection and adds the paper to it.
+- **Topics:** a topic or plan opens Search & Library filtered to it. **×** (on hover) removes it from this paper after you confirm; agents will not add it back to that paper. **+ Add** lists your active topics and plans; the highlighted one's description shows under the list.
+- **Collections:** a button adds the paper to a collection or takes it out; **+ New…** creates a collection and adds the paper to it. **Manage** renames, recolors, deletes or hides collections: a hidden one (the eye button) no longer shows on paper pages, except on papers already in it, and stays in Search & Library.
+- **Concepts:** see [§4](#4-concepts--hygiene).
 - **Inline Confidence Editing:** Click the pencil icon beside the Confidence badge to adjust `High / Medium / Low` and your rationale anytime.
 - **Pin PI to Key Labs:** Click **Pin to Key Labs** beside the senior/corresponding author to pin (or unpin) that PI across one or more active topics in one multi-select picker.
 - **Multi-PDF Management:** Attach a primary PDF (`Main Paper`) plus any number of labeled supplemental PDFs (`Supplement`, `Rebuttal`, `Appendix`). Inline-rename labels, replace files in-place, promote any attachment to primary, or delete from disk.
@@ -117,7 +119,7 @@ Click **Read PDF** to open Mozilla's full PDF.js viewer inside Commonplace (high
 
 Commonplace automatically links papers to canonical concepts using an **embedding gate** (`cosine >= 0.85` reuses an existing concept instead of spawning synonyms):
 
-- **On a paper's page:** the *Concepts* row under the topic and collection labels lists the paper's concepts. Hover one to see why the paper has it (the agent's note, or *Added by you*). **×** removes it from this paper; agents will not add it back to that paper, and its finding line leaves the concept page. **+ Add** suggests up to 5 concepts carried by the paper's most similar papers, searches your concepts as you type (an alias or a similar meaning is named, so you find the existing concept before making a duplicate), and offers **Create concept "…"** last. Nothing is linked until you pick it. A new concept starts with a name only; the daily deep-read sweep writes its description, and weekly hygiene flags it if it duplicates another.
+- **On a paper's page:** the *Concepts* row under the topic and collection labels lists the paper's concepts. Hover one to see why the paper has it (the agent's note, or *Added by you*) and the concept's description. **×** removes it from this paper; agents will not add it back to that paper, and its finding line leaves the concept page. **+ Add** suggests up to 5 concepts carried by the paper's most similar papers, searches your concepts as you type (an alias or a similar meaning is named, so you find the existing concept before making a duplicate), and offers **Create concept "…"** last. The highlighted concept's description shows under the list. Nothing is linked until you pick it. A new concept starts with a name only; the daily deep-read sweep writes its description, and weekly hygiene flags it if it duplicates another.
 - **Tiers & Cross-Topic Bridges:** Concepts are organized into **Hubs** (high-connectivity core ideas), **Cross-Topic Bridges** (concepts spanning `≥ 2` active topics), **Minor**, and **Archive**.
 - **Connected Concepts & Static 1-Hop Local Graph:** Every concept page lists its **Topics Spanned** and top co-occurring concepts ranked by shared papers. Toggle **Local Graph** for an opt-in static SVG 1-hop ego-graph (zero idle CPU, hover highlighting, click any neighbor node to jump).
 - **Merge Hygiene:** Review near-duplicate concept pairs suggested by local ONNX similarity, merge them in one click (preserving all paper links and aliases), or dismiss false positives. Each pair says why it was suggested; *new concept close to an existing one* flags concepts the daily feed created in the last 45 days that probably duplicate an older one. The daily deep-read sweep refreshes this list once a week (**Re-scan Duplicates** does it now).

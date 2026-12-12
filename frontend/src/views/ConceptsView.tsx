@@ -27,18 +27,27 @@ const MERGE_REASON: Record<string, string> = {
 const shortDate = (s: string) => (s || '').slice(0, 10)
 
 interface Props {
-  initialSlug?: string | null
-  onClearInitialSlug?: () => void
+  /** The open concept page; App keeps it so Back can return to it. */
+  selectedSlug?: string | null
+  onSelectConcept: (slug: string) => void
+  /** Bumped by App when you come back to this tab or change a paper, to show current counts. */
+  refreshTick?: number
   onOpenPaper: (slug: string) => void
   onStatsChange: () => void
 }
 
-export const ConceptsView: React.FC<Props> = ({ initialSlug, onClearInitialSlug, onOpenPaper, onStatsChange }) => {
+export const ConceptsView: React.FC<Props> = ({
+  selectedSlug = null,
+  onSelectConcept,
+  refreshTick,
+  onOpenPaper,
+  onStatsChange,
+}) => {
   const [tab, setTab] = useState<'index' | 'hygiene'>('index')
   const [tier, setTier] = useState<'hub' | 'bridges' | 'minor' | 'archive' | 'all'>('hub')
   const [query, setQuery] = useState('')
   const [concepts, setConcepts] = useState<{ total: number; items: ConceptSummary[] }>({ total: 0, items: [] })
-  const [selectedSlug, setSelectedSlug] = useState<string | null>(null)
+  const setSelectedSlug = onSelectConcept
   const [detail, setDetail] = useState<ConceptDetail | null>(null)
   const [notes, setNotes] = useState('')
   const [showEgoGraph, setShowEgoGraph] = useState(false)
@@ -61,13 +70,10 @@ export const ConceptsView: React.FC<Props> = ({ initialSlug, onClearInitialSlug,
     setUpkeep(up)
   }
 
+  // Opening a concept (from a paper, the index or Back) shows the Concept Index tab.
   useEffect(() => {
-    if (initialSlug) {
-      setTab('index')
-      setSelectedSlug(initialSlug)
-      onClearInitialSlug?.()
-    }
-  }, [initialSlug])
+    if (selectedSlug) setTab('index')
+  }, [selectedSlug])
 
   useEffect(() => {
     const t = setTimeout(loadConcepts, query ? 220 : 0)
@@ -88,6 +94,16 @@ export const ConceptsView: React.FC<Props> = ({ initialSlug, onClearInitialSlug,
       setNotes(c.user_notes || '')
     })
   }, [selectedSlug])
+
+  // Back on this tab, or a paper changed: refresh the list and the open page (notes being typed stay).
+  const seenRefreshTick = React.useRef(refreshTick)
+  useEffect(() => {
+    if (refreshTick === seenRefreshTick.current) return
+    seenRefreshTick.current = refreshTick
+    loadConcepts()
+    loadSuggestions()
+    if (selectedSlug) api.concept(selectedSlug).then(setDetail).catch(() => {})
+  }, [refreshTick])
 
   const handleMerge = async (sourceId: number, targetId: number) => {
     await api.mergeConcepts(sourceId, targetId)

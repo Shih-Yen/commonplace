@@ -4,6 +4,7 @@ import type {
   KeyFiguresState,
   PaperConcept,
   PaperConceptOptions,
+  PaperLabels,
   PrimerProviderStatus,
   TopicPrimer,
 } from './types'
@@ -51,6 +52,24 @@ export const api = {
       `/api/papers/${encodeURIComponent(slug)}/concepts`,
       { method: 'POST', body: JSON.stringify(body) },
     ),
+  addPaperTopic: (slug: string, topicSlug: string) =>
+    req<PaperLabels>(`/api/papers/${encodeURIComponent(slug)}/topics`, {
+      method: 'POST',
+      body: JSON.stringify({ topic_slug: topicSlug }),
+    }),
+  removePaperTopic: (slug: string, topicSlug: string) =>
+    req<PaperLabels>(`/api/papers/${encodeURIComponent(slug)}/topics/${encodeURIComponent(topicSlug)}`, {
+      method: 'DELETE',
+    }),
+  addPaperPlan: (slug: string, planSlug: string) =>
+    req<PaperLabels>(`/api/papers/${encodeURIComponent(slug)}/plans`, {
+      method: 'POST',
+      body: JSON.stringify({ plan_slug: planSlug }),
+    }),
+  removePaperPlan: (slug: string, planSlug: string) =>
+    req<PaperLabels>(`/api/papers/${encodeURIComponent(slug)}/plans/${encodeURIComponent(planSlug)}`, {
+      method: 'DELETE',
+    }),
   removePaperConcept: (slug: string, conceptSlug: string) =>
     req<{ ok: boolean; concepts: PaperConcept[] }>(
       `/api/papers/${encodeURIComponent(slug)}/concepts/${encodeURIComponent(conceptSlug)}`,
@@ -253,7 +272,10 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(body),
     }),
-  updateCollection: (slug: string, body: { name?: string; color?: string; description?: string }) =>
+  updateCollection: (
+    slug: string,
+    body: { name?: string; color?: string; description?: string; is_hidden?: boolean },
+  ) =>
     req<any>(`/api/collections/${encodeURIComponent(slug)}`, { method: 'PATCH', body: JSON.stringify(body) }),
   deleteCollection: (slug: string) =>
     req<{ ok: boolean; papers_unlinked: number }>(

@@ -2,7 +2,9 @@ export interface TagChip {
   slug: string
   name: string
   color: string
-  is_primary?: boolean
+  is_primary?: boolean | number
+  /** Topics and plans on the paper page carry their description (hover text). */
+  description?: string
 }
 
 export interface PaperSummary {
@@ -543,6 +545,15 @@ export interface PaperConcept {
   paper_count: number
   contribution_note: string
   source: 'agent' | 'user'
+  /** The concept's description as plain text (up to 600 characters). */
+  description?: string
+}
+
+/** A paper's topics and plans after an add or remove on the paper page. */
+export interface PaperLabels {
+  ok: boolean
+  topics: TagChip[]
+  plans: TagChip[]
 }
 
 /** One row of the paper page's add-concept box (GET /api/papers/{slug}/concept-options). */
@@ -553,6 +564,7 @@ export interface PaperConceptOption {
   /** Why it is listed: "in 7 of 20 similar papers", "alias: UQ", "similar meaning", or "" (name match). */
   why: string
   exact?: boolean
+  description?: string
 }
 
 export interface PaperConceptOptions {

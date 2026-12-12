@@ -1,5 +1,5 @@
 import React, { useState } from 'react'
-import { Plus, Trash2 } from 'lucide-react'
+import { Eye, EyeOff, Plus, Trash2 } from 'lucide-react'
 import { api } from '../api'
 
 export interface CollectionFacet {
@@ -7,6 +7,8 @@ export interface CollectionFacet {
   name: string
   color: string
   paper_count?: number
+  /** Hidden from the paper page's Collections row (unless the paper is in it). */
+  is_hidden?: number | boolean
 }
 
 export const COLLECTION_COLORS = [
@@ -46,7 +48,7 @@ interface Props {
   onDeleted?: (slug: string) => void
 }
 
-/** Create, rename, recolor and delete collections (Search & Library sidebar). */
+/** Create, rename, recolor, hide and delete collections (Search & Library sidebar, paper page). */
 export const CollectionManager: React.FC<Props> = ({ collections, onChanged, onDeleted }) => {
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -85,6 +87,8 @@ export const CollectionManager: React.FC<Props> = ({ collections, onChanged, onD
     setPaletteFor(null)
     if (color !== c.color) run(() => api.updateCollection(c.slug, { color }))
   }
+
+  const toggleHidden = (c: CollectionFacet) => run(() => api.updateCollection(c.slug, { is_hidden: !c.is_hidden }))
 
   const remove = (c: CollectionFacet) => {
     const n = c.paper_count || 0
@@ -159,8 +163,23 @@ export const CollectionManager: React.FC<Props> = ({ collections, onChanged, onD
                   ;(e.target as HTMLInputElement).blur()
                 }
               }}
-              className="min-w-0 flex-1 border border-transparent hover:border-stone-200 focus:border-stone-300 rounded px-1 py-0.5 bg-transparent focus:bg-white text-stone-700"
+              className={`min-w-0 flex-1 border border-transparent hover:border-stone-200 focus:border-stone-300 rounded px-1 py-0.5 bg-transparent focus:bg-white ${c.is_hidden ? 'text-stone-400' : 'text-stone-700'}`}
             />
+            <button
+              type="button"
+              onClick={() => toggleHidden(c)}
+              disabled={busy}
+              title={
+                c.is_hidden
+                  ? 'Hidden from paper pages (shown on papers already in it). Click to show it again.'
+                  : 'Shown on every paper page. Click to hide it there (it stays in Search & Library).'
+              }
+              aria-label={c.is_hidden ? `Show ${c.name} on paper pages` : `Hide ${c.name} from paper pages`}
+              aria-pressed={!!c.is_hidden}
+              className={`p-0.5 disabled:opacity-40 ${c.is_hidden ? 'text-stone-300 hover:text-stone-600' : 'text-stone-400 hover:text-stone-700'}`}
+            >
+              {c.is_hidden ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+            </button>
             <button
               type="button"
               onClick={() => remove(c)}

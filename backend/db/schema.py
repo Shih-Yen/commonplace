@@ -142,13 +142,27 @@ CREATE TABLE IF NOT EXISTS paper_concepts (
 );
 CREATE INDEX IF NOT EXISTS idx_paper_concepts_concept ON paper_concepts(concept_id);
 
--- Concepts the user removed from a paper. Agents never re-link these (backend/db/concepts.py
--- link_paper_concept); the user adding the concept back clears the row.
+-- Concepts, topics and plans the user removed from a paper. Agents never re-link these
+-- (backend/db/paper_concepts.py, backend/db/paper_labels.py); the user adding one back clears the row.
 CREATE TABLE IF NOT EXISTS paper_concept_removals (
     paper_id INTEGER NOT NULL REFERENCES papers(id) ON DELETE CASCADE,
     concept_id INTEGER NOT NULL REFERENCES concepts(id) ON DELETE CASCADE,
     removed_at TEXT DEFAULT (datetime('now')),
     PRIMARY KEY (paper_id, concept_id)
+);
+
+CREATE TABLE IF NOT EXISTS paper_topic_removals (
+    paper_id INTEGER NOT NULL REFERENCES papers(id) ON DELETE CASCADE,
+    topic_id INTEGER NOT NULL REFERENCES topics(id) ON DELETE CASCADE,
+    removed_at TEXT DEFAULT (datetime('now')),
+    PRIMARY KEY (paper_id, topic_id)
+);
+
+CREATE TABLE IF NOT EXISTS paper_plan_removals (
+    paper_id INTEGER NOT NULL REFERENCES papers(id) ON DELETE CASCADE,
+    plan_id INTEGER NOT NULL REFERENCES research_plans(id) ON DELETE CASCADE,
+    removed_at TEXT DEFAULT (datetime('now')),
+    PRIMARY KEY (paper_id, plan_id)
 );
 
 CREATE TABLE IF NOT EXISTS collections (
@@ -157,6 +171,7 @@ CREATE TABLE IF NOT EXISTS collections (
     name TEXT NOT NULL,
     description TEXT DEFAULT '',
     color TEXT DEFAULT '#10b981',
+    is_hidden INTEGER DEFAULT 0,
     created_at TEXT DEFAULT (datetime('now'))
 );
 
@@ -602,6 +617,11 @@ def init_db(db_path: Path | str | None = None) -> sqlite3.Connection:
     lcols = {r[1] for r in conn.execute("PRAGMA table_info(paper_concepts)").fetchall()}
     if "source" not in lcols:
         conn.execute("ALTER TABLE paper_concepts ADD COLUMN source TEXT DEFAULT 'agent'")
+
+    # Collections hidden from the paper page's Collections row (still listed in Search & Library).
+    colcols = {r[1] for r in conn.execute("PRAGMA table_info(collections)").fetchall()}
+    if "is_hidden" not in colcols:
+        conn.execute("ALTER TABLE collections ADD COLUMN is_hidden INTEGER DEFAULT 0")
 
     scols = {r[1] for r in conn.execute("PRAGMA table_info(surveys)").fetchall()}
     for col, ddl in [

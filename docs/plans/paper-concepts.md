@@ -199,3 +199,19 @@ of removals.
 
 1. **The concepts section moved up**, under the Topics / Collections row.
 2. **Built without waiting for a review**; the plan was posted to Antigravity for reference.
+
+## 9. Follow-ups built after the first review (2026-12-12)
+
+From the user's first look at the paper page:
+
+1. **Topics row.** Topic and plan chips open Search & Library filtered to them; **×** removes after a
+   confirmation, with the same sticky-removal rule as concepts (`paper_topic_removals`,
+   `paper_plan_removals`, `backend/db/paper_labels.py`); **+ Add** lists active topics and plans.
+2. **Collections row** of its own, with **Manage** (the Library sidebar's collection manager) and a
+   hide toggle (`collections.is_hidden`): hidden collections leave the paper page unless the paper is
+   in them.
+3. **Descriptions** in the concept add box (under the list, for the highlighted row) and in chip
+   hovers (`description`, plain text, 600 characters).
+4. **Back** across the app: `App.tsx` keeps a list of steps (tab, open paper, open concept, Library
+   search) mirrored in the browser history; visited tabs stay mounted so going back keeps your place.
+

@@ -11,6 +11,7 @@ from backend.config import CONCEPT_AUTO_REUSE_THRESHOLD
 from backend.db.concepts import refresh_concept_counts_and_tiers, resolve_concept, write_overview
 from backend.db.embeddings import embed_single_concept, embed_single_paper, embed_single_survey
 from backend.db.paper_concepts import link_paper_concept
+from backend.db.paper_labels import link_paper_plan, link_paper_topic
 from backend.db.schema import sync_concept_fts, sync_paper_fts, sync_survey_fts
 from backend.ingest.provenance import format_authors_preserving_last, infer_senior_from_authors_str
 from backend.migrate.import_vault import _detect_datasets, _detect_modality
@@ -148,20 +149,17 @@ def upsert_papers_batch(conn: sqlite3.Connection, items: list[dict[str, Any]]) -
             pid = cur.lastrowid
             added += 1
 
-        # Wire Topics (many-to-many)
+        # Wire Topics (many-to-many); topics the user removed from this paper are skipped.
         for idx, tslug in enumerate(it.get("topics") or []):
             tr = conn.execute("SELECT id FROM topics WHERE slug = ?", (tslug,)).fetchone()
             if tr:
-                conn.execute(
-                    "INSERT OR IGNORE INTO paper_topics (paper_id, topic_id, is_primary, score) VALUES (?, ?, ?, 1.0)",
-                    (pid, tr["id"], 1 if idx == 0 else 0),
-                )
+                link_paper_topic(conn, pid, tr["id"], primary=idx == 0)
 
-        # Wire optional Research Plans
+        # Wire optional Research Plans (same rule)
         for pslug in it.get("plans") or []:
             pr = conn.execute("SELECT id FROM research_plans WHERE slug = ?", (pslug,)).fetchone()
             if pr:
-                conn.execute("INSERT OR IGNORE INTO paper_plans (paper_id, plan_id) VALUES (?, ?)", (pid, pr["id"]))
+                link_paper_plan(conn, pid, pr["id"])
 
         # Wire Concepts via embedding-gated resolver (prevents synonym duplication!)
         for c_entry in it.get("concepts") or []:

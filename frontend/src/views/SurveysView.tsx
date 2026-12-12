@@ -20,11 +20,13 @@ import { ExportCitationsMenu } from '../components/ExportCitationsMenu'
 interface Props {
   onOpenPaper: (slug: string) => void
   onOpenConcept: (slug: string) => void
+  // Bumped by App when you come back to this tab (it stays open in the background) or change a paper.
+  refreshTick?: number
 }
 
 type SurveyStatus = 'living' | 'draft' | 'archived'
 
-export const SurveysView: React.FC<Props> = ({ onOpenPaper, onOpenConcept }) => {
+export const SurveysView: React.FC<Props> = ({ onOpenPaper, onOpenConcept, refreshTick }) => {
   const [surveys, setSurveys] = useState<any[]>([])
   const [selectedSlug, setSelectedSlug] = useState<string | null>(null)
   const [detail, setDetail] = useState<any>(null)
@@ -79,6 +81,14 @@ export const SurveysView: React.FC<Props> = ({ onOpenPaper, onOpenConcept }) => 
     if (!selectedSlug) return
     loadDetail(selectedSlug)
   }, [selectedSlug])
+
+  const seenRefreshTick = React.useRef(refreshTick)
+  useEffect(() => {
+    if (refreshTick === seenRefreshTick.current) return
+    seenRefreshTick.current = refreshTick
+    loadList()
+    if (selectedSlug && !editing) api.survey(selectedSlug).then(setDetail).catch(() => {})
+  }, [refreshTick])
 
   const filteredSurveys = useMemo(() => {
     const q = filterText.trim().toLowerCase()

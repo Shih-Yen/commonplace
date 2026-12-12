@@ -131,8 +131,34 @@ def create_concept(conn: sqlite3.Connection, name: str) -> int:
     return cid
 
 
+DESCRIPTION_MAX = 600
+
+
+def plain_description(text: str, limit: int = DESCRIPTION_MAX) -> str:
+    """A concept description as plain text for a hover: wiki links shown as their names, shortened."""
+    t = re.sub(r"\[\[[^\]|]+\|([^\]]+)\]\]", r"\1", text or "")
+    # A bare [[concepts/some-idea]] or [[paper-slug]] reads as "some idea" / "paper slug".
+    t = re.sub(r"\[\[(?:concepts/)?([^\]]+)\]\]", lambda m: m.group(1).replace("-", " "), t)
+    t = re.sub(r"^#+\s*", "", t, flags=re.M)
+    t = re.sub(r"\*\*|`", "", t)
+    t = re.sub(r"(?<![\w*])\*(\S(?:[^*]*\S)?)\*(?![\w*])", r"\1", t)  # *emphasis*
+    t = " ".join(t.split())
+    return t if len(t) <= limit else t[: limit - 1].rstrip() + "…"
+
+
+def _add_descriptions(conn: sqlite3.Connection, items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    slugs = [it["slug"] for it in items]
+    if not slugs:
+        return items
+    ph = ",".join("?" for _ in slugs)
+    desc = {r[0]: r[1] for r in conn.execute(f"SELECT slug, overview FROM concepts WHERE slug IN ({ph})", slugs)}
+    for it in items:
+        it["description"] = plain_description(desc.get(it["slug"]) or "")
+    return items
+
+
 def paper_concepts(conn: sqlite3.Connection, paper_id: int) -> list[dict[str, Any]]:
-    return [
+    items = [
         dict(r)
         for r in conn.execute(
             """
@@ -144,6 +170,7 @@ def paper_concepts(conn: sqlite3.Connection, paper_id: int) -> list[dict[str, An
             (paper_id,),
         )
     ]
+    return _add_descriptions(conn, items)
 
 
 def _excluded(conn: sqlite3.Connection, paper_id: int) -> set[int]:
@@ -230,7 +257,8 @@ def concept_options(conn: sqlite3.Connection, paper_id: int, q: str = "", limit:
     """What the paper page's add box lists: suggestions, or bank matches for the typed text."""
     q = (q or "").strip()
     if not q:
-        return {"query": "", "options": suggest_concepts(conn, paper_id), "create": None, "already_linked": None}
+        suggested = _add_descriptions(conn, suggest_concepts(conn, paper_id))
+        return {"query": "", "options": suggested, "create": None, "already_linked": None}
     linked = {r[0] for r in conn.execute("SELECT concept_id FROM paper_concepts WHERE paper_id = ?", (paper_id,))}
     exact = exact_concept(conn, q)
     options: list[dict[str, Any]] = []
@@ -262,7 +290,7 @@ def concept_options(conn: sqlite3.Connection, paper_id: int, q: str = "", limit:
         )
     return {
         "query": q,
-        "options": options,
+        "options": _add_descriptions(conn, options),
         "create": None if exact else q,
         "already_linked": exact["canonical_name"] if exact and exact["id"] in linked else None,
     }
