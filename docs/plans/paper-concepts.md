@@ -214,4 +214,8 @@ From the user's first look at the paper page:
    hovers (`description`, plain text, 600 characters).
 4. **Back** across the app: `App.tsx` keeps a list of steps (tab, open paper, open concept, Library
    search) mirrored in the browser history; visited tabs stay mounted so going back keeps your place.
+5. **Hide a concept** (asked for a broad hub the user finds unhelpful): `concepts.is_hidden` keeps the
+   links but leaves the concept out of paper pages, the add box, search, related lists and the
+   description queue, and refuses agent links. Chosen over unlinking it from every paper because it
+   is undone with one click.
 

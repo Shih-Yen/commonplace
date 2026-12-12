@@ -148,3 +148,35 @@ def test_concept_chips_and_options_carry_descriptions(client: Any, db: Any) -> N
     res = client.get(f"/api/papers/{other}/concept-options", params={"q": name}).json()
     assert res["options"][0]["canonical_name"] == name
     assert res["options"][0]["description"] == chips[0]["description"]
+
+
+def test_hidden_concepts_leave_pages_search_and_agent_links(client: Any, db: Any) -> None:
+    t = _tag()
+    name, p1, p2, p3 = f"Hideable concept {t}", f"pl-h1-{t}", f"pl-h2-{t}", f"pl-h3-{t}"
+    _upsert([_paper(p1, concepts=[{"name": name}]), _paper(p2, concepts=[{"name": name}]), _paper(p3)])
+    slug = client.get(f"/api/papers/{p1}").json()["concepts"][0]["slug"]
+
+    assert client.patch(f"/api/concepts/{slug}", json={"is_hidden": True}).json()["ok"]
+    page = client.get(f"/api/concepts/{slug}").json()
+    assert page["is_hidden"] is True and page["paper_count"] == 2  # its papers keep it
+
+    # Gone from paper pages, the add box, the concept index and search; listed under Hidden.
+    assert client.get(f"/api/papers/{p1}").json()["concepts"] == []
+    opts = client.get(f"/api/papers/{p3}/concept-options", params={"q": name}).json()
+    assert slug not in {o["slug"] for o in opts["options"]}
+    assert opts["create"] is None and opts["hidden"] == name
+    assert slug not in {c["slug"] for c in client.get("/api/concepts", params={"q": name, "tier": "all"}).json()["items"]}
+    assert slug in {c["slug"] for c in client.get("/api/concepts", params={"tier": "hidden", "limit": 200}).json()["items"]}
+    assert client.post(f"/api/papers/{p3}/concepts", json={"name": name}).status_code == 400
+
+    # Agents don't link it to more papers.
+    _upsert([_paper(p3, concepts=[{"name": name}])])
+    assert db.execute(
+        "SELECT COUNT(*) FROM paper_concepts pc JOIN concepts c ON c.id = pc.concept_id WHERE c.slug = ?", (slug,)
+    ).fetchone()[0] == 2
+    assert client.get(f"/api/papers/{p3}").json()["concepts"] == []  # and no duplicate was made
+
+    # Show brings it back everywhere.
+    client.patch(f"/api/concepts/{slug}", json={"is_hidden": False})
+    assert [c["slug"] for c in client.get(f"/api/papers/{p1}").json()["concepts"]] == [slug]
+    assert client.get(f"/api/papers/{p3}/concept-options", params={"q": name}).json()["options"][0]["slug"] == slug

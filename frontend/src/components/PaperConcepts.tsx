@@ -43,11 +43,13 @@ export const PaperConcepts: React.FC<Props> = ({ paperSlug, concepts, onOpenConc
       items: (res.options || []).map(toItem),
       create: res.create,
       header: q ? undefined : 'Suggested',
-      emptyText: res.already_linked
+      // Why an exact name has no "Create" row, shown even when similar concepts are listed.
+      notice: res.already_linked
         ? `“${res.already_linked}” is already on this paper.`
-        : q
-          ? 'No matching concept.'
-          : 'No suggestions for this paper yet. Type to search your concepts.',
+        : res.hidden
+          ? `“${res.hidden}” is hidden. Show it again from its concept page to add it.`
+          : undefined,
+      emptyText: q ? 'No matching concept.' : 'No suggestions for this paper yet. Type to search your concepts.',
     }
   }
 

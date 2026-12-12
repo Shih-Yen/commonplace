@@ -159,6 +159,7 @@ class ConceptUpdate(BaseModel):
     overview: str | None = None
     open_questions: str | None = None
     user_notes: str | None = None
+    is_hidden: bool | None = None  # hide everywhere, keep the links (backend/db/paper_concepts.py)
 
 
 class PaperConceptAdd(BaseModel):
@@ -2356,7 +2357,7 @@ def list_bridge_concepts(q: str = "", limit: int = Query(80, ge=1, le=200)) -> d
             JOIN paper_concepts pc ON pc.concept_id = c.id
             JOIN paper_topics pt ON pt.paper_id = pc.paper_id
             JOIN topics t ON t.id = pt.topic_id AND t.is_active = 1 AND t.tier IN ('core', 'active')
-            WHERE c.tier != 'archive' AND c.paper_count >= 2
+            WHERE c.tier != 'archive' AND c.paper_count >= 2 AND COALESCE(c.is_hidden, 0) = 0
             GROUP BY c.id
             HAVING COUNT(DISTINCT t.id) >= 2
             ORDER BY topic_count DESC, c.paper_count DESC, c.canonical_name ASC
@@ -2461,7 +2462,7 @@ def get_concept(slug: str) -> dict[str, Any]:
                    COUNT(DISTINCT pc2.paper_id) AS shared_papers
             FROM paper_concepts pc1
             JOIN paper_concepts pc2 ON pc2.paper_id = pc1.paper_id AND pc2.concept_id != pc1.concept_id
-            JOIN concepts c2 ON c2.id = pc2.concept_id AND c2.tier != 'archive'
+            JOIN concepts c2 ON c2.id = pc2.concept_id AND c2.tier != 'archive' AND COALESCE(c2.is_hidden, 0) = 0
             WHERE pc1.concept_id = ?
             GROUP BY c2.id
             ORDER BY shared_papers DESC, c2.paper_count DESC, c2.canonical_name ASC
@@ -2540,6 +2541,7 @@ def get_concept(slug: str) -> dict[str, Any]:
             "body_md": r["body_md"],
             "user_notes": r["user_notes"],
             "paper_count": r["paper_count"],
+            "is_hidden": bool(r["is_hidden"]),
             "topics": concept_topics,
             "related_concepts": related_concepts,
             "neighbor_edges": neighbor_edges,
@@ -2577,6 +2579,9 @@ def update_concept(slug: str, body: ConceptUpdate) -> dict[str, Any]:
         if body.user_notes is not None:
             updates.append("user_notes = ?")
             vals.append(body.user_notes)
+        if body.is_hidden is not None:
+            conn.execute("UPDATE concepts SET is_hidden = ? WHERE id = ?", (1 if body.is_hidden else 0, cid))
+            conn.commit()
         if updates:
             updates.append("updated_at = datetime('now')")
             conn.execute(f"UPDATE concepts SET {', '.join(updates)} WHERE id = ?", [*vals, cid])
@@ -3860,4 +3865,5 @@ if DIST_DIR.is_dir():
         candidate = DIST_DIR / full_path
         if full_path and candidate.is_file():
             return FileResponse(str(candidate))
-        return FileResponse(str(DIST_DIR / "index.html"))
+        # Checked on every load, so a rebuilt app is picked up without a hard reload (assets are hashed).
+        return FileResponse(str(DIST_DIR / "index.html"), headers={"Cache-Control": "no-cache"})

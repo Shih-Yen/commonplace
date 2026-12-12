@@ -45,10 +45,16 @@ def is_removed(conn: sqlite3.Connection, paper_id: int, concept_id: int) -> bool
     )
 
 
+def is_hidden(conn: sqlite3.Connection, concept_id: int) -> bool:
+    row = conn.execute("SELECT COALESCE(is_hidden, 0) FROM concepts WHERE id = ?", (concept_id,)).fetchone()
+    return bool(row and row[0])
+
+
 def link_paper_concept(
     conn: sqlite3.Connection, paper_id: int, concept_id: int, note: str = "", source: str = "agent"
 ) -> bool:
-    """Link a paper to a concept; False if an agent tries to re-link a concept the user removed.
+    """Link a paper to a concept; False if an agent tries to re-link a concept the user removed
+    from this paper, or to link a concept the user hid.
 
     An existing link keeps its note and source. Does not commit or refresh paper counts.
     """
@@ -56,7 +62,7 @@ def link_paper_concept(
         conn.execute(
             "DELETE FROM paper_concept_removals WHERE paper_id = ? AND concept_id = ?", (paper_id, concept_id)
         )
-    elif is_removed(conn, paper_id, concept_id):
+    elif is_removed(conn, paper_id, concept_id) or is_hidden(conn, concept_id):
         return False
     conn.execute(
         "INSERT OR IGNORE INTO paper_concepts (paper_id, concept_id, contribution_note, source) VALUES (?, ?, ?, ?)",
@@ -165,7 +171,7 @@ def paper_concepts(conn: sqlite3.Connection, paper_id: int) -> list[dict[str, An
             SELECT c.id, c.slug, c.canonical_name, c.tier, c.paper_count, pc.contribution_note,
                    COALESCE(pc.source, 'agent') AS source
             FROM paper_concepts pc JOIN concepts c ON c.id = pc.concept_id
-            WHERE pc.paper_id = ? ORDER BY c.paper_count DESC
+            WHERE pc.paper_id = ? AND COALESCE(c.is_hidden, 0) = 0 ORDER BY c.paper_count DESC
             """,
             (paper_id,),
         )
@@ -218,7 +224,9 @@ def suggest_concepts(conn: sqlite3.Connection, paper_id: int, top: int = SUGGEST
     rows = {
         r["id"]: r
         for r in conn.execute(
-            f"SELECT id, slug, canonical_name, tier, paper_count FROM concepts WHERE id IN ({ph})", cand
+            f"SELECT id, slug, canonical_name, tier, paper_count FROM concepts WHERE id IN ({ph})"
+            " AND COALESCE(is_hidden, 0) = 0",
+            cand,
         )
     }
     out = []
@@ -261,8 +269,9 @@ def concept_options(conn: sqlite3.Connection, paper_id: int, q: str = "", limit:
         return {"query": "", "options": suggested, "create": None, "already_linked": None}
     linked = {r[0] for r in conn.execute("SELECT concept_id FROM paper_concepts WHERE paper_id = ?", (paper_id,))}
     exact = exact_concept(conn, q)
+    hidden = exact["canonical_name"] if exact and exact["is_hidden"] else None
     options: list[dict[str, Any]] = []
-    if exact and exact["id"] not in linked:
+    if exact and exact["id"] not in linked and not hidden:
         aliases = json.loads(exact["aliases_json"] or "[]")
         options.append(
             {
@@ -292,7 +301,9 @@ def concept_options(conn: sqlite3.Connection, paper_id: int, q: str = "", limit:
         "query": q,
         "options": _add_descriptions(conn, options),
         "create": None if exact else q,
-        "already_linked": exact["canonical_name"] if exact and exact["id"] in linked else None,
+        "already_linked": exact["canonical_name"] if exact and exact["id"] in linked and not hidden else None,
+        # The typed name is a concept you hid: show it again from its concept page to use it.
+        "hidden": hidden,
     }
 
 
@@ -320,6 +331,8 @@ def add_concept_to_paper(
         else:
             cid = create_concept(conn, name)
             created = True
+    if is_hidden(conn, cid):
+        raise ValueError("That concept is hidden. Show it again from its concept page to add it to papers.")
     link_paper_concept(conn, paper_id, cid, source="user")
     conn.commit()
     refresh_concept_counts_and_tiers(conn, [cid])

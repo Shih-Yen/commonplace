@@ -354,6 +354,7 @@ export interface ConceptUpkeep {
 
 export interface ConceptDetail extends ConceptSummary {
   overview_status?: ConceptOverviewStatus
+  is_hidden?: boolean
   key_papers_md: string
   open_questions: string
   connections_md: string
@@ -574,5 +575,6 @@ export interface PaperConceptOptions {
   create: string | null
   /** Name of the concept the typed text names exactly, when it is already on the paper. */
   already_linked: string | null
+  hidden?: string | null
 }
 

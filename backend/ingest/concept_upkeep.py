@@ -100,7 +100,7 @@ def concept_queue(
         """
         SELECT id, slug, canonical_name, tier, paper_count, overview, overview_updated_at,
                overview_paper_count, overview_prev, created_at, body_md
-        FROM concepts WHERE paper_count > 0
+        FROM concepts WHERE paper_count > 0 AND COALESCE(is_hidden, 0) = 0
         """
     ).fetchall()
     due: list[dict[str, Any]] = []
@@ -210,7 +210,7 @@ def concept_context(conn: sqlite3.Connection, slug: str, max_papers: int = 20) -
         SELECT c2.slug, c2.canonical_name, COUNT(DISTINCT pc2.paper_id) AS shared
         FROM paper_concepts pc1
         JOIN paper_concepts pc2 ON pc2.paper_id = pc1.paper_id AND pc2.concept_id != pc1.concept_id
-        JOIN concepts c2 ON c2.id = pc2.concept_id
+        JOIN concepts c2 ON c2.id = pc2.concept_id AND COALESCE(c2.is_hidden, 0) = 0
         WHERE pc1.concept_id = ?
         GROUP BY c2.id ORDER BY shared DESC, c2.paper_count DESC LIMIT 8
         """,

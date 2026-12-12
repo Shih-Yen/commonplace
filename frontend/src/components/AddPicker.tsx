@@ -27,6 +27,8 @@ export interface PickerList {
   header?: string
   /** What to say when there is nothing to list. */
   emptyText?: string
+  /** A note above the list, e.g. why the typed name has no "Create" row; replaces emptyText. */
+  notice?: string
 }
 
 interface Props {
@@ -194,10 +196,15 @@ export const AddPicker: React.FC<Props> = ({
       />
       <div className="absolute left-0 top-full mt-1 z-30 w-72 rounded-lg border border-stone-200 bg-white shadow-lg">
         <ul id={listId} role="listbox" className="max-h-64 overflow-y-auto py-1">
+          {loadedFor !== null && list?.notice && (
+            <li className="px-3 py-2 text-xs text-stone-600 bg-stone-50 border-b border-stone-100">{list.notice}</li>
+          )}
           {loadedFor === null ? (
             <li className="px-3 py-2 text-xs text-stone-400">Loading…</li>
           ) : rows.length === 0 ? (
-            <li className="px-3 py-2 text-xs text-stone-500">{list?.emptyText || 'Nothing to add.'}</li>
+            list?.notice ? null : (
+              <li className="px-3 py-2 text-xs text-stone-500">{list?.emptyText || 'Nothing to add.'}</li>
+            )
           ) : (
             <>
               {list?.header && (

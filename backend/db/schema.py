@@ -599,6 +599,9 @@ def init_db(db_path: Path | str | None = None) -> sqlite3.Connection:
         ("overview_updated_at", "TEXT DEFAULT ''"),
         ("overview_paper_count", "INTEGER DEFAULT 0"),
         ("overview_prev", "TEXT DEFAULT ''"),
+        # Hidden by the user (backend/db/paper_concepts.py): links kept, but left out of paper pages,
+        # the add box, search and related-concept lists, and agents stop linking it.
+        ("is_hidden", "INTEGER DEFAULT 0"),
     ]:
         if col not in ccols:
             conn.execute(f"ALTER TABLE concepts ADD COLUMN {col} {ddl}")

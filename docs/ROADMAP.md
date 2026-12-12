@@ -62,7 +62,7 @@ A clean-room adoption of [`boyden/PaperDesk`](https://github.com/boyden/PaperDes
 
 ### 7. A Paper's Labels on Its Page, and Back ✅ *Implemented (unreleased)*
 - See, add and remove a paper's concepts on the paper page; removals stick against agents; **+ Add** suggests concepts from similar papers and searches your concepts (with alias, meaning and description hints) before offering **Create concept**. No automatic linking: suggestions are a shortlist. Design: `docs/plans/paper-concepts.md`.
-- Topics and plans get the same controls (open in Library, × with a confirmation, + Add); collections get **Manage** and **hide** on the paper page.
+- Topics and plans get the same controls (open in Library, × with a confirmation, + Add); collections get **Manage** and **hide** on the paper page; a concept can be **hidden** everywhere from its page.
 - An app-wide **Back** (header arrow, a paper's Back button and the browser's Back); tabs stay open in the background.
 
 ---
