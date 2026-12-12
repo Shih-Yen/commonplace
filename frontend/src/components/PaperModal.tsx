@@ -30,6 +30,7 @@ import { PdfReaderModal } from './PdfReaderModal'
 import { appendToNotes, formatAnnotationsBlock } from '../lib/annotations'
 import { apiErrorText, nextCollectionColor } from './CollectionManager'
 import { ExportCitationsMenu } from './ExportCitationsMenu'
+import { PaperConcepts } from './PaperConcepts'
 import { resolvePaperSourceUrl, useExtensionBridge } from '../hooks/useExtensionBridge'
 
 interface Props {
@@ -979,6 +980,17 @@ export const PaperModal: React.FC<Props> = ({ slug, onClose, onOpenPaper, onOpen
               </div>
             </div>
 
+            {/* Concepts: open, remove (×) or add (+) — components/PaperConcepts.tsx */}
+            <PaperConcepts
+              paperSlug={paper.slug}
+              concepts={paper.concepts}
+              onOpenConcept={onOpenConcept}
+              onChange={(concepts) => {
+                setPaper((prev) => (prev ? { ...prev, concepts } : prev))
+                onUpdated?.()
+              }}
+            />
+
             {/* Takeaway / Lemma / Plan Implication highlight box */}
             {(paper.key_takeaway || paper.lemma || paper.plan_implication) && (
               <div className="bg-indigo-50/50 border border-indigo-200/70 rounded-xl p-4 space-y-2 text-sm">
@@ -1318,27 +1330,6 @@ export const PaperModal: React.FC<Props> = ({ slug, onClose, onOpenPaper, onOpen
                 className="w-full rounded-lg border border-amber-200 bg-white p-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-amber-400"
               />
             </div>
-
-            {/* Linked Concepts */}
-            {paper.concepts.length > 0 && (
-              <div>
-                <h2 className="text-xs font-semibold uppercase tracking-wider text-stone-500 mb-2">
-                  Linked Concepts ({paper.concepts.length})
-                </h2>
-                <div className="flex flex-wrap gap-2">
-                  {paper.concepts.map((c) => (
-                    <button
-                      key={c.slug}
-                      onClick={() => onOpenConcept(c.slug)}
-                      className="text-xs px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200/80 flex items-center gap-1.5"
-                    >
-                      <span className="font-medium">{c.canonical_name}</span>
-                      <span className="text-emerald-600 text-[11px]">({c.paper_count})</span>
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
 
             {/* Full Body / Deep-Read Content */}
             <div className="border-t border-stone-200 pt-5">

@@ -14,6 +14,7 @@ import yaml
 from backend.config import CONFIG_DIR, DB_PATH, IMAGES_DIR, OLD_VAULT_DIR, PDF_DIR
 from backend.db.concepts import compute_merge_suggestions, refresh_concept_counts_and_tiers
 from backend.db.embeddings import sync_all_embeddings
+from backend.db.paper_concepts import link_paper_concept
 from backend.db.schema import init_db, rebuild_all_fts
 
 # Broadened general research topics (decoupled from rigid 4-thrust research plans)
@@ -658,20 +659,14 @@ def import_concepts(
                 # Try to capture the 1-line note next to [[eslug]]
                 note_m = re.search(rf"\[\[{re.escape(eslug)}(?:\|[^\]]+)?\]\]\s*[—–\-:]\s*([^\n]+)", body)
                 note = note_m.group(1).strip()[:500] if note_m else ""
-                conn.execute(
-                    "INSERT OR IGNORE INTO paper_concepts (paper_id, concept_id, contribution_note) VALUES (?, ?, ?)",
-                    (pid, cid, note),
-                )
+                link_paper_concept(conn, pid, cid, note)
 
     # Also wire reverse links from entity pages → concepts
     for pid, cslugs in entity_concept_refs:
         for cslug in cslugs:
             cid = concept_slug_to_id.get(cslug)
             if cid:
-                conn.execute(
-                    "INSERT OR IGNORE INTO paper_concepts (paper_id, concept_id) VALUES (?, ?)",
-                    (pid, cid),
-                )
+                link_paper_concept(conn, pid, cid)
 
     conn.commit()
     refresh_concept_counts_and_tiers(conn)

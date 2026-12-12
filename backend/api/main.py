@@ -65,6 +65,7 @@ from backend.ingest.concept_upkeep import overview_status, run_hygiene, upkeep_s
 from backend.db.embeddings import embed_single_concept, embed_single_paper, embed_single_survey, embed_single_topic
 from backend.db.schema import get_conn, init_db, sync_concept_fts, sync_paper_fts, sync_survey_fts
 from backend.db.search import search_concepts, search_papers
+from backend.db.paper_concepts import add_concept_to_paper, concept_options, paper_concepts, unlink_paper_concept
 from backend.ingest.external_search import search_external_literature
 from backend.ingest.import_prep import load_tracked_researchers, prepare_import_item
 from backend.ingest.lab_discovery import (
@@ -149,6 +150,11 @@ class ConceptUpdate(BaseModel):
     overview: str | None = None
     open_questions: str | None = None
     user_notes: str | None = None
+
+
+class PaperConceptAdd(BaseModel):
+    concept_slug: str = ""  # an existing concept
+    name: str = ""  # or a name: an exact name/alias reuses that concept, otherwise a new one is made
 
 
 class ConceptResolveReq(BaseModel):
@@ -753,13 +759,7 @@ def get_paper(slug: str) -> dict[str, Any]:
                 (pid,),
             ).fetchall()
         ]
-        concepts = [
-            dict(x)
-            for x in conn.execute(
-                "SELECT c.id, c.slug, c.canonical_name, c.tier, c.paper_count, pc.contribution_note FROM paper_concepts pc JOIN concepts c ON c.id = pc.concept_id WHERE pc.paper_id = ? ORDER BY c.paper_count DESC",
-                (pid,),
-            ).fetchall()
-        ]
+        concepts = paper_concepts(conn, pid)
         digests = [
             dict(x)
             for x in conn.execute(
@@ -1407,6 +1407,64 @@ def update_paper_pdf(slug: str, pdf_id: int, body: dict[str, Any]) -> dict[str, 
             )
         conn.commit()
         return {"ok": True, "id": pdf_id}
+    finally:
+        conn.close()
+
+
+def _paper_id(conn: Any, slug: str) -> int:
+    row = conn.execute("SELECT id FROM papers WHERE slug = ?", (slug,)).fetchone()
+    if not row:
+        raise HTTPException(404, "Paper not found")
+    return int(row["id"])
+
+
+@app.get("/api/papers/{slug}/concept-options")
+def get_paper_concept_options(slug: str, q: str = Query("", max_length=200)) -> dict[str, Any]:
+    """The paper page's add box: suggestions from similar papers when `q` is empty, else matches
+    from the concept bank (with why each matched) and whether a new concept can be created."""
+    conn = get_conn()
+    try:
+        return concept_options(conn, _paper_id(conn, slug), q)
+    finally:
+        conn.close()
+
+
+@app.post("/api/papers/{slug}/concepts")
+def add_paper_concept(slug: str, body: PaperConceptAdd) -> dict[str, Any]:
+    """Link a concept to the paper as the user (this clears an earlier removal), creating it from
+    `name` when no concept has that exact name or alias."""
+    if not (body.concept_slug.strip() or body.name.strip()):
+        raise HTTPException(400, "Pass concept_slug or name")
+    conn = get_conn()
+    try:
+        pid = _paper_id(conn, slug)
+        try:
+            res = add_concept_to_paper(conn, pid, concept_slug=body.concept_slug.strip(), name=body.name)
+        except LookupError as e:
+            raise HTTPException(404, str(e)) from e
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+        return {"ok": True, **res, "concepts": paper_concepts(conn, pid)}
+    finally:
+        conn.close()
+
+
+@app.delete("/api/papers/{slug}/concepts/{concept_slug}")
+def remove_paper_concept(slug: str, concept_slug: str) -> dict[str, Any]:
+    """Remove a concept from the paper. Agents will not link it to this paper again; adding it
+    back on the paper page undoes that."""
+    conn = get_conn()
+    try:
+        pid = _paper_id(conn, slug)
+        row = conn.execute("SELECT id FROM concepts WHERE slug = ?", (concept_slug,)).fetchone()
+        if not row:
+            raise HTTPException(404, "Concept not found")
+        if not conn.execute(
+            "SELECT 1 FROM paper_concepts WHERE paper_id = ? AND concept_id = ?", (pid, row["id"])
+        ).fetchone():
+            raise HTTPException(404, "This paper is not linked to that concept")
+        unlink_paper_concept(conn, pid, int(row["id"]))
+        return {"ok": True, "concepts": paper_concepts(conn, pid)}
     finally:
         conn.close()
 

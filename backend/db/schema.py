@@ -137,9 +137,19 @@ CREATE TABLE IF NOT EXISTS paper_concepts (
     paper_id INTEGER NOT NULL REFERENCES papers(id) ON DELETE CASCADE,
     concept_id INTEGER NOT NULL REFERENCES concepts(id) ON DELETE CASCADE,
     contribution_note TEXT DEFAULT '',
+    source TEXT DEFAULT 'agent',
     PRIMARY KEY (paper_id, concept_id)
 );
 CREATE INDEX IF NOT EXISTS idx_paper_concepts_concept ON paper_concepts(concept_id);
+
+-- Concepts the user removed from a paper. Agents never re-link these (backend/db/concepts.py
+-- link_paper_concept); the user adding the concept back clears the row.
+CREATE TABLE IF NOT EXISTS paper_concept_removals (
+    paper_id INTEGER NOT NULL REFERENCES papers(id) ON DELETE CASCADE,
+    concept_id INTEGER NOT NULL REFERENCES concepts(id) ON DELETE CASCADE,
+    removed_at TEXT DEFAULT (datetime('now')),
+    PRIMARY KEY (paper_id, concept_id)
+);
 
 CREATE TABLE IF NOT EXISTS collections (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -587,6 +597,11 @@ def init_db(db_path: Path | str | None = None) -> sqlite3.Connection:
         conn.execute(
             "INSERT OR REPLACE INTO app_meta (key, value) VALUES ('concept_overview_baseline', datetime('now'))"
         )
+
+    # Who linked a paper to a concept: 'agent' (saves and deep reads) or 'user' (the paper page).
+    lcols = {r[1] for r in conn.execute("PRAGMA table_info(paper_concepts)").fetchall()}
+    if "source" not in lcols:
+        conn.execute("ALTER TABLE paper_concepts ADD COLUMN source TEXT DEFAULT 'agent'")
 
     scols = {r[1] for r in conn.execute("PRAGMA table_info(surveys)").fetchall()}
     for col, ddl in [

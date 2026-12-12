@@ -2,11 +2,11 @@
 
 | | |
 |---|---|
-| **Status** | Proposed 2026-12-12. Not started. |
+| **Status** | Built 2026-12-12 on this branch (tests pass; tried on the 8766 test server with a copy of the library). Not merged or released. |
 | **Branch** | `feat/paper-concepts` (from `main` @ `ddf0a5b`), worktree `research-feed-concepts` |
 | **Evidence** | `exp/paper-graph` @ `196a7ec`: `experiments/paper_graph/suggest_test.py` (offline test of local suggestions) |
 | **Target release** | `v1.3.0` (MINOR: backward-compatible feature + additive schema) |
-| **Review** | Antigravity, before building: §4.3 touches `merge_concepts`, whose redesign (the chained-merge Known Issue) they own |
+| **Review** | Shared with Antigravity for reference (agent board, 2026-12-12): §4.3 touches `merge_concepts`, whose redesign (the chained-merge Known Issue) they own |
 
 ---
 
@@ -110,7 +110,9 @@ read links (search, bridges, upkeep, counts, the concept page) need no change.
 
 ## 4. Backend
 
-### 4.1 Helpers (`backend/db/concepts.py`)
+### 4.1 Helpers (`backend/db/paper_concepts.py`)
+
+A new module rather than `backend/db/concepts.py`, which `backend/db/search.py` would otherwise have to import in a cycle.
 
 - `link_paper_concept(conn, paper_id, concept_id, note="", source="agent") -> bool`. Returns False
   and writes nothing if the pair is in `paper_concept_removals` and `source == "agent"`. With
@@ -120,7 +122,7 @@ read links (search, bridges, upkeep, counts, the concept page) need no change.
   deletes this paper's finding line (`- [[paper-slug]] (YYYY-MM-DD): …`) from the concept's
   `body_md`, using the pattern the deep-read writer already uses to replace it. A concept left with
   no papers drops to the Archive tier as today; nothing is deleted.
-- `suggest_concepts_for_paper(conn, paper_id, k=20, top=5)`: the 20 nearest real, unarchived papers
+- `suggest_concepts(conn, paper_id, top=5)`: the 20 nearest real, unarchived papers
   that have concepts (cosine over the stored paper embeddings); score = similarity-weighted share of
   them carrying each concept. Excludes concepts already linked, removed for this paper, in the
   Archive tier, or with fewer than 2 other papers. No caching unless it measures over 150 ms on a
@@ -193,8 +195,7 @@ Runs under the existing `tests/conftest.py` isolation (temp DB, fake embedder, n
 linking of the 1,493 papers without concepts, the combined suggestion score, and any history view
 of removals.
 
-## 8. Questions for you
+## 8. Decisions taken
 
-1. **Move the concepts section up**, under the Topics / Collections row? Recommended: yes.
-2. **Review first?** Recommended: post this plan to Antigravity on the agent board before building,
-   because of §4.3.
+1. **The concepts section moved up**, under the Topics / Collections row.
+2. **Built without waiting for a review**; the plan was posted to Antigravity for reference.

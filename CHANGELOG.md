@@ -2,6 +2,14 @@
 
 All notable changes to Commonplace. Versions follow [Semantic Versioning](https://semver.org/); the format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Added
+- **A paper's concepts on its page, under your control.** The *Concepts* section now sits under the topic and collection labels and shows even when a paper has none. Hover a concept to see why the paper has it (the agent's one-line note, or *Added by you*). **×** removes it from this paper, and agents will not link it to that paper again; adding it back yourself undoes that. **+ Add** lists up to 5 suggestions from the concepts of the paper's 20 most similar papers, searches your concepts as you type (saying when a match came through an alias or a similar meaning), and offers **Create concept** last, only when no concept has exactly that name or alias. Suggestions are a shortlist and never link anything on their own: an offline test on a copy of the library found them useful to pick from but not reliable enough to link concepts automatically. A concept you create starts with a name only; the daily deep-read sweep writes its description.
+
+### Changed
+- Each paper–concept link records who made it (`paper_concepts.source`: `agent` or `user`), and concepts you removed from a paper are kept in `paper_concept_removals`. Saves, deep reads and the vault import skip those links (a deep read also adds no finding line for them), and removing a concept from a paper deletes that paper's finding line from the concept page. Merging concepts carries removals over to the surviving concept.
+
 ## [1.2.0] — 2026-12-11
 
 Imported papers get the same treatment as Quick Inbox saves; the library gets housekeeping tools (clickable topics, custom collections, archive and delete, stale-gem and retraction checks, metadata repair) and three research tools: advanced fielded search, a synthesis packet for writing, and topic primers. Concept descriptions are kept up to date for the first time since the vault migration.

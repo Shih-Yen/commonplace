@@ -10,6 +10,7 @@ from typing import Any
 from backend.config import CONCEPT_AUTO_REUSE_THRESHOLD
 from backend.db.concepts import refresh_concept_counts_and_tiers, resolve_concept, write_overview
 from backend.db.embeddings import embed_single_concept, embed_single_paper, embed_single_survey
+from backend.db.paper_concepts import link_paper_concept
 from backend.db.schema import sync_concept_fts, sync_paper_fts, sync_survey_fts
 from backend.ingest.provenance import format_authors_preserving_last, infer_senior_from_authors_str
 from backend.migrate.import_vault import _detect_datasets, _detect_modality
@@ -168,11 +169,8 @@ def upsert_papers_batch(conn: sqlite3.Connection, items: list[dict[str, Any]]) -
             cnote = c_entry.get("note", "") if isinstance(c_entry, dict) else ""
             cdesc = c_entry.get("overview", "") if isinstance(c_entry, dict) else ""
             cid = _link_or_create_concept_gated(conn, cname, cdesc, report=new_concepts)
-            if cid:
-                conn.execute(
-                    "INSERT OR IGNORE INTO paper_concepts (paper_id, concept_id, contribution_note) VALUES (?, ?, ?)",
-                    (pid, cid, cnote),
-                )
+            # Skipped when the user removed this concept from this paper.
+            if cid and link_paper_concept(conn, pid, cid, cnote):
                 touched_concepts.add(cid)
 
         sync_paper_fts(conn, pid)
@@ -455,11 +453,8 @@ def save_deep_read(conn: sqlite3.Connection, slug: str, data: dict[str, Any]) ->
         coverview = c_entry.get("overview", "") if isinstance(c_entry, dict) else ""
         append_md = c_entry.get("append_findings", "") if isinstance(c_entry, dict) else ""
         cid = _link_or_create_concept_gated(conn, cname, coverview, report=new_concepts)
-        if cid:
-            conn.execute(
-                "INSERT OR IGNORE INTO paper_concepts (paper_id, concept_id, contribution_note) VALUES (?, ?, ?)",
-                (pid, cid, cnote),
-            )
+        # Skipped, finding included, when the user removed this concept from this paper.
+        if cid and link_paper_concept(conn, pid, cid, cnote):
             if append_md:
                 crow = conn.execute("SELECT body_md FROM concepts WHERE id = ?", (cid,)).fetchone()
                 # One finding line per paper: a repeat deep read replaces its earlier line.

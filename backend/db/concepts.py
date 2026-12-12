@@ -363,13 +363,34 @@ def merge_concepts(conn: sqlite3.Connection, source_id: int, target_id: int) -> 
 
     # 3. Reassign paper_concepts
     src_links = conn.execute(
-        "SELECT paper_id, contribution_note FROM paper_concepts WHERE concept_id = ?", (source_id,)
+        "SELECT paper_id, contribution_note, COALESCE(source, 'agent') AS source FROM paper_concepts WHERE concept_id = ?",
+        (source_id,),
     ).fetchall()
     for link in src_links:
         conn.execute(
-            "INSERT OR IGNORE INTO paper_concepts (paper_id, concept_id, contribution_note) VALUES (?, ?, ?)",
-            (link["paper_id"], target_id, link["contribution_note"]),
+            "INSERT OR IGNORE INTO paper_concepts (paper_id, concept_id, contribution_note, source) VALUES (?, ?, ?, ?)",
+            (link["paper_id"], target_id, link["contribution_note"], link["source"]),
         )
+    # 3b. Concepts the user removed from a paper (backend/db/paper_concepts.py): the source's
+    # removals move to the target before the source's delete would cascade them away, except
+    # for papers now linked to the target; a removal of the target from a paper that is now
+    # linked to it through the source is dropped.
+    conn.execute(
+        """
+        INSERT OR IGNORE INTO paper_concept_removals (paper_id, concept_id, removed_at)
+        SELECT r.paper_id, ?, r.removed_at FROM paper_concept_removals r
+        WHERE r.concept_id = ?
+          AND NOT EXISTS (SELECT 1 FROM paper_concepts pc WHERE pc.paper_id = r.paper_id AND pc.concept_id = ?)
+        """,
+        (target_id, source_id, target_id),
+    )
+    conn.execute(
+        """
+        DELETE FROM paper_concept_removals
+        WHERE concept_id = ? AND paper_id IN (SELECT paper_id FROM paper_concepts WHERE concept_id = ?)
+        """,
+        (target_id, target_id),
+    )
 
     # 4. Update target & delete source
     conn.execute(

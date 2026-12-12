@@ -60,9 +60,14 @@ A clean-room adoption of [`boyden/PaperDesk`](https://github.com/boyden/PaperDes
 
 ---
 
+### 7. A Paper's Concepts on Its Page ✅ *Implemented (unreleased)*
+- See, add and remove a paper's concepts on the paper page; removals stick against agents; **+ Add** suggests concepts from similar papers and searches your concepts (with alias and meaning hints) before offering **Create concept**. No automatic linking: suggestions are a shortlist. Design: `docs/plans/paper-concepts.md`.
+
+---
+
 ## Mid-Term Roadmap — Cross-Domain Generalization
 
-### 7. Domain-Agnostic Source Discovery & AI-Curated Onboarding *(Planned)*
+### 8. Domain-Agnostic Source Discovery & AI-Curated Onboarding *(Planned)*
 Currently, the default worked example (`config/examples/pathology/`) and `TIER1_PATTERNS` in `backend/ingest/provenance.py` are tuned for biomedical/computational-pathology & ML venues. To make Commonplace effortless out of the box for **mathematics, sociology, biology, physics, economics, law, and humanities**:
 - **Embedding-Gated Journal Auto-Discovery (Zero-LLM):** Analogous to Key Labs discovery, add an **Auto-Discover Journals for My Topics** button in Settings that runs OpenAlex `works?search=<topic_query>&group_by=primary_location.source.id` gated by topic embeddings (`>= 0.72`), proposing top field journals with verified OpenAlex IDs, h-index/2yr-mean-citedness, and OA status for 1-click approval.
 - **AI-Curated Domain Setup Wizard (`./rf onboard "<your field>"` or agent skill):** Given a 2-sentence description of a researcher's discipline (e.g., *"algebraic geometry and homotopy type theory"* or *"computational sociology and labor economics"*), an AI agent drafts a tailored `config/topics.yaml`, verifies recommended journals against OpenAlex (`sources.yaml`), and generates a domain-appropriate Tier-1 / Tier-2 / Tier-3 venue credibility table in `config/quality-heuristics.md`.
