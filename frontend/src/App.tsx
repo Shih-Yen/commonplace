@@ -52,13 +52,21 @@ const TAB_LABELS: Record<NavTab, string> = {
 const sameNav = (a: Nav, b: Nav) => a.tab === b.tab && a.paper === b.paper && a.concept === b.concept
 const sameView = (a?: LibraryViewState, b?: LibraryViewState) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
 
-// A paper link (?paper=<slug>) opens that paper on top of Digests.
+// Links: ?tab=<digests|library|concepts|topics|surveys|queue|settings> opens a tab, ?concept=<slug>
+// a concept page, and ?paper=<slug> a paper on top of the tab (Digests unless another is given).
 const startNav = (): Nav => {
   let paper: string | null = null
+  let concept: string | null = null
+  let tab: NavTab = 'digests'
   try {
-    paper = new URLSearchParams(window.location.search).get('paper')?.trim() || null
+    const q = new URLSearchParams(window.location.search)
+    paper = q.get('paper')?.trim() || null
+    concept = q.get('concept')?.trim() || null
+    const t = q.get('tab')?.trim() || ''
+    if (Object.prototype.hasOwnProperty.call(TAB_LABELS, t)) tab = t as NavTab
+    else if (concept) tab = 'concepts'
   } catch {}
-  return { tab: 'digests', paper, concept: null }
+  return { tab, paper, concept }
 }
 
 /** A tab stays open in the background once visited, so coming back (or Back) keeps your place. */
