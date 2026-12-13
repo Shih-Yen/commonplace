@@ -1,4 +1,13 @@
-import type { ConceptUpkeep, KeyFigureRef, KeyFiguresState, PrimerProviderStatus, TopicPrimer } from './types'
+import type {
+  ConceptUpkeep,
+  KeyFigureRef,
+  KeyFiguresState,
+  PaperConcept,
+  PaperConceptOptions,
+  PaperLabels,
+  PrimerProviderStatus,
+  TopicPrimer,
+} from './types'
 
 const BASE = ''
 
@@ -33,6 +42,39 @@ export const api = {
   paper: (slug: string) => req<any>(`/api/papers/${encodeURIComponent(slug)}`),
   updatePaper: (slug: string, body: Record<string, any>) =>
     req<any>(`/api/papers/${encodeURIComponent(slug)}`, { method: 'PATCH', body: JSON.stringify(body) }),
+  // A paper's concepts on the paper page (docs/plans/paper-concepts.md)
+  paperConceptOptions: (slug: string, q = '') =>
+    req<PaperConceptOptions>(
+      `/api/papers/${encodeURIComponent(slug)}/concept-options?q=${encodeURIComponent(q)}`,
+    ),
+  addPaperConcept: (slug: string, body: { concept_slug?: string; name?: string }) =>
+    req<{ ok: boolean; concept_slug: string; created: boolean; concepts: PaperConcept[] }>(
+      `/api/papers/${encodeURIComponent(slug)}/concepts`,
+      { method: 'POST', body: JSON.stringify(body) },
+    ),
+  addPaperTopic: (slug: string, topicSlug: string) =>
+    req<PaperLabels>(`/api/papers/${encodeURIComponent(slug)}/topics`, {
+      method: 'POST',
+      body: JSON.stringify({ topic_slug: topicSlug }),
+    }),
+  removePaperTopic: (slug: string, topicSlug: string) =>
+    req<PaperLabels>(`/api/papers/${encodeURIComponent(slug)}/topics/${encodeURIComponent(topicSlug)}`, {
+      method: 'DELETE',
+    }),
+  addPaperPlan: (slug: string, planSlug: string) =>
+    req<PaperLabels>(`/api/papers/${encodeURIComponent(slug)}/plans`, {
+      method: 'POST',
+      body: JSON.stringify({ plan_slug: planSlug }),
+    }),
+  removePaperPlan: (slug: string, planSlug: string) =>
+    req<PaperLabels>(`/api/papers/${encodeURIComponent(slug)}/plans/${encodeURIComponent(planSlug)}`, {
+      method: 'DELETE',
+    }),
+  removePaperConcept: (slug: string, conceptSlug: string) =>
+    req<{ ok: boolean; concepts: PaperConcept[] }>(
+      `/api/papers/${encodeURIComponent(slug)}/concepts/${encodeURIComponent(conceptSlug)}`,
+      { method: 'DELETE' },
+    ),
   uploadPdf: (slug: string, file: File, opts?: { label?: string; replace_pdf_id?: number }) => {
     const fd = new FormData()
     fd.append('file', file)
@@ -230,7 +272,10 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(body),
     }),
-  updateCollection: (slug: string, body: { name?: string; color?: string; description?: string }) =>
+  updateCollection: (
+    slug: string,
+    body: { name?: string; color?: string; description?: string; is_hidden?: boolean },
+  ) =>
     req<any>(`/api/collections/${encodeURIComponent(slug)}`, { method: 'PATCH', body: JSON.stringify(body) }),
   deleteCollection: (slug: string) =>
     req<{ ok: boolean; papers_unlinked: number }>(

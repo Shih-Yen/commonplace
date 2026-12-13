@@ -10,6 +10,8 @@ from typing import Any
 from backend.config import CONCEPT_AUTO_REUSE_THRESHOLD
 from backend.db.concepts import refresh_concept_counts_and_tiers, resolve_concept, write_overview
 from backend.db.embeddings import embed_single_concept, embed_single_paper, embed_single_survey
+from backend.db.paper_concepts import link_paper_concept
+from backend.db.paper_labels import link_paper_plan, link_paper_topic
 from backend.db.schema import sync_concept_fts, sync_paper_fts, sync_survey_fts
 from backend.ingest.provenance import format_authors_preserving_last, infer_senior_from_authors_str
 from backend.migrate.import_vault import _detect_datasets, _detect_modality
@@ -147,20 +149,17 @@ def upsert_papers_batch(conn: sqlite3.Connection, items: list[dict[str, Any]]) -
             pid = cur.lastrowid
             added += 1
 
-        # Wire Topics (many-to-many)
+        # Wire Topics (many-to-many); topics the user removed from this paper are skipped.
         for idx, tslug in enumerate(it.get("topics") or []):
             tr = conn.execute("SELECT id FROM topics WHERE slug = ?", (tslug,)).fetchone()
             if tr:
-                conn.execute(
-                    "INSERT OR IGNORE INTO paper_topics (paper_id, topic_id, is_primary, score) VALUES (?, ?, ?, 1.0)",
-                    (pid, tr["id"], 1 if idx == 0 else 0),
-                )
+                link_paper_topic(conn, pid, tr["id"], primary=idx == 0)
 
-        # Wire optional Research Plans
+        # Wire optional Research Plans (same rule)
         for pslug in it.get("plans") or []:
             pr = conn.execute("SELECT id FROM research_plans WHERE slug = ?", (pslug,)).fetchone()
             if pr:
-                conn.execute("INSERT OR IGNORE INTO paper_plans (paper_id, plan_id) VALUES (?, ?)", (pid, pr["id"]))
+                link_paper_plan(conn, pid, pr["id"])
 
         # Wire Concepts via embedding-gated resolver (prevents synonym duplication!)
         for c_entry in it.get("concepts") or []:
@@ -168,11 +167,8 @@ def upsert_papers_batch(conn: sqlite3.Connection, items: list[dict[str, Any]]) -
             cnote = c_entry.get("note", "") if isinstance(c_entry, dict) else ""
             cdesc = c_entry.get("overview", "") if isinstance(c_entry, dict) else ""
             cid = _link_or_create_concept_gated(conn, cname, cdesc, report=new_concepts)
-            if cid:
-                conn.execute(
-                    "INSERT OR IGNORE INTO paper_concepts (paper_id, concept_id, contribution_note) VALUES (?, ?, ?)",
-                    (pid, cid, cnote),
-                )
+            # Skipped when the user removed this concept from this paper.
+            if cid and link_paper_concept(conn, pid, cid, cnote):
                 touched_concepts.add(cid)
 
         sync_paper_fts(conn, pid)
@@ -455,11 +451,8 @@ def save_deep_read(conn: sqlite3.Connection, slug: str, data: dict[str, Any]) ->
         coverview = c_entry.get("overview", "") if isinstance(c_entry, dict) else ""
         append_md = c_entry.get("append_findings", "") if isinstance(c_entry, dict) else ""
         cid = _link_or_create_concept_gated(conn, cname, coverview, report=new_concepts)
-        if cid:
-            conn.execute(
-                "INSERT OR IGNORE INTO paper_concepts (paper_id, concept_id, contribution_note) VALUES (?, ?, ?)",
-                (pid, cid, cnote),
-            )
+        # Skipped, finding included, when the user removed this concept from this paper.
+        if cid and link_paper_concept(conn, pid, cid, cnote):
             if append_md:
                 crow = conn.execute("SELECT body_md FROM concepts WHERE id = ?", (cid,)).fetchone()
                 # One finding line per paper: a repeat deep read replaces its earlier line.

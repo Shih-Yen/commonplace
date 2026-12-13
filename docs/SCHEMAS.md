@@ -57,9 +57,9 @@ Accepts either a JSON **array** of paper objects or a single paper object. Dedup
 - **Required:** `title`. (`slug` is auto-slugified from `title` if omitted, max 75 chars.)
 - **`confidence`:** `"high"` | `"medium"` | `"low"` (scored per [`config/quality-heuristics.md`](../config/quality-heuristics.md)).
 - **`confidence_reason`:** Crisp `<= 160` char score/flag explanation shown in the Web GUI's hover/click confidence popover.
-- **`topics`:** List of active topic slugs from `config/topics.yaml` (first slug is marked `is_primary = 1`).
-- **`plans`:** Optional list of active plan slugs from `config/plans.yaml` — populate *only* when a paper genuinely affects a plan.
-- **`concepts`:** 1–3 per research paper, as strings or `{ "name", "note", "overview" }` dicts; passed through the embedding-gated concept resolver (`CONCEPT_AUTO_REUSE_THRESHOLD = 0.85`) to prevent synonym duplication. Resolve candidates first with `rf resolve-concepts --file <json>` (a list of names or `{"name", "desc"}`; returns `decision`, `use_name`, `matched` and, for `review`, the top 3 `candidates`). `overview` is required for a concept that does not exist yet; for an existing concept it only fills in an empty description.
+- **`topics`:** List of active topic slugs from `config/topics.yaml` (first slug is marked `is_primary = 1`). A topic the user removed from this paper is skipped (`paper_topic_removals`, §9).
+- **`plans`:** Optional list of active plan slugs from `config/plans.yaml` — populate *only* when a paper genuinely affects a plan. A plan the user removed from this paper is skipped (`paper_plan_removals`).
+- **`concepts`:** 1–3 per research paper, as strings or `{ "name", "note", "overview" }` dicts; passed through the embedding-gated concept resolver (`CONCEPT_AUTO_REUSE_THRESHOLD = 0.85`) to prevent synonym duplication. Resolve candidates first with `rf resolve-concepts --file <json>` (a list of names or `{"name", "desc"}`; returns `decision`, `use_name`, `matched` and, for `review`, the top 3 `candidates`). `overview` is required for a concept that does not exist yet; for an existing concept it only fills in an empty description. A concept the user removed from this paper on the paper page is skipped (`paper_concept_removals`; see §9).
 - **Output:** `{"added", "updated", "slugs"}`, plus `new_concepts` (`[{"slug", "name", "has_overview", "closest_existing"}]`) when concepts were created and `concepts_missing_overview` (slugs) when any of them got no description. `rf save-deep-read` / `save-deep-reads-dir` report the same keys per paper.
 - **`source_channel`:** `"feed"` | `"scholar-alert"` | `"linkedin-email"` | `"notion"` | `"inbox"` | `"linkedin"` | `"external-search"` | `"browser-import"`.
 - **`queue_deep_read`:** Boolean shorthand for `deep_read_status: "pending"`.
@@ -223,6 +223,7 @@ When using `save-deep-reads-dir`, place one JSON file per paper at `/tmp/rf_dr/d
 ### Field Notes
 - **`figures`** (the paper page's **Key Figures**): `[]` keeps the current set. A different non-empty list replaces it and clears `papers.key_figures_json`, so the set counts as hand-curated and automatic refreshes (`rf refigure`, attaching a PDF) keep it. To get automatic picks, call `backend.api.helpers.extract_pdf_figures(pdf_path, slug)`, which writes `pdfs/images/<slug>/key<N>_<label>.png` from caption-anchored detection (see §7).
 - **Images in `body_md`** are independent of `figures`: embed any file under `pdfs/images/<slug>/`. Commonplace only ever deletes the `key<N>_*.png` files it writes itself.
+- **`concepts`:** a concept the user removed from this paper is not re-linked and gets no `append_findings` line (§9).
 
 ---
 
@@ -369,3 +370,36 @@ All local-only; none of these sets `is_read`.
 | `topic_primers (topic_id)` | `status` (`queued` / `ready`), `primer_md`, `source`, `model`, `queued_at`, `generated_at`, `last_error`; deleted with its topic, not exported to `topics.yaml` |
 | `metadata_suggestions (paper_id, field, proposed_value)` | `current_value`, `source` (Crossref / arXiv / DBLP), `basis` (`doi`, `arxiv`, `arxiv-published-doi`, `title`), `similarity`, `note`, `status` (`pending` / `applied` / `dismissed`) |
 | `concepts.overview_updated_at`, `overview_paper_count`, `overview_prev` | When the description was last written (existing ones: the concept's creation), the paper count then, and the text it replaced |
+
+---
+
+## 9. Paper Labels API: topics, collections, concepts (v1.3.0)
+
+The paper page's *Topics*, *Collections* and *Concepts* rows. All local-only; none of these sets `is_read`.
+
+- `GET /api/papers/{slug}` — `topics` (primary first) and `plans` carry `description`; each item in `concepts` carries `source`: `agent` (saves, deep reads, the vault import, merges of those) or `user` (added on the paper page), and `description` (the concept's description as plain text: wiki links shown as names, at most 600 characters).
+
+**Topics and plans**
+- `POST /api/papers/{slug}/topics` — `{"topic_slug"}`; the paper's first topic becomes primary. `POST /api/papers/{slug}/plans` — `{"plan_slug"}`. Both clear an earlier removal and return `{"ok", "topics", "plans"}`; `404` for an unknown paper, topic or plan.
+- `DELETE /api/papers/{slug}/topics/{topic_slug}` and `DELETE /api/papers/{slug}/plans/{plan_slug}` — remove the link and record the removal; a removed primary topic passes to the remaining topic with the highest `score`. `404` when the paper does not have it.
+- Agent writes skip removed pairs: `rf upsert-papers` (`topics`, `plans`), the vault import and `POST /api/topics/{slug}/backfill` without `paper_ids` (automatic matches). Backfill with `paper_ids` is a hand pick and links them (clearing the removal).
+- `PATCH /api/concepts/{slug}` takes `{"is_hidden": true|false}`. A hidden concept keeps its links and paper count but is left out of paper pages (`concepts` in `GET /api/papers/{slug}`), `concept-options`, `GET /api/concepts` (except `tier=hidden`, which lists only hidden concepts), bridges, related concepts and the description queue (`rf concept-queue`); agent links to it are refused. `GET /api/concepts/{slug}` returns `is_hidden`.
+- `PATCH /api/collections/{slug}` takes `{"is_hidden": true|false}`: hidden collections are left out of the paper page's *Collections* row unless the paper is in them. `GET /api/collections` and `GET /api/facets` return `is_hidden`.
+
+**Concepts**
+- `GET /api/papers/{slug}/concept-options?q=` — `{"query", "options": [{"slug", "canonical_name", "paper_count", "why", "description", "exact"?}], "create", "already_linked"}`.
+  - Empty `q`: up to 5 suggestions, scored by the similarity-weighted share of the paper's 20 nearest papers (stored embeddings; real, unarchived papers that have concepts) carrying each concept; `why` = `in N of 20 similar papers`. Leaves out concepts already on the paper, removed from it, in the Archive tier, or with fewer than 2 papers.
+  - Otherwise: up to 8 concepts from the concept search (`search_concepts`: keyword index over names, aliases and descriptions, plus meaning), the concept whose name, slug or alias is exactly `q` first (`exact: true`), none already on the paper and none in the Archive tier except an exact match. `why` is `alias: <alias>`, `similar meaning`, or `""` when the name shows the match. `create` is `q` unless a concept has exactly that name or alias; `already_linked` names such a concept when it is already on the paper, and `hidden` when it is hidden (adding it then returns `400`).
+- `POST /api/papers/{slug}/concepts` — `{"concept_slug": "..."}` links an existing concept; `{"name": "..."}` (2–120 characters) links the concept with exactly that name or alias, or creates a minor concept with the name only (no description; it joins `rf concept-queue` as `missing`). The link is `source = 'user'` and clears an earlier removal. Returns `{"ok", "concept_slug", "created", "concepts"}`. `400` without either field or for a bad name, `404` for an unknown paper or concept.
+- `DELETE /api/papers/{slug}/concepts/{concept_slug}` — removes the link, records the removal and deletes the paper's dated finding line (`- [[paper-slug]] (YYYY-MM-DD): …`) from the concept's `body_md`. Returns `{"ok", "concepts"}`; `404` when the paper is not linked to that concept. A concept left with no papers drops to the Archive tier; nothing is deleted.
+
+**Tables and columns added in v1.3.0**
+
+| Table / column | Purpose |
+| :--- | :--- |
+| `paper_concepts.source` | `agent` (default; every link from before v1.3.0) or `user` |
+| `paper_concept_removals (paper_id, concept_id)` | Concepts the user removed from a paper, with `removed_at`. Agent links to these are refused (`backend/db/paper_concepts.py` `link_paper_concept`); a user link clears the row. `merge_concepts` moves the source's rows to the target, except for papers linked to the target. |
+| `paper_topic_removals (paper_id, topic_id)`, `paper_plan_removals (paper_id, plan_id)` | The same for topics and plans (`backend/db/paper_labels.py` `link_paper_topic`, `link_paper_plan`) |
+| `collections.is_hidden` | `1` = not offered on the paper page's *Collections* row (still listed in Search & Library) |
+| `concepts.is_hidden` | `1` = hidden by the user everywhere except the Concepts page's *hidden* filter; links kept, agent links refused (`backend/db/paper_concepts.py` `is_hidden`) |
+

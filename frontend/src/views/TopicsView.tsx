@@ -15,6 +15,8 @@ interface Props {
   onSearchTopicExternal?: (topicSlug: string, query: string) => void
   onOpenLibraryFiltered?: (filters: { topic?: string; plan?: string }) => void
   onStatsChange: () => void
+  // Bumped by App when you come back to this tab (it stays open in the background) or change a paper.
+  refreshTick?: number
 }
 
 export const TopicsView: React.FC<Props> = ({
@@ -24,6 +26,7 @@ export const TopicsView: React.FC<Props> = ({
   onSearchTopicExternal,
   onOpenLibraryFiltered,
   onStatsChange,
+  refreshTick,
 }) => {
   const [topics, setTopics] = useState<TopicItem[]>([])
   const [topicQuery, setTopicQuery] = useState('')
@@ -84,6 +87,13 @@ export const TopicsView: React.FC<Props> = ({
   useEffect(() => {
     loadAll()
   }, [])
+
+  const seenRefreshTick = React.useRef(refreshTick)
+  useEffect(() => {
+    if (refreshTick === seenRefreshTick.current) return
+    seenRefreshTick.current = refreshTick
+    loadAll()
+  }, [refreshTick])
 
   useEffect(() => {
     if (initialProposalId) {

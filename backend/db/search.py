@@ -366,9 +366,14 @@ def search_concepts(
 ) -> dict[str, Any]:
     clauses = ["1=1"]
     params: list[Any] = []
-    if tier and tier != "all":
-        clauses.append("tier = ?")
-        params.append(tier)
+    # Hidden concepts are only listed when asked for (tier="hidden"), whatever their tier.
+    if tier == "hidden":
+        clauses.append("COALESCE(is_hidden, 0) = 1")
+    else:
+        clauses.append("COALESCE(is_hidden, 0) = 0")
+        if tier and tier != "all":
+            clauses.append("tier = ?")
+            params.append(tier)
     where_sql = " AND ".join(clauses)
     q = (query or "").strip()
 

@@ -7,9 +7,11 @@ interface Props {
   onOpenPaper: (slug: string) => void
   onOpenLibraryFiltered?: (filters: Record<string, any>) => void
   onStatsChange: () => void
+  // Bumped by App when you come back to this tab (it stays open in the background) or change a paper.
+  refreshTick?: number
 }
 
-export const QueueHealthView: React.FC<Props> = ({ onOpenPaper, onOpenLibraryFiltered, onStatsChange }) => {
+export const QueueHealthView: React.FC<Props> = ({ onOpenPaper, onOpenLibraryFiltered, onStatsChange, refreshTick }) => {
   const [unfinished, setUnfinished] = useState<any>(null)
   const [checkingRetractions, setCheckingRetractions] = useState(false)
   const [retractionMsg, setRetractionMsg] = useState<{ text: string; isError?: boolean } | null>(null)
@@ -107,6 +109,13 @@ export const QueueHealthView: React.FC<Props> = ({ onOpenPaper, onOpenLibraryFil
   useEffect(() => {
     loadAll()
   }, [])
+
+  const seenRefreshTick = React.useRef(refreshTick)
+  useEffect(() => {
+    if (refreshTick === seenRefreshTick.current) return
+    seenRefreshTick.current = refreshTick
+    loadAll()
+  }, [refreshTick])
 
   const handleAddInbox = async () => {
     if (!url.trim() && !title.trim()) return

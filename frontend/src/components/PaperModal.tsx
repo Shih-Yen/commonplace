@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react'
 import {
   AppWindow,
+  ArrowLeft,
   Archive,
   ArchiveRestore,
   BookOpen,
@@ -28,8 +29,11 @@ import { MarkdownView } from './MarkdownView'
 import { ConfidenceBadge, SourceTypeBadge } from './ConfidenceBadge'
 import { PdfReaderModal } from './PdfReaderModal'
 import { appendToNotes, formatAnnotationsBlock } from '../lib/annotations'
-import { apiErrorText, nextCollectionColor } from './CollectionManager'
+import { LabelRow } from './AddPicker'
+import { CollectionFacet, CollectionManager, apiErrorText, nextCollectionColor } from './CollectionManager'
+import { PaperTopics, TopicChoice } from './PaperTopics'
 import { ExportCitationsMenu } from './ExportCitationsMenu'
+import { PaperConcepts } from './PaperConcepts'
 import { resolvePaperSourceUrl, useExtensionBridge } from '../hooks/useExtensionBridge'
 
 interface Props {
@@ -37,10 +41,24 @@ interface Props {
   onClose: () => void
   onOpenPaper: (slug: string) => void
   onOpenConcept: (slug: string) => void
+  /** Open Search & Library with these filters (a topic or plan chip). */
+  onOpenLibrary?: (filters: Record<string, any>) => void
+  /** Go back to where you were before (App's history); absent when there is nowhere to go back to. */
+  onBack?: () => void
+  backTitle?: string
   onUpdated?: () => void
 }
 
-export const PaperModal: React.FC<Props> = ({ slug, onClose, onOpenPaper, onOpenConcept, onUpdated }) => {
+export const PaperModal: React.FC<Props> = ({
+  slug,
+  onClose,
+  onOpenPaper,
+  onOpenConcept,
+  onOpenLibrary,
+  onBack,
+  backTitle,
+  onUpdated,
+}) => {
   const [paper, setPaper] = useState<PaperDetail | null>(null)
   const [loading, setLoading] = useState(false)
   const [notes, setNotes] = useState('')
@@ -55,11 +73,13 @@ export const PaperModal: React.FC<Props> = ({ slug, onClose, onOpenPaper, onOpen
   const [editingPdfLabel, setEditingPdfLabel] = useState('')
   const [expandedAnnPdfId, setExpandedAnnPdfId] = useState<number | null>(null)
   const [readerPdfId, setReaderPdfId] = useState<number | null>(null)
-  const [allCollections, setAllCollections] = useState<{ slug: string; name: string; color: string }[]>([])
+  const [allCollections, setAllCollections] = useState<CollectionFacet[]>([])
+  const [managingCollections, setManagingCollections] = useState(false)
   // "+ New" collection from the paper page: null = closed, otherwise the name being typed.
   const [newCollection, setNewCollection] = useState<string | null>(null)
   const [newCollectionError, setNewCollectionError] = useState<string | null>(null)
-  const [allTopics, setAllTopics] = useState<{ slug: string; name: string; color?: string; is_active: boolean }[]>([])
+  const [allTopics, setAllTopics] = useState<(TopicChoice & { color?: string; is_active: boolean })[]>([])
+  const [allPlans, setAllPlans] = useState<TopicChoice[]>([])
   const [showPinPicker, setShowPinPicker] = useState(false)
   const [pinSelectedTopics, setPinSelectedTopics] = useState<Set<string>>(new Set())
   const [pinTargetPi, setPinTargetPi] = useState('')
@@ -78,8 +98,9 @@ export const PaperModal: React.FC<Props> = ({ slug, onClose, onOpenPaper, onOpen
     setNewCollection(null)
     setNewCollectionError(null)
     setEditingConf(false)
-    Promise.all([api.paper(slug), api.collections(), api.topics()])
-      .then(([p, cols, tops]) => {
+    setManagingCollections(false)
+    Promise.all([api.paper(slug), api.collections(), api.topics(), api.plans().catch(() => [])])
+      .then(([p, cols, tops, plans]) => {
         setPaper(p)
         setNotes(p.user_notes || '')
         setConfDraft((p.confidence || 'medium').toLowerCase())
@@ -87,6 +108,7 @@ export const PaperModal: React.FC<Props> = ({ slug, onClose, onOpenPaper, onOpen
         setAllCollections(cols)
         const activeTops = (tops || []).filter((t: any) => t.is_active)
         setAllTopics(activeTops)
+        setAllPlans((plans || []).filter((pl: any) => pl.is_active))
         const firstPi = (p.senior_author || '').split(',')[0]?.trim() || ''
         setPinTargetPi(firstPi)
         const existingPins = (p.pinned_pi_topics || []).map((pt: any) => pt.slug)
@@ -397,7 +419,19 @@ export const PaperModal: React.FC<Props> = ({ slug, onClose, onOpenPaper, onOpen
         onClick={(e) => e.stopPropagation()}
       >
         <div className="sticky top-0 z-10 bg-white/95 backdrop-blur border-b border-stone-200 px-6 py-4 flex items-center justify-between gap-3">
-          <div className="text-xs font-mono text-stone-400 truncate">{slug}</div>
+          <div className="flex items-center gap-2 min-w-0">
+            {onBack && (
+              <button
+                onClick={onBack}
+                title={backTitle || 'Back'}
+                className="shrink-0 inline-flex items-center gap-1 px-2 py-1.5 rounded-md text-xs font-medium text-stone-600 border border-stone-200 bg-white hover:bg-stone-50"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                Back
+              </button>
+            )}
+            <div className="text-xs font-mono text-stone-400 truncate">{slug}</div>
+          </div>
           <div className="flex items-center gap-2">
             {paper && (
               <>
@@ -895,44 +929,44 @@ export const PaperModal: React.FC<Props> = ({ slug, onClose, onOpenPaper, onOpen
               </div>
             )}
 
-            {/* Topics, Optional Plans & Collections */}
-            <div className="flex flex-wrap gap-2 items-center border-y border-stone-100 py-3">
-              {paper.topics.map((t) => (
-                <span
-                  key={t.slug}
-                  className="text-xs px-2.5 py-0.5 rounded-full font-medium text-white"
-                  style={{ backgroundColor: t.color || '#4f46e5' }}
-                >
-                  {t.name}
-                </span>
-              ))}
-              {paper.plans.map((p) => (
-                <span
-                  key={p.slug}
-                  className="text-xs px-2 py-0.5 rounded-full border border-indigo-200 bg-indigo-50/70 text-indigo-700"
-                >
-                  Plan: {p.name}
-                </span>
-              ))}
-              <div className="ml-auto flex flex-wrap items-center justify-end gap-1.5">
-                {allCollections.map((c) => {
-                  const active = paper.collections.some((pc) => pc.slug === c.slug)
-                  return (
-                    <button
-                      key={c.slug}
-                      onClick={() => toggleCollection(c.slug)}
-                      className={`text-xs px-2 py-0.5 rounded border transition whitespace-nowrap inline-flex items-center gap-1 ${
-                        active
-                          ? 'bg-stone-800 text-white border-stone-800'
-                          : 'bg-white text-stone-500 border-stone-200 hover:border-stone-400'
-                      }`}
-                    >
-                      <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ backgroundColor: c.color }} />
-                      {active ? '✓ ' : '+ '}
-                      {c.name}
-                    </button>
-                  )
-                })}
+            {/* Topics & plans, collections and concepts: one labelled row each */}
+            <div className="border-y border-stone-100 py-3 space-y-2.5">
+              <PaperTopics
+                paperSlug={paper.slug}
+                topics={paper.topics}
+                plans={paper.plans}
+                allTopics={allTopics}
+                allPlans={allPlans}
+                onOpenTopic={(t) => onOpenLibrary?.({ topic: t })}
+                onOpenPlan={(pl) => onOpenLibrary?.({ plan: pl })}
+                onChange={(labels) => {
+                  setPaper((prev) => (prev ? { ...prev, topics: labels.topics, plans: labels.plans } : prev))
+                  onUpdated?.()
+                }}
+              />
+
+              <LabelRow label="Collections">
+                {allCollections
+                  .filter((c) => !c.is_hidden || paper.collections.some((pc) => pc.slug === c.slug))
+                  .map((c) => {
+                    const active = paper.collections.some((pc) => pc.slug === c.slug)
+                    return (
+                      <button
+                        key={c.slug}
+                        onClick={() => toggleCollection(c.slug)}
+                        title={active ? 'Click to take this paper out of the collection' : 'Click to add this paper'}
+                        className={`text-xs px-2 py-0.5 rounded border transition whitespace-nowrap inline-flex items-center gap-1 ${
+                          active
+                            ? 'bg-stone-800 text-white border-stone-800'
+                            : 'bg-white text-stone-500 border-stone-200 hover:border-stone-400'
+                        }`}
+                      >
+                        <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ backgroundColor: c.color }} />
+                        {active ? '✓ ' : '+ '}
+                        {c.name}
+                      </button>
+                    )
+                  })}
                 {newCollection === null ? (
                   <button
                     onClick={() => {
@@ -975,8 +1009,41 @@ export const PaperModal: React.FC<Props> = ({ slug, onClose, onOpenPaper, onOpen
                     </button>
                   </span>
                 )}
+                <button
+                  onClick={() => setManagingCollections((v) => !v)}
+                  title="Rename, recolor, hide or delete collections"
+                  className="text-[11px] px-1 text-stone-400 hover:text-stone-700"
+                >
+                  {managingCollections ? 'Done' : 'Manage'}
+                </button>
                 {newCollectionError && <span className="text-[11px] text-red-600">{newCollectionError}</span>}
-              </div>
+              </LabelRow>
+              {managingCollections && (
+                <div className="pl-[7.75rem] max-w-md text-xs">
+                  <CollectionManager
+                    collections={allCollections}
+                    onChanged={async () => {
+                      setAllCollections(await api.collections())
+                      if (slug) {
+                        const fresh = await api.paper(slug)
+                        setPaper((prev) => (prev ? { ...prev, collections: fresh.collections } : prev))
+                      }
+                      onUpdated?.()
+                    }}
+                  />
+                </div>
+              )}
+
+              {/* Concepts: open, remove (×) or add (+) — components/PaperConcepts.tsx */}
+              <PaperConcepts
+                paperSlug={paper.slug}
+                concepts={paper.concepts}
+                onOpenConcept={onOpenConcept}
+                onChange={(concepts) => {
+                  setPaper((prev) => (prev ? { ...prev, concepts } : prev))
+                  onUpdated?.()
+                }}
+              />
             </div>
 
             {/* Takeaway / Lemma / Plan Implication highlight box */}
@@ -1318,27 +1385,6 @@ export const PaperModal: React.FC<Props> = ({ slug, onClose, onOpenPaper, onOpen
                 className="w-full rounded-lg border border-amber-200 bg-white p-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-amber-400"
               />
             </div>
-
-            {/* Linked Concepts */}
-            {paper.concepts.length > 0 && (
-              <div>
-                <h2 className="text-xs font-semibold uppercase tracking-wider text-stone-500 mb-2">
-                  Linked Concepts ({paper.concepts.length})
-                </h2>
-                <div className="flex flex-wrap gap-2">
-                  {paper.concepts.map((c) => (
-                    <button
-                      key={c.slug}
-                      onClick={() => onOpenConcept(c.slug)}
-                      className="text-xs px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200/80 flex items-center gap-1.5"
-                    >
-                      <span className="font-medium">{c.canonical_name}</span>
-                      <span className="text-emerald-600 text-[11px]">({c.paper_count})</span>
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
 
             {/* Full Body / Deep-Read Content */}
             <div className="border-t border-stone-200 pt-5">

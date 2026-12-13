@@ -2,7 +2,9 @@ export interface TagChip {
   slug: string
   name: string
   color: string
-  is_primary?: boolean
+  is_primary?: boolean | number
+  /** Topics and plans on the paper page carry their description (hover text). */
+  description?: string
 }
 
 export interface PaperSummary {
@@ -175,14 +177,7 @@ export interface PaperDetail extends PaperSummary {
   limitations: string
   body_md: string
   user_notes: string
-  concepts: {
-    id: number
-    slug: string
-    canonical_name: string
-    tier: string
-    paper_count: number
-    contribution_note: string
-  }[]
+  concepts: PaperConcept[]
   digests: {
     slug: string
     date: string
@@ -359,6 +354,7 @@ export interface ConceptUpkeep {
 
 export interface ConceptDetail extends ConceptSummary {
   overview_status?: ConceptOverviewStatus
+  is_hidden?: boolean
   key_papers_md: string
   open_questions: string
   connections_md: string
@@ -540,3 +536,45 @@ export interface Stats {
     summary: string
   } | null
 }
+
+/** A concept on a paper (GET /api/papers/{slug}). `source` says who linked it. */
+export interface PaperConcept {
+  id: number
+  slug: string
+  canonical_name: string
+  tier: string
+  paper_count: number
+  contribution_note: string
+  source: 'agent' | 'user'
+  /** The concept's description as plain text (up to 600 characters). */
+  description?: string
+}
+
+/** A paper's topics and plans after an add or remove on the paper page. */
+export interface PaperLabels {
+  ok: boolean
+  topics: TagChip[]
+  plans: TagChip[]
+}
+
+/** One row of the paper page's add-concept box (GET /api/papers/{slug}/concept-options). */
+export interface PaperConceptOption {
+  slug: string
+  canonical_name: string
+  paper_count: number
+  /** Why it is listed: "in 7 of 20 similar papers", "alias: UQ", "similar meaning", or "" (name match). */
+  why: string
+  exact?: boolean
+  description?: string
+}
+
+export interface PaperConceptOptions {
+  query: string
+  options: PaperConceptOption[]
+  /** The typed name, when no concept has exactly that name or alias. */
+  create: string | null
+  /** Name of the concept the typed text names exactly, when it is already on the paper. */
+  already_linked: string | null
+  hidden?: string | null
+}
+

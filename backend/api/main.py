@@ -65,6 +65,16 @@ from backend.ingest.concept_upkeep import overview_status, run_hygiene, upkeep_s
 from backend.db.embeddings import embed_single_concept, embed_single_paper, embed_single_survey, embed_single_topic
 from backend.db.schema import get_conn, init_db, sync_concept_fts, sync_paper_fts, sync_survey_fts
 from backend.db.search import search_concepts, search_papers
+from backend.db.paper_concepts import add_concept_to_paper, concept_options, paper_concepts, unlink_paper_concept
+from backend.db.paper_labels import (
+    add_plan_to_paper,
+    add_topic_to_paper,
+    link_paper_topic,
+    paper_plans,
+    paper_topics,
+    remove_plan_from_paper,
+    remove_topic_from_paper,
+)
 from backend.ingest.external_search import search_external_literature
 from backend.ingest.import_prep import load_tracked_researchers, prepare_import_item
 from backend.ingest.lab_discovery import (
@@ -149,6 +159,20 @@ class ConceptUpdate(BaseModel):
     overview: str | None = None
     open_questions: str | None = None
     user_notes: str | None = None
+    is_hidden: bool | None = None  # hide everywhere, keep the links (backend/db/paper_concepts.py)
+
+
+class PaperConceptAdd(BaseModel):
+    concept_slug: str = ""  # an existing concept
+    name: str = ""  # or a name: an exact name/alias reuses that concept, otherwise a new one is made
+
+
+class PaperTopicAdd(BaseModel):
+    topic_slug: str
+
+
+class PaperPlanAdd(BaseModel):
+    plan_slug: str
 
 
 class ConceptResolveReq(BaseModel):
@@ -218,6 +242,7 @@ class CollectionUpdate(BaseModel):
     name: str | None = None
     description: str | None = None
     color: str | None = None
+    is_hidden: bool | None = None  # hidden from the paper page's Collections row
 
 
 _COLLECTION_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
@@ -405,7 +430,7 @@ def get_facets() -> dict[str, Any]:
             dict(r)
             for r in conn.execute(
                 """
-                SELECT c.slug, c.name, c.color, COUNT(pc.paper_id) AS paper_count
+                SELECT c.slug, c.name, c.color, COALESCE(c.is_hidden, 0) AS is_hidden, COUNT(pc.paper_id) AS paper_count
                 FROM collections c LEFT JOIN paper_collections pc ON pc.collection_id = c.id
                 GROUP BY c.id ORDER BY c.id ASC
                 """
@@ -732,20 +757,8 @@ def get_paper(slug: str) -> dict[str, Any]:
         if not r:
             raise HTTPException(404, "Paper not found")
         pid = r["id"]
-        topics = [
-            dict(x)
-            for x in conn.execute(
-                "SELECT t.slug, t.name, t.color, pt.is_primary FROM paper_topics pt JOIN topics t ON t.id = pt.topic_id WHERE pt.paper_id = ?",
-                (pid,),
-            ).fetchall()
-        ]
-        plans = [
-            dict(x)
-            for x in conn.execute(
-                "SELECT rp.slug, rp.name, rp.color, pp.relevance_note FROM paper_plans pp JOIN research_plans rp ON rp.id = pp.plan_id WHERE pp.paper_id = ?",
-                (pid,),
-            ).fetchall()
-        ]
+        topics = paper_topics(conn, pid)
+        plans = paper_plans(conn, pid)
         collections = [
             dict(x)
             for x in conn.execute(
@@ -753,13 +766,7 @@ def get_paper(slug: str) -> dict[str, Any]:
                 (pid,),
             ).fetchall()
         ]
-        concepts = [
-            dict(x)
-            for x in conn.execute(
-                "SELECT c.id, c.slug, c.canonical_name, c.tier, c.paper_count, pc.contribution_note FROM paper_concepts pc JOIN concepts c ON c.id = pc.concept_id WHERE pc.paper_id = ? ORDER BY c.paper_count DESC",
-                (pid,),
-            ).fetchall()
-        ]
+        concepts = paper_concepts(conn, pid)
         digests = [
             dict(x)
             for x in conn.execute(
@@ -1407,6 +1414,128 @@ def update_paper_pdf(slug: str, pdf_id: int, body: dict[str, Any]) -> dict[str, 
             )
         conn.commit()
         return {"ok": True, "id": pdf_id}
+    finally:
+        conn.close()
+
+
+def _paper_id(conn: Any, slug: str) -> int:
+    row = conn.execute("SELECT id FROM papers WHERE slug = ?", (slug,)).fetchone()
+    if not row:
+        raise HTTPException(404, "Paper not found")
+    return int(row["id"])
+
+
+@app.get("/api/papers/{slug}/concept-options")
+def get_paper_concept_options(slug: str, q: str = Query("", max_length=200)) -> dict[str, Any]:
+    """The paper page's add box: suggestions from similar papers when `q` is empty, else matches
+    from the concept bank (with why each matched) and whether a new concept can be created."""
+    conn = get_conn()
+    try:
+        return concept_options(conn, _paper_id(conn, slug), q)
+    finally:
+        conn.close()
+
+
+@app.post("/api/papers/{slug}/concepts")
+def add_paper_concept(slug: str, body: PaperConceptAdd) -> dict[str, Any]:
+    """Link a concept to the paper as the user (this clears an earlier removal), creating it from
+    `name` when no concept has that exact name or alias."""
+    if not (body.concept_slug.strip() or body.name.strip()):
+        raise HTTPException(400, "Pass concept_slug or name")
+    conn = get_conn()
+    try:
+        pid = _paper_id(conn, slug)
+        try:
+            res = add_concept_to_paper(conn, pid, concept_slug=body.concept_slug.strip(), name=body.name)
+        except LookupError as e:
+            raise HTTPException(404, str(e)) from e
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+        return {"ok": True, **res, "concepts": paper_concepts(conn, pid)}
+    finally:
+        conn.close()
+
+
+@app.delete("/api/papers/{slug}/concepts/{concept_slug}")
+def remove_paper_concept(slug: str, concept_slug: str) -> dict[str, Any]:
+    """Remove a concept from the paper. Agents will not link it to this paper again; adding it
+    back on the paper page undoes that."""
+    conn = get_conn()
+    try:
+        pid = _paper_id(conn, slug)
+        row = conn.execute("SELECT id FROM concepts WHERE slug = ?", (concept_slug,)).fetchone()
+        if not row:
+            raise HTTPException(404, "Concept not found")
+        if not conn.execute(
+            "SELECT 1 FROM paper_concepts WHERE paper_id = ? AND concept_id = ?", (pid, row["id"])
+        ).fetchone():
+            raise HTTPException(404, "This paper is not linked to that concept")
+        unlink_paper_concept(conn, pid, int(row["id"]))
+        return {"ok": True, "concepts": paper_concepts(conn, pid)}
+    finally:
+        conn.close()
+
+
+def _labels(conn: Any, pid: int) -> dict[str, Any]:
+    return {"ok": True, "topics": paper_topics(conn, pid), "plans": paper_plans(conn, pid)}
+
+
+@app.post("/api/papers/{slug}/topics")
+def add_paper_topic(slug: str, body: PaperTopicAdd) -> dict[str, Any]:
+    """Add a topic to the paper (the paper page's Topics row). Clears an earlier removal."""
+    conn = get_conn()
+    try:
+        pid = _paper_id(conn, slug)
+        try:
+            add_topic_to_paper(conn, pid, body.topic_slug)
+        except LookupError as e:
+            raise HTTPException(404, str(e)) from e
+        return _labels(conn, pid)
+    finally:
+        conn.close()
+
+
+@app.delete("/api/papers/{slug}/topics/{topic_slug}")
+def remove_paper_topic(slug: str, topic_slug: str) -> dict[str, Any]:
+    """Remove a topic from the paper; agents will not add it back to this paper."""
+    conn = get_conn()
+    try:
+        pid = _paper_id(conn, slug)
+        try:
+            if not remove_topic_from_paper(conn, pid, topic_slug):
+                raise HTTPException(404, "This paper does not have that topic")
+        except LookupError as e:
+            raise HTTPException(404, str(e)) from e
+        return _labels(conn, pid)
+    finally:
+        conn.close()
+
+
+@app.post("/api/papers/{slug}/plans")
+def add_paper_plan(slug: str, body: PaperPlanAdd) -> dict[str, Any]:
+    conn = get_conn()
+    try:
+        pid = _paper_id(conn, slug)
+        try:
+            add_plan_to_paper(conn, pid, body.plan_slug)
+        except LookupError as e:
+            raise HTTPException(404, str(e)) from e
+        return _labels(conn, pid)
+    finally:
+        conn.close()
+
+
+@app.delete("/api/papers/{slug}/plans/{plan_slug}")
+def remove_paper_plan(slug: str, plan_slug: str) -> dict[str, Any]:
+    conn = get_conn()
+    try:
+        pid = _paper_id(conn, slug)
+        try:
+            if not remove_plan_from_paper(conn, pid, plan_slug):
+                raise HTTPException(404, "This paper is not linked to that plan")
+        except LookupError as e:
+            raise HTTPException(404, str(e)) from e
+        return _labels(conn, pid)
     finally:
         conn.close()
 
@@ -2228,7 +2357,7 @@ def list_bridge_concepts(q: str = "", limit: int = Query(80, ge=1, le=200)) -> d
             JOIN paper_concepts pc ON pc.concept_id = c.id
             JOIN paper_topics pt ON pt.paper_id = pc.paper_id
             JOIN topics t ON t.id = pt.topic_id AND t.is_active = 1 AND t.tier IN ('core', 'active')
-            WHERE c.tier != 'archive' AND c.paper_count >= 2
+            WHERE c.tier != 'archive' AND c.paper_count >= 2 AND COALESCE(c.is_hidden, 0) = 0
             GROUP BY c.id
             HAVING COUNT(DISTINCT t.id) >= 2
             ORDER BY topic_count DESC, c.paper_count DESC, c.canonical_name ASC
@@ -2333,7 +2462,7 @@ def get_concept(slug: str) -> dict[str, Any]:
                    COUNT(DISTINCT pc2.paper_id) AS shared_papers
             FROM paper_concepts pc1
             JOIN paper_concepts pc2 ON pc2.paper_id = pc1.paper_id AND pc2.concept_id != pc1.concept_id
-            JOIN concepts c2 ON c2.id = pc2.concept_id AND c2.tier != 'archive'
+            JOIN concepts c2 ON c2.id = pc2.concept_id AND c2.tier != 'archive' AND COALESCE(c2.is_hidden, 0) = 0
             WHERE pc1.concept_id = ?
             GROUP BY c2.id
             ORDER BY shared_papers DESC, c2.paper_count DESC, c2.canonical_name ASC
@@ -2412,6 +2541,7 @@ def get_concept(slug: str) -> dict[str, Any]:
             "body_md": r["body_md"],
             "user_notes": r["user_notes"],
             "paper_count": r["paper_count"],
+            "is_hidden": bool(r["is_hidden"]),
             "topics": concept_topics,
             "related_concepts": related_concepts,
             "neighbor_edges": neighbor_edges,
@@ -2449,6 +2579,9 @@ def update_concept(slug: str, body: ConceptUpdate) -> dict[str, Any]:
         if body.user_notes is not None:
             updates.append("user_notes = ?")
             vals.append(body.user_notes)
+        if body.is_hidden is not None:
+            conn.execute("UPDATE concepts SET is_hidden = ? WHERE id = ?", (1 if body.is_hidden else 0, cid))
+            conn.commit()
         if updates:
             updates.append("updated_at = datetime('now')")
             conn.execute(f"UPDATE concepts SET {', '.join(updates)} WHERE id = ?", [*vals, cid])
@@ -2889,16 +3022,14 @@ def backfill_topic_papers(slug: str, body: TopicBackfillReq) -> dict[str, Any]:
             preview = preview_topic_matches(slug, min_similarity=body.min_similarity, limit=body.max_papers)
             pairs = [(it["id"], it["similarity"]) for it in preview["items"]]
 
-        added = 0
+        before = conn.execute("SELECT COUNT(*) FROM paper_topics WHERE topic_id = ?", (tid,)).fetchone()[0]
         for pid, sc in pairs:
-            cur = conn.execute(
-                "INSERT OR IGNORE INTO paper_topics (paper_id, topic_id, is_primary, score) VALUES (?, ?, 0, ?)",
-                (pid, tid, sc),
-            )
-            added += cur.rowcount
+            # Papers you picked by hand are linked even if you removed the topic from them before;
+            # automatic matches skip those papers.
+            link_paper_topic(conn, pid, tid, score=sc, source="user" if body.paper_ids is not None else "agent")
         conn.commit()
         total = conn.execute("SELECT COUNT(*) FROM paper_topics WHERE topic_id = ?", (tid,)).fetchone()[0]
-        return {"ok": True, "slug": slug, "added": added, "total_papers": total}
+        return {"ok": True, "slug": slug, "added": total - before, "total_papers": total}
     finally:
         conn.close()
 
@@ -3200,10 +3331,15 @@ def update_collection(slug: str, body: CollectionUpdate) -> dict[str, Any]:
         if body.description is not None:
             sets.append("description = ?")
             vals.append(body.description.strip())
+        if body.is_hidden is not None:
+            sets.append("is_hidden = ?")
+            vals.append(1 if body.is_hidden else 0)
         if sets:
             conn.execute(f"UPDATE collections SET {', '.join(sets)} WHERE id = ?", (*vals, row[0]))
             conn.commit()
-        out = conn.execute("SELECT slug, name, description, color FROM collections WHERE id = ?", (row[0],)).fetchone()
+        out = conn.execute(
+            "SELECT slug, name, description, color, is_hidden FROM collections WHERE id = ?", (row[0],)
+        ).fetchone()
         return {"ok": True, **dict(out)}
     finally:
         conn.close()
@@ -3729,4 +3865,5 @@ if DIST_DIR.is_dir():
         candidate = DIST_DIR / full_path
         if full_path and candidate.is_file():
             return FileResponse(str(candidate))
-        return FileResponse(str(DIST_DIR / "index.html"))
+        # Checked on every load, so a rebuilt app is picked up without a hard reload (assets are hashed).
+        return FileResponse(str(DIST_DIR / "index.html"), headers={"Cache-Control": "no-cache"})

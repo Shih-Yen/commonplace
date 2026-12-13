@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react'
-import { ArrowRightLeft, GitMerge, Network, RefreshCw, Search, ShieldCheck, X } from 'lucide-react'
+import { ArrowRightLeft, Eye, EyeOff, GitMerge, Network, RefreshCw, Search, ShieldCheck, X } from 'lucide-react'
 import { api } from '../api'
 import { ConceptDetail, ConceptSummary, ConceptUpkeep, MergeSuggestion } from '../types'
 import { MarkdownView } from '../components/MarkdownView'
@@ -27,18 +27,28 @@ const MERGE_REASON: Record<string, string> = {
 const shortDate = (s: string) => (s || '').slice(0, 10)
 
 interface Props {
-  initialSlug?: string | null
-  onClearInitialSlug?: () => void
+  /** The open concept page; App keeps it so Back can return to it. */
+  selectedSlug?: string | null
+  onSelectConcept: (slug: string) => void
+  /** Bumped by App when you come back to this tab or change a paper, to show current counts. */
+  refreshTick?: number
   onOpenPaper: (slug: string) => void
   onStatsChange: () => void
 }
 
-export const ConceptsView: React.FC<Props> = ({ initialSlug, onClearInitialSlug, onOpenPaper, onStatsChange }) => {
+export const ConceptsView: React.FC<Props> = ({
+  selectedSlug = null,
+  onSelectConcept,
+  refreshTick,
+  onOpenPaper,
+  onStatsChange,
+}) => {
   const [tab, setTab] = useState<'index' | 'hygiene'>('index')
-  const [tier, setTier] = useState<'hub' | 'bridges' | 'minor' | 'archive' | 'all'>('hub')
+  const [tier, setTier] = useState<'hub' | 'bridges' | 'minor' | 'archive' | 'all' | 'hidden'>('hub')
+  const [hiding, setHiding] = useState(false)
   const [query, setQuery] = useState('')
   const [concepts, setConcepts] = useState<{ total: number; items: ConceptSummary[] }>({ total: 0, items: [] })
-  const [selectedSlug, setSelectedSlug] = useState<string | null>(null)
+  const setSelectedSlug = onSelectConcept
   const [detail, setDetail] = useState<ConceptDetail | null>(null)
   const [notes, setNotes] = useState('')
   const [showEgoGraph, setShowEgoGraph] = useState(false)
@@ -61,13 +71,10 @@ export const ConceptsView: React.FC<Props> = ({ initialSlug, onClearInitialSlug,
     setUpkeep(up)
   }
 
+  // Opening a concept (from a paper, the index or Back) shows the Concept Index tab.
   useEffect(() => {
-    if (initialSlug) {
-      setTab('index')
-      setSelectedSlug(initialSlug)
-      onClearInitialSlug?.()
-    }
-  }, [initialSlug])
+    if (selectedSlug) setTab('index')
+  }, [selectedSlug])
 
   useEffect(() => {
     const t = setTimeout(loadConcepts, query ? 220 : 0)
@@ -88,6 +95,30 @@ export const ConceptsView: React.FC<Props> = ({ initialSlug, onClearInitialSlug,
       setNotes(c.user_notes || '')
     })
   }, [selectedSlug])
+
+  // Back on this tab, or a paper changed: refresh the list and the open page (notes being typed stay).
+  const seenRefreshTick = React.useRef(refreshTick)
+  useEffect(() => {
+    if (refreshTick === seenRefreshTick.current) return
+    seenRefreshTick.current = refreshTick
+    loadConcepts()
+    loadSuggestions()
+    if (selectedSlug) api.concept(selectedSlug).then(setDetail).catch(() => {})
+  }, [refreshTick])
+
+  // Hide: the concept keeps its papers but leaves paper pages, + Add, search and connected lists,
+  // and agents stop linking it. Show brings all of it back.
+  const toggleHidden = async () => {
+    if (!detail) return
+    setHiding(true)
+    try {
+      await api.updateConcept(detail.slug, { is_hidden: !detail.is_hidden })
+      setDetail(await api.concept(detail.slug))
+      await loadConcepts()
+    } finally {
+      setHiding(false)
+    }
+  }
 
   const handleMerge = async (sourceId: number, targetId: number) => {
     await api.mergeConcepts(sourceId, targetId)
@@ -155,7 +186,7 @@ export const ConceptsView: React.FC<Props> = ({ initialSlug, onClearInitialSlug,
         </div>
         {tab === 'index' && (
           <div className="flex items-center gap-2">
-            {(['hub', 'bridges', 'minor', 'archive', 'all'] as const).map((t) => (
+            {(['hub', 'bridges', 'minor', 'archive', 'all', 'hidden'] as const).map((t) => (
               <button
                 key={t}
                 onClick={() => setTier(t)}
@@ -245,9 +276,37 @@ export const ConceptsView: React.FC<Props> = ({ initialSlug, onClearInitialSlug,
                     <span className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 font-medium uppercase">
                       {detail.tier}
                     </span>
+                    {detail.is_hidden && (
+                      <span className="px-2 py-0.5 rounded bg-stone-200 text-stone-600 font-medium uppercase">hidden</span>
+                    )}
                     <span className="text-stone-400 font-mono">{detail.slug}</span>
+                    <button
+                      onClick={toggleHidden}
+                      disabled={hiding}
+                      className="ml-auto inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-stone-200 bg-white text-stone-600 hover:bg-stone-50 disabled:opacity-50"
+                      title={
+                        detail.is_hidden
+                          ? 'Show this concept again on paper pages, in + Add and in search; agents can link it again.'
+                          : 'Hide this concept everywhere: its papers keep it, but it leaves paper pages, + Add, search and connected concepts, and agents stop adding it.'
+                      }
+                    >
+                      {detail.is_hidden ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
+                      {detail.is_hidden ? 'Show' : 'Hide'}
+                    </button>
                   </div>
-                  <h1 className="text-2xl font-serif font-semibold text-stone-900 mt-1">{detail.canonical_name}</h1>
+                  <h1
+                    className={`text-2xl font-serif font-semibold mt-1 ${
+                      detail.is_hidden ? 'text-stone-400' : 'text-stone-900'
+                    }`}
+                  >
+                    {detail.canonical_name}
+                  </h1>
+                  {detail.is_hidden && (
+                    <div className="text-xs text-stone-500 mt-1">
+                      Hidden: not shown on paper pages, in + Add or in search, and agents don't add it to papers.
+                      Find it again under the Hidden filter.
+                    </div>
+                  )}
                   {detail.aliases.length > 0 && (
                     <div className="text-xs text-stone-500 mt-1">Aliases: {detail.aliases.join(' · ')}</div>
                   )}

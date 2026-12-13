@@ -36,6 +36,16 @@ interface Props {
   onClearInitialFilters?: () => void
   // Bumped by App whenever the paper page changes a paper (collections, topics, star, archive …).
   refreshTick?: number
+  /** The search and filters, reported as they change, so App's Back can return to them. */
+  onViewChange?: (view: LibraryViewState) => void
+  /** Set by App's Back: show this search and these filters again. */
+  restoreView?: LibraryViewState | null
+  onClearRestoreView?: () => void
+}
+
+export interface LibraryViewState {
+  query: string
+  filters: Record<string, any>
 }
 
 // Case-insensitive match on a topic's or plan's name (and description, if any).
@@ -56,6 +66,9 @@ export const LibraryView: React.FC<Props> = ({
   initialFilters,
   onClearInitialFilters,
   refreshTick,
+  onViewChange,
+  restoreView,
+  onClearRestoreView,
 }) => {
   const [query, setQuery] = useState('')
   const [mode, setMode] = useState<'hybrid' | 'semantic' | 'keyword'>('hybrid')
@@ -116,6 +129,18 @@ export const LibraryView: React.FC<Props> = ({
       onClearInitialFilters?.()
     }
   }, [initialFilters])
+
+  useEffect(() => {
+    if (restoreView) {
+      setQuery(restoreView.query)
+      setFilters({ ...restoreView.filters })
+      onClearRestoreView?.()
+    }
+  }, [restoreView])
+
+  useEffect(() => {
+    onViewChange?.({ query, filters })
+  }, [query, JSON.stringify(filters)])
 
   useEffect(() => {
     if (initialExternalSeed) {

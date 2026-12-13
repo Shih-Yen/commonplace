@@ -137,9 +137,33 @@ CREATE TABLE IF NOT EXISTS paper_concepts (
     paper_id INTEGER NOT NULL REFERENCES papers(id) ON DELETE CASCADE,
     concept_id INTEGER NOT NULL REFERENCES concepts(id) ON DELETE CASCADE,
     contribution_note TEXT DEFAULT '',
+    source TEXT DEFAULT 'agent',
     PRIMARY KEY (paper_id, concept_id)
 );
 CREATE INDEX IF NOT EXISTS idx_paper_concepts_concept ON paper_concepts(concept_id);
+
+-- Concepts, topics and plans the user removed from a paper. Agents never re-link these
+-- (backend/db/paper_concepts.py, backend/db/paper_labels.py); the user adding one back clears the row.
+CREATE TABLE IF NOT EXISTS paper_concept_removals (
+    paper_id INTEGER NOT NULL REFERENCES papers(id) ON DELETE CASCADE,
+    concept_id INTEGER NOT NULL REFERENCES concepts(id) ON DELETE CASCADE,
+    removed_at TEXT DEFAULT (datetime('now')),
+    PRIMARY KEY (paper_id, concept_id)
+);
+
+CREATE TABLE IF NOT EXISTS paper_topic_removals (
+    paper_id INTEGER NOT NULL REFERENCES papers(id) ON DELETE CASCADE,
+    topic_id INTEGER NOT NULL REFERENCES topics(id) ON DELETE CASCADE,
+    removed_at TEXT DEFAULT (datetime('now')),
+    PRIMARY KEY (paper_id, topic_id)
+);
+
+CREATE TABLE IF NOT EXISTS paper_plan_removals (
+    paper_id INTEGER NOT NULL REFERENCES papers(id) ON DELETE CASCADE,
+    plan_id INTEGER NOT NULL REFERENCES research_plans(id) ON DELETE CASCADE,
+    removed_at TEXT DEFAULT (datetime('now')),
+    PRIMARY KEY (paper_id, plan_id)
+);
 
 CREATE TABLE IF NOT EXISTS collections (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -147,6 +171,7 @@ CREATE TABLE IF NOT EXISTS collections (
     name TEXT NOT NULL,
     description TEXT DEFAULT '',
     color TEXT DEFAULT '#10b981',
+    is_hidden INTEGER DEFAULT 0,
     created_at TEXT DEFAULT (datetime('now'))
 );
 
@@ -574,6 +599,9 @@ def init_db(db_path: Path | str | None = None) -> sqlite3.Connection:
         ("overview_updated_at", "TEXT DEFAULT ''"),
         ("overview_paper_count", "INTEGER DEFAULT 0"),
         ("overview_prev", "TEXT DEFAULT ''"),
+        # Hidden by the user (backend/db/paper_concepts.py): links kept, but left out of paper pages,
+        # the add box, search and related-concept lists, and agents stop linking it.
+        ("is_hidden", "INTEGER DEFAULT 0"),
     ]:
         if col not in ccols:
             conn.execute(f"ALTER TABLE concepts ADD COLUMN {col} {ddl}")
@@ -587,6 +615,16 @@ def init_db(db_path: Path | str | None = None) -> sqlite3.Connection:
         conn.execute(
             "INSERT OR REPLACE INTO app_meta (key, value) VALUES ('concept_overview_baseline', datetime('now'))"
         )
+
+    # Who linked a paper to a concept: 'agent' (saves and deep reads) or 'user' (the paper page).
+    lcols = {r[1] for r in conn.execute("PRAGMA table_info(paper_concepts)").fetchall()}
+    if "source" not in lcols:
+        conn.execute("ALTER TABLE paper_concepts ADD COLUMN source TEXT DEFAULT 'agent'")
+
+    # Collections hidden from the paper page's Collections row (still listed in Search & Library).
+    colcols = {r[1] for r in conn.execute("PRAGMA table_info(collections)").fetchall()}
+    if "is_hidden" not in colcols:
+        conn.execute("ALTER TABLE collections ADD COLUMN is_hidden INTEGER DEFAULT 0")
 
     scols = {r[1] for r in conn.execute("PRAGMA table_info(surveys)").fetchall()}
     for col, ddl in [

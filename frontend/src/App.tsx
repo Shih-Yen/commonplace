@@ -1,9 +1,21 @@
-import React, { useEffect, useState } from 'react'
-import { Activity, BookMarked, BookOpenText, Compass, Layers, Moon, Newspaper, Search, Settings, Sun } from 'lucide-react'
+import React, { useEffect, useRef, useState } from 'react'
+import {
+  Activity,
+  ArrowLeft,
+  BookMarked,
+  BookOpenText,
+  Compass,
+  Layers,
+  Moon,
+  Newspaper,
+  Search,
+  Settings,
+  Sun,
+} from 'lucide-react'
 import { api } from './api'
 import { Stats } from './types'
 import { DigestView } from './views/DigestView'
-import { LibraryView } from './views/LibraryView'
+import { LibraryView, LibraryViewState } from './views/LibraryView'
 import { ConceptsView } from './views/ConceptsView'
 import { TopicsView } from './views/TopicsView'
 import { SurveysView } from './views/SurveysView'
@@ -14,8 +26,52 @@ import { PaperModal } from './components/PaperModal'
 type NavTab = 'digests' | 'library' | 'concepts' | 'topics' | 'surveys' | 'queue' | 'settings'
 type ThemeMode = 'light' | 'sepia' | 'dark'
 
+/** Where you are: the tab, the paper open on top of it, and the concept page last opened. */
+interface Nav {
+  tab: NavTab
+  paper: string | null
+  concept: string | null
+}
+
+/** One step of Back: where you were, and the Library search you had then. */
+interface NavEntry {
+  nav: Nav
+  library?: LibraryViewState
+}
+
+const TAB_LABELS: Record<NavTab, string> = {
+  digests: 'Digests',
+  library: 'Search & Library',
+  concepts: 'Concepts',
+  topics: 'Topics & Plans',
+  surveys: 'Surveys',
+  queue: 'Queue & Health',
+  settings: 'Settings',
+}
+
+const sameNav = (a: Nav, b: Nav) => a.tab === b.tab && a.paper === b.paper && a.concept === b.concept
+const sameView = (a?: LibraryViewState, b?: LibraryViewState) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
+
+// A paper link (?paper=<slug>) opens that paper on top of Digests.
+const startNav = (): Nav => {
+  let paper: string | null = null
+  try {
+    paper = new URLSearchParams(window.location.search).get('paper')?.trim() || null
+  } catch {}
+  return { tab: 'digests', paper, concept: null }
+}
+
+/** A tab stays open in the background once visited, so coming back (or Back) keeps your place. */
+const Pane: React.FC<{ active: boolean; children: React.ReactNode }> = ({ active, children }) => (
+  <div className={`absolute inset-0 ${active ? '' : 'invisible pointer-events-none'}`} aria-hidden={!active || undefined}>
+    {children}
+  </div>
+)
+
 export default function App() {
-  const [tab, setTab] = useState<NavTab>('digests')
+  const [nav, setNav] = useState<Nav>(startNav)
+  const tab = nav.tab
+  const openPaperSlug = nav.paper
   const [theme, setTheme] = useState<ThemeMode>(() => {
     try {
       const saved = localStorage.getItem('rf-theme')
@@ -24,12 +80,87 @@ export default function App() {
     return 'light'
   })
   const [stats, setStats] = useState<Stats | null>(null)
-  const [openPaperSlug, setOpenPaperSlug] = useState<string | null>(null)
-  const [targetConceptSlug, setTargetConceptSlug] = useState<string | null>(null)
   const [targetProposalId, setTargetProposalId] = useState<number | null>(null)
   const [externalSeed, setExternalSeed] = useState<{ query: string; topicSlug?: string } | null>(null)
   const [libraryFilterSeed, setLibraryFilterSeed] = useState<Record<string, any> | null>(null)
-  const [paperMutationTick, setPaperMutationTick] = useState(0)
+
+  // Back: our own list of steps, mirrored in the browser history (so the browser's Back, a mouse's
+  // back button and the trackpad swipe work too). Each history entry carries its index in `entries`.
+  const entries = useRef<NavEntry[]>([{ nav }])
+  const idx = useRef(0)
+  const libraryView = useRef<LibraryViewState | undefined>(undefined)
+  const [canGoBack, setCanGoBack] = useState(false)
+  const [libraryRestore, setLibraryRestore] = useState<LibraryViewState | null>(null)
+  const [visited, setVisited] = useState<Set<NavTab>>(() => new Set([nav.tab]))
+  // Per tab: bumped when you come back to it, or when a paper changes while it is showing, so it shows
+  // current data without losing your place. Tabs in the background wait until you come back.
+  const [ticks, setTicks] = useState<Partial<Record<NavTab, number>>>({})
+  const bump = (t: NavTab) => setTicks((r) => ({ ...r, [t]: (r[t] || 0) + 1 }))
+  const lastTab = useRef(nav.tab)
+
+  const go = (patch: Partial<Nav>) => {
+    const cur = entries.current[idx.current]?.nav ?? nav
+    const next = { ...cur, ...patch }
+    if (sameNav(next, cur)) return
+    const i = idx.current + 1
+    entries.current = entries.current.slice(0, i)
+    entries.current[i] = { nav: next, library: libraryView.current }
+    idx.current = i
+    window.history.pushState({ rf: i, nav: next }, '')
+    setNav(next)
+    setCanGoBack(true)
+  }
+
+  const goBack = () => window.history.back()
+
+  const openPaper = (slug: string) => go({ paper: slug })
+
+  // Closing a paper you opened from here is a step back; otherwise it is a new step.
+  const closePaper = () => {
+    const cur = entries.current[idx.current]?.nav
+    const prev = entries.current[idx.current - 1]
+    if (cur && prev && sameNav(prev.nav, { ...cur, paper: null })) goBack()
+    else go({ paper: null })
+  }
+
+  const onLibraryViewChange = (view: LibraryViewState) => {
+    libraryView.current = view
+    const entry = entries.current[idx.current]
+    if (entry) entry.library = view
+  }
+
+  useEffect(() => {
+    window.history.replaceState({ rf: 0, nav: entries.current[0].nav }, '', window.location.pathname)
+    const onPop = (e: PopStateEvent) => {
+      const st = e.state as { rf?: number; nav?: Nav } | null
+      if (!st || typeof st.rf !== 'number' || !st.nav) return
+      idx.current = st.rf
+      const entry = entries.current[st.rf] || (entries.current[st.rf] = { nav: st.nav })
+      setNav(entry.nav)
+      setCanGoBack(st.rf > 0)
+      if (entry.library && !sameView(entry.library, libraryView.current)) setLibraryRestore(entry.library)
+    }
+    window.addEventListener('popstate', onPop)
+    return () => window.removeEventListener('popstate', onPop)
+  }, [])
+
+  useEffect(() => {
+    if (lastTab.current === nav.tab) return
+    lastTab.current = nav.tab
+    if (visited.has(nav.tab)) bump(nav.tab)
+    else setVisited((v) => new Set(v).add(nav.tab))
+  }, [nav.tab])
+
+  const backTitle = (() => {
+    const prev = entries.current[idx.current - 1]?.nav
+    if (!prev) return 'Back'
+    if (prev.paper) return 'Back to the previous paper'
+    if (prev.tab === 'concepts' && prev.concept) return 'Back to the concept page'
+    return `Back to ${TAB_LABELS[prev.tab]}`
+  })()
+
+  const tick = (t: NavTab) => ticks[t] || 0
+  const isOpen = (t: NavTab) => t === tab || visited.has(t)
 
   useEffect(() => {
     const root = document.documentElement
@@ -61,38 +192,24 @@ export default function App() {
 
   useEffect(() => {
     refreshStats()
-    try {
-      const slug = new URLSearchParams(window.location.search).get('paper')
-      if (slug && slug.trim()) {
-        setOpenPaperSlug(slug.trim())
-        window.history.replaceState({}, '', window.location.pathname)
-      }
-    } catch {}
   }, [])
 
-  const handleOpenConcept = (slug: string) => {
-    setOpenPaperSlug(null)
-    setTargetConceptSlug(slug)
-    setTab('concepts')
-  }
+  const handleOpenConcept = (slug: string) => go({ tab: 'concepts', concept: slug, paper: null })
 
   const handleOpenProposal = (proposalId: number) => {
-    setOpenPaperSlug(null)
     setTargetProposalId(proposalId)
-    setTab('topics')
+    go({ tab: 'topics', paper: null })
   }
 
-  // Topics & Plans → Search & Library, filtered to one topic or plan.
+  // Topics & Plans, Queue & Health or a topic chip → Search & Library, filtered to one topic or plan.
   const handleOpenLibraryFiltered = (filters: Record<string, any>) => {
-    setOpenPaperSlug(null)
     setLibraryFilterSeed(filters)
-    setTab('library')
+    go({ tab: 'library', paper: null })
   }
 
   const handleSearchTopicExternal = (topicSlug: string, query: string) => {
-    setOpenPaperSlug(null)
     setExternalSeed({ query, topicSlug })
-    setTab('library')
+    go({ tab: 'library', paper: null })
   }
 
   const navItems: { id: NavTab; label: string; icon: React.ReactNode; badge?: number }[] = [
@@ -125,6 +242,16 @@ export default function App() {
       <header className="h-14 shrink-0 bg-white border-b border-stone-200 px-5 flex items-center justify-between gap-4">
         <div className="flex items-center gap-6">
           <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={goBack}
+              disabled={!canGoBack}
+              title={canGoBack ? backTitle : 'Nothing to go back to yet'}
+              aria-label={canGoBack ? backTitle : 'Back'}
+              className="p-1.5 -ml-1.5 rounded-lg text-stone-500 hover:bg-stone-100 hover:text-stone-900 disabled:opacity-30 disabled:hover:bg-transparent"
+            >
+              <ArrowLeft className="w-4 h-4" />
+            </button>
             <img
               src="/icon.svg"
               alt="Commonplace"
@@ -142,7 +269,7 @@ export default function App() {
             {navItems.map((n) => (
               <button
                 key={n.id}
-                onClick={() => setTab(n.id)}
+                onClick={() => go({ tab: n.id, paper: null })}
                 className={`px-3 py-2 rounded-lg text-xs font-medium flex items-center gap-1.5 transition ${
                   tab === n.id
                     ? 'bg-indigo-50 text-indigo-700'
@@ -175,7 +302,7 @@ export default function App() {
           {/* Settings & Tracked Sources */}
           <button
             type="button"
-            onClick={() => setTab('settings')}
+            onClick={() => go({ tab: 'settings', paper: null })}
             title="Settings & Tracked Journals"
             className={`p-2 rounded-lg border transition ${
               tab === 'settings'
@@ -217,69 +344,94 @@ export default function App() {
         </div>
       </header>
 
-      {/* Main Content Area */}
-      <div className="flex-1 overflow-hidden">
-        {tab === 'digests' && (
-          <DigestView
-            onOpenPaper={setOpenPaperSlug}
-            onOpenConcept={handleOpenConcept}
-            onOpenProposal={handleOpenProposal}
-            onStatsChange={refreshStats}
-            refreshTick={paperMutationTick}
-          />
+      {/* Main Content Area: every visited tab stays open; only the current one shows */}
+      <div className="flex-1 overflow-hidden relative">
+        {isOpen('digests') && (
+          <Pane active={tab === 'digests'}>
+            <DigestView
+              onOpenPaper={openPaper}
+              onOpenConcept={handleOpenConcept}
+              onOpenProposal={handleOpenProposal}
+              onStatsChange={refreshStats}
+              refreshTick={tick('digests')}
+            />
+          </Pane>
         )}
-        {tab === 'library' && (
-          <LibraryView
-            onOpenPaper={setOpenPaperSlug}
-            onOpenConcept={handleOpenConcept}
-            onStatsChange={refreshStats}
-            initialExternalSeed={externalSeed}
-            onClearInitialExternalSeed={() => setExternalSeed(null)}
-            initialFilters={libraryFilterSeed}
-            onClearInitialFilters={() => setLibraryFilterSeed(null)}
-            refreshTick={paperMutationTick}
-          />
+        {isOpen('library') && (
+          <Pane active={tab === 'library'}>
+            <LibraryView
+              onOpenPaper={openPaper}
+              onOpenConcept={handleOpenConcept}
+              onStatsChange={refreshStats}
+              initialExternalSeed={externalSeed}
+              onClearInitialExternalSeed={() => setExternalSeed(null)}
+              initialFilters={libraryFilterSeed}
+              onClearInitialFilters={() => setLibraryFilterSeed(null)}
+              refreshTick={tick('library')}
+              onViewChange={onLibraryViewChange}
+              restoreView={libraryRestore}
+              onClearRestoreView={() => setLibraryRestore(null)}
+            />
+          </Pane>
         )}
-        {tab === 'concepts' && (
-          <ConceptsView
-            initialSlug={targetConceptSlug}
-            onClearInitialSlug={() => setTargetConceptSlug(null)}
-            onOpenPaper={setOpenPaperSlug}
-            onStatsChange={refreshStats}
-          />
+        {isOpen('concepts') && (
+          <Pane active={tab === 'concepts'}>
+            <ConceptsView
+              selectedSlug={nav.concept}
+              onSelectConcept={handleOpenConcept}
+              refreshTick={tick('concepts')}
+              onOpenPaper={openPaper}
+              onStatsChange={refreshStats}
+            />
+          </Pane>
         )}
-        {tab === 'topics' && (
-          <TopicsView
-            initialProposalId={targetProposalId}
-            onClearInitialProposal={() => setTargetProposalId(null)}
-            onOpenPaper={setOpenPaperSlug}
-            onSearchTopicExternal={handleSearchTopicExternal}
-            onOpenLibraryFiltered={handleOpenLibraryFiltered}
-            onStatsChange={refreshStats}
-          />
+        {isOpen('topics') && (
+          <Pane active={tab === 'topics'}>
+            <TopicsView
+              initialProposalId={targetProposalId}
+              onClearInitialProposal={() => setTargetProposalId(null)}
+              onOpenPaper={openPaper}
+              onSearchTopicExternal={handleSearchTopicExternal}
+              onOpenLibraryFiltered={handleOpenLibraryFiltered}
+              onStatsChange={refreshStats}
+              refreshTick={tick('topics')}
+            />
+          </Pane>
         )}
-        {tab === 'surveys' && (
-          <SurveysView onOpenPaper={setOpenPaperSlug} onOpenConcept={handleOpenConcept} />
+        {isOpen('surveys') && (
+          <Pane active={tab === 'surveys'}>
+            <SurveysView onOpenPaper={openPaper} onOpenConcept={handleOpenConcept} refreshTick={tick('surveys')} />
+          </Pane>
         )}
-        {tab === 'queue' && (
-          <QueueHealthView
-            onOpenPaper={setOpenPaperSlug}
-            onOpenLibraryFiltered={handleOpenLibraryFiltered}
-            onStatsChange={refreshStats}
-          />
+        {isOpen('queue') && (
+          <Pane active={tab === 'queue'}>
+            <QueueHealthView
+              onOpenPaper={openPaper}
+              onOpenLibraryFiltered={handleOpenLibraryFiltered}
+              onStatsChange={refreshStats}
+              refreshTick={tick('queue')}
+            />
+          </Pane>
         )}
-        {tab === 'settings' && <SettingsView />}
+        {isOpen('settings') && (
+          <Pane active={tab === 'settings'}>
+            <SettingsView />
+          </Pane>
+        )}
       </div>
 
       {/* Global Paper Detail Slide-over */}
       <PaperModal
         slug={openPaperSlug}
-        onClose={() => setOpenPaperSlug(null)}
-        onOpenPaper={setOpenPaperSlug}
+        onClose={closePaper}
+        onOpenPaper={openPaper}
         onOpenConcept={handleOpenConcept}
+        onOpenLibrary={handleOpenLibraryFiltered}
+        onBack={canGoBack ? goBack : undefined}
+        backTitle={backTitle}
         onUpdated={() => {
           refreshStats()
-          setPaperMutationTick((t) => t + 1)
+          bump(tab)
         }}
       />
     </div>
