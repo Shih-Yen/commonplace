@@ -33,6 +33,7 @@ Each digest is structured for a 6–10 minute high-signal scan rather than an en
 - **The Big Picture:** Cross-cutting synthesis of the issue's dominant themes (never anchored on `low`-confidence preprints).
 - **Two-Track Top Picks:** Separates **Peer-Reviewed** breakthroughs (Tier-1/Tier-2 `high`-confidence venues only) from verified **Preprints**.
 - **3-Tier Coverage (`Lead` · `Notable` · `Radar`):** Sticky section jump bar at the top lets you jump directly to any tier or to *Broader Landscape* news.
+- **Filters:** **All**, **⭐ Lead** (Lead-tier and starred papers) and **Unread** at the top, and one chip per topic (**All Topics** clears it). While a filter is on, the issue lists only the matching papers; *The Big Picture*, Top Picks, *Broader Landscape* and Emerging Signals come back with **All** and **All Topics**.
 - **Density Toggle (`Editorial` / `Skim`):** Switch between full takeaways + lemmas + plan connections (`Editorial`) and ultra-compact one-liners (`Skim`).
 - **Read / Unread Sync:** Unread papers display an indigo indicator and left stripe; marking read (`✓ Read`) syncs live between cards and the Paper Detail modal. **Commonplace never sets `is_read = true` automatically** — read state belongs strictly to you.
 - **PI & Lab Bylines:** Displays corresponding/senior author and affiliation concisely on cards, subtly highlighting researchers tracked in your **Key Labs**.
@@ -50,7 +51,7 @@ Each digest is structured for a 6–10 minute high-signal scan rather than an en
 - Once you have more than 8 topics and plans, a **Filter topics & plans…** box above the sidebar list narrows it by name.
 - **Archived** papers are hidden from results, search, Ask and exports until you tick the **Archived** filter.
 - **Advanced search:** click **Advanced** for EndNote-style rows. Pick a field (Any field, Title, Author, Affiliation, Venue, Year, Abstract, Deep read, Notes & highlights, Dataset, DOI / arXiv / PMID), type a value, and combine rows with **AND**, **OR** or **NOT** (read left to right; start the first row with **Not** to exclude). Words in a row must all appear; put a phrase in "double quotes". Years take `2021`, `2019-2023`, `>=2020` or `<2015`. The query shows as an *advanced:* chip (click it to edit) and works together with the keyword box and the other filters; Ask, exports and the synthesis packet use it too.
-- **Collections** work like tags: a paper can be in any number of them. Click **Manage** beside the sidebar's *Collections* heading to add a collection, rename one (click its name), change its color (click the dot) or delete it (its papers stay in your library). *Cite in Grant*, *Baselines & Benchmarks* and *Must Read* are only starting points; rename or delete them like any other.
+- **Collections** work like tags: a paper can be in any number of them. Click **Manage** beside the sidebar's *Collections* heading to add a collection, rename one (click its name), change its color (click the dot), hide it from paper pages (the eye button; it stays in Search & Library) or delete it (its papers stay in your library). *Cite in Grant*, *Baselines & Benchmarks* and *Must Read* are only starting points; rename or delete them like any other.
 
 ### Ask My Library (`$0` Local Handoff or Optional LLM)
 - Enter a research question and click **Ask My Library**.
@@ -105,11 +106,11 @@ Click **Read PDF** to open Mozilla's full PDF.js viewer inside Commonplace (high
 - **Highlights:** Every highlight and note saved in the PDF, with jump-to-page and **Append to Notes** (copies them into **Personal Notes**). **Sync Notes** re-reads notes added in another app.
 - **Outline:** The PDF's table of contents, with the current section highlighted as you scroll.
 - **Figures:** Caption-anchored figures and tables (**Rescan** re-detects them).
-  - Click a card to open a floating, zoomable figure window with previous/next and **Ask about this figure**.
+  - Click a card to open a floating, zoomable figure window with previous/next and **Ask about this figure**. Clicking *Figure 2*, *Fig. 3a*, *Table 1* or *Supplementary Fig. S2* in the text opens the same window, whether it is a link or plain text, as long as the figure is in the list; a link that matches none opens this tab with a note.
   - **Pin** keeps one figure in a strip while you read the text about it; the crosshair jumps to it in the PDF.
   - **★** marks a figure as a Key Figure on the paper page (up to 4). The line above the list says where the current Key Figures came from, with **Reset to automatic** after you choose your own.
 - **References:** The paper's bibliography. Entries already in your library are badged *In Library*; others can be resolved and imported in one click (starred and queued for a deep read). Clicking an in-text citation shows its reference card.
-- **Ask this paper:** Ask about methods, proofs or assumptions. Answers are grounded in the paper's notes and page-tagged full text and cite pages as `[p. N]`; you can limit the page range or attach a selected passage or figure. A provider menu picks the configured LLM. Without an LLM key (or by choice), **$0 Copy** puts the grounded context and your question on the clipboard for Antigravity or Claude.
+- **Ask this paper:** Ask about methods, proofs or assumptions. Answers are grounded in the paper's notes and page-tagged full text and cite pages as `[p. N]`; you can limit the page range or attach a selected passage or figure. The **Model** menu starts on **Auto** (your configured LLM, or the $0 handoff when there is none) and remembers your choice in this browser; if that provider's key is removed, it goes back to **Auto**. Without an LLM key (or by choice), **$0 Copy** puts the grounded context and your question on the clipboard for Antigravity or Claude.
 - **Selecting text** shows a small popover to append the passage to Personal Notes or ask about it.
 - The header also has **Reveal in Finder**, **Save As** (downloads the last saved version, so save first to include new highlights), **Native App** and a PDF switcher for papers with several attachments.
 
@@ -155,6 +156,7 @@ Commonplace automatically links papers to canonical concepts using an **embeddin
   - **Synthesize Now**: writes it right away with a heavier API model and web search (by default the newest `gpt-6.x-sol` on OpenAI, else the newest `gemini-x-neon` on Gemini; needs a key in `.env`). It asks first, because these models cost more; dead links are unlinked before saving.
   - **Copy prompt ($0)**: paste it into Antigravity or Claude Code to write it now with the same instructions.
   Papers cited as `[[slug]]` that are not in your library are unlinked. Promoting an Emerging Signal keeps its primer.
+  Primers are meant for coherent research subfields. The daily agent run skips broad watchlists of news, policy or funding (a *Broader AI* or *Science Policy & Funding* topic, say) unless you queue that topic's primer yourself.
 
   ![A topic primer](assets/screenshots/10-topic-primer.png)
 - **Emerging Signals & Primers:** Surfaces **Convergence** clusters (multi-group momentum inside your scope) and **Horizon** signals (breakout trends outside your scope) with readable blog-style Primer pages you can **Promote to Active Topic**, **Watch**, or **Dismiss**.
@@ -194,3 +196,29 @@ Surveys turn your curated corpus into long-form synthesis memos, gap analyses, o
 - **Tracked Journals:** Polled without keyword filters via OpenAlex (`--sources journals`) and ranked semantically against your topics — catching flagship papers whose wording doesn't match seed keywords.
 - **Domain-Agnostic OpenAlex Search:** Search OpenAlex's global journal index across **any discipline** (medicine, biology, mathematics, sociology, physics, economics, CS) and add verified OpenAlex IDs in one click.
 - **Audit Controls:** Filter by category or `No ID` status, pause/resume individual journals, inline-edit OpenAlex IDs/notes, or remove journals. Every change syncs automatically to your local gitignored `config/sources.yaml`.
+
+---
+
+## 8. CLI Quick Reference
+
+Run these from the repository folder; most print JSON.
+
+| Command | What it does |
+| :--- | :--- |
+| `./rf stats` | Counts of papers, deep reads, concepts and digests |
+| `./rf search "query"` | Searches your library (`--mode hybrid\|semantic\|keyword`, `--topic`, `--limit`) |
+| `./rf lookup <DOI, arXiv ID or title>` | Finds a paper in OpenAlex and says whether it is already in your library |
+| `./rf backup` | Same as **Run Backup** in Queue & Health: an online SQLite backup, your `config/*.yaml`, and the cloud mirror if set |
+| `./rf queue --limit 10` | The pending deep-read queue, in the order the sweep takes it |
+| `./rf queue-imports` | Queues deep reads for imported papers that never got one (`--dry-run` only lists them) |
+| `./rf check-retractions` | Checks starred, plan-linked and collected papers for retractions (`--all` for every paper with a DOI, `--limit N`) |
+| `./rf repair-metadata` | Suggests title, author, DOI, venue and date fixes (`--limit 25`, `--slug X`); nothing changes until you apply one in Queue & Health |
+| `./rf refigure --slug X` | Detects a paper's figures again and re-picks its automatic Key Figures (`--all`, `--dry-run`); figures you starred in the reader are kept |
+| `./rf hygiene` | Refreshes concept tiers and merge suggestions (`--if-older-than 7` skips a recent run) |
+| `./rf prune-concepts` | Lists concepts with no papers; `--apply --slug X` deletes one |
+| `./rf save-concept-overview --slug X --revert` | Restores a concept's previous description |
+| `./rf queue-primers --slug X` | Queues (or refreshes) a topic's primer for the daily agent run (`--all-missing` for every topic without one) |
+| `./rf discover-labs --topic X` | Same as **Auto-Discover Labs** for a topic (`--query` narrows it) |
+| `./rf surveys` | Lists your Living Surveys (`--q "words"` searches them, `--slug X` shows one) |
+
+The commands the scheduled agents use (`sweep`, `upsert-papers`, `save-digest`, `save-deep-read`, `resolve-concepts` and others) are listed in the README's [CLI Reference](../README.md#cli-reference-rf), and their JSON formats in [`SCHEMAS.md`](SCHEMAS.md).
