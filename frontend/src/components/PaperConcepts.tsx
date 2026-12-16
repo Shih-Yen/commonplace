@@ -29,8 +29,8 @@ const toItem = (o: PaperConceptOption): PickerItem => ({
 
 /**
  * The paper's concepts: chips that open the concept, × to remove one from this paper (agents will
- * not add it back), and + to add one: suggestions from similar papers, a search of the concept
- * bank as you type, and "Create concept" last (docs/plans/paper-concepts.md).
+ * not add it back), and + to add one: suggestions from similar papers, then as you type "Create
+ * concept" first (Enter picks it) and the matching concepts below it (docs/plans/paper-concepts.md).
  */
 export const PaperConcepts: React.FC<Props> = ({ paperSlug, concepts, onOpenConcept, onChange }) => {
   const [error, setError] = React.useState<string | null>(null)
@@ -97,6 +97,7 @@ export const PaperConcepts: React.FC<Props> = ({ paperSlug, concepts, onOpenConc
         reloadKey={`${paperSlug}:${concepts.map((c) => c.slug).join(',')}`}
         createLabel={(name) => `Create concept “${name}”`}
         createHint="A new concept with this name only; the daily deep-read run writes its description."
+        createFirst
         onPick={async (pick) => {
           const res = await api.addPaperConcept(
             paperSlug,

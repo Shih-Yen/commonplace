@@ -463,34 +463,64 @@ def run_safe_backup(sync_pdfs_to_icloud: bool = True, keep_snapshots: int = 14) 
     return result
 
 
-def _resolve_ask_order(provider: str = "auto") -> tuple[list[str], dict[str, dict[str, str]]]:
+# The reader's Ask: the models its Model menu offers for each provider. RF_<PROVIDER>_MODEL picks
+# the provider's default (what Auto and the provider's first entry use); RF_<PROVIDER>_MORE_MODELS
+# adds others, comma-separated (say gpt-6.3-astra or claude-opus-5-5). The built-in lists hold the
+# light and mid-tier models; the flagships cost several times more per question.
+DEFAULT_ASK_MODELS = {
+    "openai": "gpt-6.1-terra",
+    "anthropic": "claude-sonnet-5-5",
+    "gemini": "gemini-4-hydrogen",
+    "ollama": "llama3.1",
+}
+ASK_MENU_MODELS = {  # cheapest first
+    "openai": ["gpt-6-luna", "gpt-6.1-terra", "gpt-6.2-sol"],
+    "anthropic": ["claude-sonnet-5-5"],
+    "gemini": ["gemini-4-hydrogen", "gemini-4-neon"],
+    "ollama": [],
+}
+ASK_PROVIDERS = ("anthropic", "openai", "gemini", "ollama")
+ASK_TIMEOUT_S = 180.0
+# Reasoning and thinking tokens count against the output cap, so leave room; the prompt keeps the
+# answer itself short, and only the tokens used are billed.
+ASK_MAX_OUTPUT_TOKENS = 16000
+# Anthropic models that take the server-side fallback, which retries a refused request elsewhere.
+_ANTHROPIC_FALLBACK_MODELS = {"claude-fable-5-2", "claude-fable-5-1", "claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5"}
+GEMINI_BUSY_FALLBACK = "gemini-3.8-flash"
+
+
+def _split_choice(choice: str) -> tuple[str, str | None]:
+    """'openai' → ('openai', None: its default model); 'openai:gpt-6.2-sol' → ('openai', 'gpt-6.2-sol')."""
+    c = (choice or "auto").strip()
+    name, _, model = c.partition(":")
+    return name.strip().lower(), (model.strip() or None)
+
+
+def _resolve_ask_order(provider: str = "auto") -> tuple[list[str], dict[str, dict[str, Any]]]:
+    """Which configured providers to try, in order, and each one's key, default model and menu models.
+
+    `provider` is `auto`, a provider name, or `provider:model` for a model on its menu; a model that
+    is not on the menu runs nothing."""
     from dotenv import load_dotenv
     from backend.config import ROOT_DIR
 
     load_dotenv(ROOT_DIR / ".env", override=True)
-    cfg = {
-        "anthropic": {
-            "key": os.environ.get("ANTHROPIC_API_KEY", "").strip(),
-            "model": os.environ.get("RF_ANTHROPIC_MODEL", "claude-sonnet-5-5").strip() or "claude-sonnet-5-5",
-        },
-        "openai": {
-            "key": os.environ.get("OPENAI_API_KEY", "").strip(),
-            "model": os.environ.get("RF_OPENAI_MODEL", "gpt-6-luna").strip() or "gpt-6-luna",
-        },
-        "gemini": {
-            "key": os.environ.get("GEMINI_API_KEY", "").strip(),
-            "model": os.environ.get("RF_GEMINI_MODEL", "gemini-4-hydrogen").strip() or "gemini-4-hydrogen",
-        },
-        "ollama": {
-            "key": os.environ.get("OLLAMA_URL", "").strip(),
-            "model": os.environ.get("RF_OLLAMA_MODEL", "llama3.1").strip() or "llama3.1",
-        },
-    }
-    available = [name for name in ("anthropic", "openai", "gemini", "ollama") if cfg[name]["key"]]
-    req_prov = (provider or "auto").strip().lower()
+    key_env = {"anthropic": "ANTHROPIC_API_KEY", "openai": "OPENAI_API_KEY", "gemini": "GEMINI_API_KEY", "ollama": "OLLAMA_URL"}
+    cfg: dict[str, dict[str, Any]] = {}
+    for name in ASK_PROVIDERS:
+        up = name.upper()
+        default = os.environ.get(f"RF_{up}_MODEL", "").strip() or DEFAULT_ASK_MODELS[name]
+        more = [m.strip() for m in os.environ.get(f"RF_{up}_MORE_MODELS", "").split(",") if m.strip()]
+        models = list(dict.fromkeys(ASK_MENU_MODELS[name] + more))
+        if default not in models:
+            models.insert(0, default)
+        cfg[name] = {"key": os.environ.get(key_env[name], "").strip(), "model": default, "models": models}
+    available = [name for name in ASK_PROVIDERS if cfg[name]["key"]]
+    req_prov, req_model = _split_choice(provider)
     env_pref = os.environ.get("RF_ASK_PROVIDER", "").strip().lower()
     if req_prov != "auto":
-        order = [req_prov] if req_prov in available else []
+        ok = req_prov in available and (req_model is None or req_model in cfg[req_prov]["models"])
+        order = [req_prov] if ok else []
     else:
         order = list(available)
         if env_pref in order:
@@ -500,8 +530,12 @@ def _resolve_ask_order(provider: str = "auto") -> tuple[list[str], dict[str, dic
 
 
 def get_ask_provider_status(provider: str = "auto") -> dict[str, Any]:
-    """Report which optional LLM provider would run and all provider options (without exposing secrets)."""
+    """Report which optional LLM would run and every model on the menu (without exposing secrets).
+
+    Each model is listed under its provider: the default as `openai`, the others as
+    `openai:<model>`. A provider without a key is listed with its models, marked not configured."""
     order, cfg = _resolve_ask_order(provider)
+    _, req_model = _split_choice(provider)
     auto_order, _ = _resolve_ask_order("auto")
     all_names: list[str] = list(auto_order)
     for name in ("openai", "anthropic", "gemini", "ollama"):
@@ -509,16 +543,81 @@ def get_ask_provider_status(provider: str = "auto") -> dict[str, Any]:
             all_names.append(name)
     providers = [
         {
-            "id": name,
-            "model": cfg[name]["model"],
+            "id": name if model == cfg[name]["model"] else f"{name}:{model}",
+            "provider": name,
+            "model": model,
             "configured": bool(cfg[name]["key"]),
+            "default": model == cfg[name]["model"],
         }
         for name in all_names
+        for model in cfg[name]["models"]
     ]
     if not order:
         return {"has_provider": False, "provider": None, "model": None, "providers": providers}
     top = order[0]
-    return {"has_provider": True, "provider": top, "model": cfg[top]["model"], "providers": providers}
+    return {"has_provider": True, "provider": top, "model": req_model or cfg[top]["model"], "providers": providers}
+
+# Web search in the reader's Ask (off unless asked for): each provider's own server-side search
+# tool, which the model calls when the paper does not cover something. Every search is billed on
+# top of tokens, so Anthropic's is capped per question. Ollama stays paper-only.
+WEB_ASK_TIMEOUT_S = 300.0
+WEB_MAX_SEARCHES = 5
+WEB_MAX_SOURCES = 12
+MAX_PAUSE_RESUMES = 4
+# Claude models that take the web search tool with dynamic filtering; older ones get the basic one.
+_ANTHROPIC_DYNAMIC_WEB = re.compile(r"^claude-(fable|mythos|opus-5|sonnet-5|haiku-5|opus-4-[678]|sonnet-4-6)")
+
+
+def _anthropic_web_tool(model: str) -> dict[str, Any]:
+    kind = "web_search_20260318" if _ANTHROPIC_DYNAMIC_WEB.match(model) else "web_search_20250305"
+    return {"type": kind, "name": "web_search", "max_uses": WEB_MAX_SEARCHES}
+
+
+def _add_source(sources: list[dict[str, str]], url: Any, title: Any) -> None:
+    url = str(url or "").strip()
+    if not url.startswith(("http://", "https://")) or len(sources) >= WEB_MAX_SOURCES:
+        return
+    if any(s["url"] == url for s in sources):
+        return
+    sources.append({"url": url, "title": str(title or "").strip()[:200]})
+
+
+def _anthropic_sources(blocks: list[dict[str, Any]]) -> list[dict[str, str]]:
+    """The pages Claude cited; if it cited none, the pages its searches returned."""
+    cited: list[dict[str, str]] = []
+    for b in blocks:
+        if b.get("type") == "text":
+            for c in b.get("citations") or []:
+                if c.get("type") == "web_search_result_location":
+                    _add_source(cited, c.get("url"), c.get("title"))
+    if cited:
+        return cited
+    found: list[dict[str, str]] = []
+    for b in blocks:
+        if b.get("type") == "web_search_tool_result" and isinstance(b.get("content"), list):
+            for r in b["content"]:
+                _add_source(found, r.get("url"), r.get("title"))
+    return found
+
+
+def _openai_sources(data: dict[str, Any]) -> list[dict[str, str]]:
+    sources: list[dict[str, str]] = []
+    for item in data.get("output") or []:
+        if item.get("type") != "message":
+            continue
+        for c in item.get("content") or []:
+            for a in c.get("annotations") or []:
+                if a.get("type") == "url_citation":
+                    _add_source(sources, a.get("url"), a.get("title"))
+    return sources
+
+
+def _gemini_sources(cand: dict[str, Any]) -> list[dict[str, str]]:
+    sources: list[dict[str, str]] = []
+    for chunk in (cand.get("groundingMetadata") or {}).get("groundingChunks") or []:
+        web = chunk.get("web") or {}
+        _add_source(sources, web.get("uri"), web.get("title"))
+    return sources
 
 
 async def synthesize_answer_optional(
@@ -527,16 +626,30 @@ async def synthesize_answer_optional(
     provider: str = "auto",
     *,
     system_prompt: str | None = None,
-    max_tokens: int = 1400,
+    max_tokens: int = ASK_MAX_OUTPUT_TOKENS,
     cacheable_context: bool = False,
+    web: bool = False,
 ) -> dict[str, Any]:
-    """Optional LLM synthesis if the user configured an API key or Ollama; otherwise returns handoff mode."""
+    """Optional LLM synthesis if the user configured an API key or Ollama; otherwise returns handoff mode.
+
+    `provider` is `auto` (each configured provider's default model, in order), a provider, or
+    `provider:model` for another model on that provider's menu. With `web`, the model may search
+    the web with its provider's search tool, and the pages it used come back as `sources`."""
     order, cfg = _resolve_ask_order(provider)
-    req_prov = (provider or "auto").strip().lower()
+    req_prov, req_model = _split_choice(provider)
     if not order:
+        if req_model and req_prov in cfg and cfg[req_prov]["key"]:
+            return {"mode": "handoff", "answer": None, "provider": req_prov,
+                    "error": f"Model '{req_model}' is not on the {req_prov} menu (RF_{req_prov.upper()}_MORE_MODELS adds it)."}
         if req_prov != "auto" and any(cfg[n]["key"] for n in cfg):
             return {"mode": "handoff", "answer": None, "provider": req_prov, "error": f"Provider '{req_prov}' is not configured in .env."}
         return {"mode": "handoff", "answer": None, "provider": None}
+
+    def model_for(name: str) -> str:
+        return req_model or cfg[name]["model"]
+
+    def done(text: str, name: str, model: str, sources: list[dict[str, str]] | None = None) -> dict[str, Any]:
+        return {"mode": "synthesized", "answer": text, "provider": f"{name} ({model})", "sources": sources or []}
 
     sys_prompt = system_prompt or (
         "You are a technical medical-AI research librarian. Answer the user's question strictly using the provided "
@@ -562,14 +675,14 @@ async def synthesize_answer_optional(
         return f"HTTP {resp.status_code}"
 
     errors: list[str] = []
-    async with httpx.AsyncClient(timeout=60.0) as client:
+    async with httpx.AsyncClient(timeout=WEB_ASK_TIMEOUT_S if web else ASK_TIMEOUT_S) as client:
         for chosen in order:
             try:
                 if chosen == "anthropic" and cfg["anthropic"]["key"]:
                     anthropic_key = cfg["anthropic"]["key"]
-                    model = cfg["anthropic"]["model"]
+                    model = model_for("anthropic")
                     if cacheable_context:
-                        anth_messages = [
+                        anth_messages: list[dict[str, Any]] = [
                             {
                                 "role": "user",
                                 "content": [
@@ -580,76 +693,122 @@ async def synthesize_answer_optional(
                         ]
                     else:
                         anth_messages = [{"role": "user", "content": user_prompt}]
-                    r = await client.post(
-                        "https://api.anthropic.com/v1/messages",
-                        headers={
-                            "x-api-key": anthropic_key,
-                            "anthropic-version": "2023-06-01",
-                            "content-type": "application/json",
-                        },
-                        json={
-                            "model": model,
-                            "max_tokens": max_tokens,
-                            "system": sys_prompt,
-                            "messages": anth_messages,
-                        },
-                    )
-                    if r.status_code >= 400:
-                        errors.append(f"anthropic ({model}): {_err_msg(r)}")
+                    headers = {
+                        "x-api-key": anthropic_key,
+                        "anthropic-version": "2023-06-01",
+                        "content-type": "application/json",
+                    }
+                    body: dict[str, Any] = {
+                        "model": model,
+                        "max_tokens": max_tokens,
+                        "system": sys_prompt,
+                        "messages": anth_messages,
+                    }
+                    if model in _ANTHROPIC_FALLBACK_MODELS:
+                        body["fallbacks"] = "default"
+                        headers["anthropic-beta"] = "server-side-fallback-2026-07-01"
+                    if web:
+                        body["tools"] = [_anthropic_web_tool(model)]
+                    blocks: list[dict[str, Any]] = []
+                    data: dict[str, Any] = {}
+                    failed = False
+                    for _ in range(MAX_PAUSE_RESUMES + 1):
+                        r = await client.post("https://api.anthropic.com/v1/messages", headers=headers, json=body)
+                        if r.status_code >= 400:
+                            errors.append(f"anthropic ({model}): {_err_msg(r)}")
+                            failed = True
+                            break
+                        data = r.json()
+                        blocks.extend(data.get("content") or [])
+                        if data.get("stop_reason") != "pause_turn":
+                            break
+                        # The server-side search loop paused: send its turn back unchanged to resume
+                        # (with the container its search filtering ran in).
+                        body["messages"] = body["messages"] + [{"role": "assistant", "content": data.get("content") or []}]
+                        container = (data.get("container") or {}).get("id")
+                        if container:
+                            body["container"] = container
+                    if failed:
                         continue
-                    text = r.json()["content"][0]["text"]
-                    return {"mode": "synthesized", "answer": text, "provider": f"anthropic ({model})"}
+                    # Models that think put thinking blocks first; the answer is the text blocks.
+                    text = "".join(b.get("text", "") for b in blocks if b.get("type") == "text")
+                    stop = data.get("stop_reason")
+                    if stop in ("refusal", "pause_turn") or not text.strip():
+                        errors.append(f"anthropic ({model}): no answer (stop reason: {stop})")
+                        continue
+                    return done(text, "anthropic", model, _anthropic_sources(blocks) if web else [])
 
                 if chosen == "openai" and cfg["openai"]["key"]:
+                    # The GPT-6 models are documented on the Responses API (as the primer uses it).
+                    from backend.ingest.primers import _text as _response_text
+
                     openai_key = cfg["openai"]["key"]
-                    model = cfg["openai"]["model"]
+                    model = model_for("openai")
+                    oa_body: dict[str, Any] = {
+                        "model": model,
+                        "instructions": sys_prompt,
+                        "input": user_prompt,
+                        "max_output_tokens": max_tokens,
+                    }
+                    if web:
+                        oa_body["tools"] = [{"type": "web_search"}]
                     r = await client.post(
-                        "https://api.openai.com/v1/chat/completions",
+                        "https://api.openai.com/v1/responses",
                         headers={"Authorization": f"Bearer {openai_key}"},
-                        json={
-                            "model": model,
-                            "max_completion_tokens": max_tokens,
-                            "messages": [
-                                {"role": "system", "content": sys_prompt},
-                                {"role": "user", "content": user_prompt},
-                            ],
-                        },
+                        json=oa_body,
                     )
                     if r.status_code >= 400:
                         errors.append(f"openai ({model}): {_err_msg(r)}")
                         continue
-                    text = r.json()["choices"][0]["message"]["content"]
-                    return {"mode": "synthesized", "answer": text, "provider": f"openai ({model})"}
+                    data = r.json()
+                    text = _response_text("openai", data)
+                    if not text.strip():
+                        why = (data.get("incomplete_details") or {}).get("reason") or data.get("status")
+                        errors.append(f"openai ({model}): no answer ({why})")
+                        continue
+                    return done(text, "openai", model, _openai_sources(data) if web else [])
 
                 if chosen == "gemini" and cfg["gemini"]["key"]:
                     gemini_key = cfg["gemini"]["key"]
-                    primary = cfg["gemini"]["model"]
-                    candidates = [primary] + (["gemini-3.8-flash"] if primary != "gemini-3.8-flash" else [])
+                    primary = model_for("gemini")
+                    # A busy or missing default model falls back to Flash; a model you picked does
+                    # not, since a Flash answer would not be what you asked for.
+                    fallback = [] if req_model or primary == GEMINI_BUSY_FALLBACK else [GEMINI_BUSY_FALLBACK]
+                    candidates = [primary] + fallback
+                    gm_body: dict[str, Any] = {
+                        "systemInstruction": {"parts": [{"text": sys_prompt}]},
+                        "contents": [{"parts": [{"text": user_prompt}]}],
+                        "generationConfig": {"maxOutputTokens": max_tokens},
+                    }
+                    if web:
+                        gm_body["tools"] = [{"google_search": {}}]
                     last_err = ""
                     for model in candidates:
                         r = await client.post(
                             f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
                             headers={"x-goog-api-key": gemini_key, "Content-Type": "application/json"},
-                            json={
-                                "systemInstruction": {"parts": [{"text": sys_prompt}]},
-                                "contents": [{"parts": [{"text": user_prompt}]}],
-                                "generationConfig": {"maxOutputTokens": max_tokens},
-                            },
+                            json=gm_body,
                         )
                         if r.status_code >= 400:
                             last_err = f"gemini ({model}): {_err_msg(r)}"
                             if r.status_code in (429, 404) and model != candidates[-1]:
                                 continue
                             break
-                        text = r.json()["candidates"][0]["content"]["parts"][0]["text"]
-                        return {"mode": "synthesized", "answer": text, "provider": f"gemini ({model})"}
+                        cand = (r.json().get("candidates") or [{}])[0]
+                        parts = (cand.get("content") or {}).get("parts") or []
+                        text = "".join(p.get("text", "") for p in parts if not p.get("thought"))
+                        if not text.strip():
+                            last_err = f"gemini ({model}): no answer ({cand.get('finishReason')})"
+                            break
+                        return done(text, "gemini", model, _gemini_sources(cand) if web else [])
                     if last_err:
                         errors.append(last_err)
                         continue
 
                 if chosen == "ollama" and cfg["ollama"]["key"]:
+                    # A local model has no web search: it answers from the paper even with web on.
                     ollama_url = cfg["ollama"]["key"]
-                    model = cfg["ollama"]["model"]
+                    model = model_for("ollama")
                     payload: dict[str, Any] = {
                         "model": model,
                         "stream": False,
@@ -665,8 +824,7 @@ async def synthesize_answer_optional(
                     if r.status_code >= 400:
                         errors.append(f"ollama ({model}): {_err_msg(r)}")
                         continue
-                    text = r.json()["message"]["content"]
-                    return {"mode": "synthesized", "answer": text, "provider": f"ollama ({model})"}
+                    return done(r.json()["message"]["content"], "ollama", model)
             except Exception as e:
                 errors.append(f"{chosen}: {str(e)[:200]}")
 
@@ -675,4 +833,5 @@ async def synthesize_answer_optional(
         "answer": None,
         "provider": order[0] if order else None,
         "error": " | ".join(errors) if errors else None,
+        "sources": [],
     }

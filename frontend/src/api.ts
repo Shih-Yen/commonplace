@@ -150,6 +150,7 @@ export const api = {
       notes_only?: boolean
       provider?: string
       mode?: 'auto' | 'handoff'
+      web?: boolean
     },
   ) => req<any>(`/api/papers/${encodeURIComponent(slug)}/ask`, { method: 'POST', body: JSON.stringify(body) }),
   extResolve: (body: { page: any; ids: any; pdf_candidates?: string[] }) =>

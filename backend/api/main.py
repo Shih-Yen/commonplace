@@ -1971,6 +1971,7 @@ class PaperAskReq(BaseModel):
     notes_only: bool = False
     provider: str = "auto"
     mode: str = "auto"
+    web: bool = False  # let the model search the web for what the paper does not cover
 
 
 @app.get("/api/ask/status")
@@ -2089,7 +2090,7 @@ async def ask_paper(slug: str, req: PaperAskReq) -> dict[str, Any]:
         except ValueError:
             ctx_tokens = default_ctx
 
-        max_ans_tokens = 1400
+        max_ans_tokens = 1400  # room kept for the answer; the request's output cap also covers reasoning
         effective_limit = max(10, int(ctx_tokens * 0.9) - (max_ans_tokens if ctx_tokens >= 4000 else 0))
         est = estimate_tokens(context_md)
 
@@ -2121,18 +2122,28 @@ async def ask_paper(slug: str, req: PaperAskReq) -> dict[str, Any]:
                 "handoff_prompt": handoff_prompt,
             }
 
-        paper_sys = (
-            "You are a technical research reading assistant. Answer the user's question strictly from the provided "
-            "paper notes and page-tagged PDF text. Always cite page numbers using `[p. N]` format (never invent page "
-            "numbers outside the context), bold key quantitative metrics, and state gaps honestly."
-        )
+        if req.web:
+            paper_sys = (
+                "You are a technical research reading assistant. Answer from the provided paper notes and page-tagged "
+                "PDF text first, citing page numbers in `[p. N]` format (never invent page numbers outside the "
+                "context). Search the web only for what the paper does not cover, such as other methods, later "
+                "results or follow-up work, and mark every statement that comes from the web with its source, e.g. "
+                "`(web: <site or title>)`, so it is never mistaken for the paper's claims. Bold key quantitative "
+                "metrics and state gaps honestly."
+            )
+        else:
+            paper_sys = (
+                "You are a technical research reading assistant. Answer the user's question strictly from the provided "
+                "paper notes and page-tagged PDF text. Always cite page numbers using `[p. N]` format (never invent page "
+                "numbers outside the context), bold key quantitative metrics, and state gaps honestly."
+            )
         synth = await synthesize_answer_optional(
             question,
             context_md,
             provider=req.provider,
             system_prompt=paper_sys,
-            max_tokens=max_ans_tokens,
             cacheable_context=True,
+            web=req.web,
         )
         ans = synth.get("answer")
         allowed = set(included_pages)
@@ -2140,6 +2151,7 @@ async def ask_paper(slug: str, req: PaperAskReq) -> dict[str, Any]:
             allowed.add(req.selection["page"])
         if req.figure and isinstance(req.figure.get("page"), int):
             allowed.add(req.figure["page"])
+        # Only `[p. N]` cites are checked against the pages sent; web statements cite their sources.
         unverifiable = find_unverifiable_pages(ans or "", allowed) if ans else []
 
         return {
@@ -2148,6 +2160,8 @@ async def ask_paper(slug: str, req: PaperAskReq) -> dict[str, Any]:
             "provider": synth.get("provider"),
             "answer": ans,
             "error": synth.get("error"),
+            "web": req.web,
+            "sources": synth.get("sources") or [],
             "included_pages": included_pages,
             "total_pages": total_pages,
             "unverifiable_pages": unverifiable,

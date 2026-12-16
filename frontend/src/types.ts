@@ -120,9 +120,12 @@ export interface PdfReferenceItem {
 }
 
 export interface AskProviderOption {
+  /** `openai` for the provider's default model, `openai:<model>` for another model on its menu. */
   id: string
+  provider?: string
   model: string
   configured: boolean
+  default?: boolean
 }
 
 export interface AskStatus {
@@ -145,6 +148,9 @@ export interface PaperAskResponse {
   unverifiable_pages?: number[]
   suggestions?: string[]
   handoff_prompt: string
+  /** Whether the model was allowed to search the web, and the pages it used. */
+  web?: boolean
+  sources?: { url: string; title: string }[]
 }
 
 export interface PaperPdfAttachment {
