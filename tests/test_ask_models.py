@@ -1,4 +1,4 @@
-"""The reader's Ask: each provider's default (fast) model and its stronger model (`<provider>:strong`)."""
+"""The reader's Ask: each provider's menu of models, its default, and how each provider is called."""
 from __future__ import annotations
 
 import asyncio
@@ -8,7 +8,7 @@ import httpx
 import pytest
 
 from backend.api import helpers
-from backend.api.helpers import STRONG_ASK_MODELS, get_ask_provider_status, synthesize_answer_optional
+from backend.api.helpers import get_ask_provider_status, synthesize_answer_optional
 
 
 class _Recorder:
@@ -51,73 +51,59 @@ def _ask(provider: str) -> dict[str, Any]:
     return asyncio.run(synthesize_answer_optional("What is the coverage?", "Context [p. 1]", provider=provider))
 
 
-def test_status_lists_a_stronger_model_per_provider(keys: Any, monkeypatch: Any) -> None:
+def _menu(st: dict[str, Any], provider: str) -> list[tuple[str, str, bool]]:
+    return [(p["id"], p["model"], p["default"]) for p in st["providers"] if p["provider"] == provider]
+
+
+def test_menu_lists_light_and_mid_tier_models_with_terra_as_openais_default(keys: Any) -> None:
     st = get_ask_provider_status()
-    by_id = {p["id"]: p for p in st["providers"]}
-    for name, model in STRONG_ASK_MODELS.items():
-        assert by_id[f"{name}:strong"] == {
-            "id": f"{name}:strong", "provider": name, "model": model, "configured": True, "strong": True,
-        }
-        assert by_id[name]["strong"] is False
-    assert "ollama:strong" not in by_id  # a local model has no stronger cloud tier
-    assert by_id["ollama"]["configured"] is False
-    # Auto never picks a stronger model.
-    assert st["strong"] is False and st["model"] != STRONG_ASK_MODELS[st["provider"]]
+    assert _menu(st, "openai") == [
+        ("openai:gpt-6-luna", "gpt-6-luna", False),
+        ("openai", "gpt-6.1-terra", True),
+        ("openai:gpt-6.2-sol", "gpt-6.2-sol", False),
+    ]
+    assert _menu(st, "anthropic") == [("anthropic", "claude-sonnet-5-5", True)]
+    assert _menu(st, "gemini") == [("gemini", "gemini-4-hydrogen", True), ("gemini:gemini-4-neon", "gemini-4-neon", False)]
+    assert all(p["configured"] for p in st["providers"] if p["provider"] != "ollama")
+    # No flagship is offered unless you add it.
+    assert not {"gpt-6.3-astra", "claude-opus-5-5", "gemini-4-carbon"} & {p["model"] for p in st["providers"]}
 
-    strong = get_ask_provider_status("anthropic:strong")
-    assert (strong["provider"], strong["model"], strong["strong"]) == ("anthropic", "claude-opus-5-5", True)
-
-    monkeypatch.setenv("RF_ANTHROPIC_STRONG_MODEL", "claude-fable-5-2")
-    assert get_ask_provider_status("anthropic:strong")["model"] == "claude-fable-5-2"
+    picked = get_ask_provider_status("gemini:gemini-4-neon")
+    assert (picked["provider"], picked["model"]) == ("gemini", "gemini-4-neon")
 
 
-def test_stronger_choice_needs_its_providers_key(monkeypatch: Any) -> None:
+def test_env_default_and_more_models(keys: Any, monkeypatch: Any) -> None:
+    monkeypatch.setenv("RF_OPENAI_MODEL", "gpt-6-luna")  # an older .env keeps its default
+    monkeypatch.setenv("RF_ANTHROPIC_MORE_MODELS", "claude-opus-5-5, claude-haiku-5-5")
+    st = get_ask_provider_status()
+    assert _menu(st, "openai") == [
+        ("openai", "gpt-6-luna", True),
+        ("openai:gpt-6.1-terra", "gpt-6.1-terra", False),
+        ("openai:gpt-6.2-sol", "gpt-6.2-sol", False),
+    ]
+    assert [m for _, m, _ in _menu(st, "anthropic")] == ["claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5"]
+
+
+def test_auto_uses_each_providers_default(keys: Any, monkeypatch: Any) -> None:
+    monkeypatch.setenv("RF_ASK_PROVIDER", "openai")
+    st = get_ask_provider_status()
+    assert (st["provider"], st["model"]) == ("openai", "gpt-6.1-terra")
+    rec = _Recorder([{"json": {"output": [{"type": "message", "content": [{"type": "output_text", "text": "Answer."}]}]}}])
+    monkeypatch.setattr(httpx, "AsyncClient", rec.factory())
+    res = _ask("auto")
+    assert res["provider"] == "openai (gpt-6.1-terra)"
+
+
+def test_a_model_off_the_menu_or_without_a_key_runs_nothing(monkeypatch: Any) -> None:
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-test")
-    assert get_ask_provider_status("openai:strong")["has_provider"] is False
-    assert get_ask_provider_status("ollama:strong")["has_provider"] is False
-    res = _ask("openai:strong")
-    assert res["mode"] == "handoff" and "openai" in (res.get("error") or "")
+    assert get_ask_provider_status("anthropic:claude-opus-5-5")["has_provider"] is False
+    res = _ask("anthropic:claude-opus-5-5")
+    assert res["mode"] == "handoff" and "RF_ANTHROPIC_MORE_MODELS" in res["error"]
+    res = _ask("openai:gpt-6.2-sol")
+    assert res["mode"] == "handoff" and "openai" in res["error"]
 
 
-def test_anthropic_strong_request_and_thinking_blocks(keys: Any, monkeypatch: Any) -> None:
-    rec = _Recorder([{"json": {
-        "stop_reason": "end_turn",
-        "content": [{"type": "thinking", "thinking": ""}, {"type": "text", "text": "Coverage is **94.8%** [p. 1]."}],
-    }}])
-    monkeypatch.setattr(httpx, "AsyncClient", rec.factory())
-    res = _ask("anthropic:strong")
-    assert res["mode"] == "synthesized"
-    assert res["answer"] == "Coverage is **94.8%** [p. 1]."
-    assert res["provider"] == "anthropic (claude-opus-5-5)"
-    body, headers = rec.calls[0]["json"], rec.calls[0]["headers"]
-    assert body["model"] == "claude-opus-5-5"
-    assert body["max_tokens"] == helpers.STRONG_MAX_TOKENS
-    assert body["output_config"] == {"effort": "high"}
-    assert body["fallbacks"] == "default"
-    assert headers["anthropic-beta"] == "server-side-fallback-2026-07-01"
-    assert "thinking" not in body  # these models think on their own; an explicit setting can be refused
-    assert rec.timeouts == [helpers.STRONG_ASK_TIMEOUT_S]
-
-
-def test_anthropic_default_model_request_is_unchanged(keys: Any, monkeypatch: Any) -> None:
-    rec = _Recorder([{"json": {"stop_reason": "end_turn", "content": [{"type": "text", "text": "Answer."}]}}])
-    monkeypatch.setattr(httpx, "AsyncClient", rec.factory())
-    assert _ask("anthropic")["answer"] == "Answer."
-    body, headers = rec.calls[0]["json"], rec.calls[0]["headers"]
-    assert body["model"] == "claude-sonnet-5-5" and body["max_tokens"] == 1400
-    assert "output_config" not in body and "fallbacks" not in body and "anthropic-beta" not in headers
-    assert rec.timeouts == [helpers.ASK_TIMEOUT_S]
-
-
-def test_anthropic_refusal_or_empty_answer_is_an_error(keys: Any, monkeypatch: Any) -> None:
-    rec = _Recorder([{"json": {"stop_reason": "refusal", "content": []}}])
-    monkeypatch.setattr(httpx, "AsyncClient", rec.factory())
-    res = _ask("anthropic:strong")
-    assert res["mode"] == "handoff" and res["answer"] is None
-    assert "refusal" in res["error"]
-
-
-def test_openai_strong_uses_the_responses_api(keys: Any, monkeypatch: Any) -> None:
+def test_openai_uses_the_responses_api_with_room_to_reason(keys: Any, monkeypatch: Any) -> None:
     rec = _Recorder([{"json": {
         "status": "completed",
         "output": [
@@ -126,48 +112,66 @@ def test_openai_strong_uses_the_responses_api(keys: Any, monkeypatch: Any) -> No
         ],
     }}])
     monkeypatch.setattr(httpx, "AsyncClient", rec.factory())
-    res = _ask("openai:strong")
+    res = _ask("openai:gpt-6.2-sol")
     assert res["answer"] == "Coverage is 94.8% [p. 1]."
-    assert res["provider"] == "openai (gpt-6.3-astra)"
+    assert res["provider"] == "openai (gpt-6.2-sol)"
     call = rec.calls[0]
     assert call["url"].endswith("/v1/responses")
-    assert call["json"]["model"] == "gpt-6.3-astra"
-    assert call["json"]["max_output_tokens"] == helpers.STRONG_MAX_TOKENS
+    assert call["json"]["model"] == "gpt-6.2-sol"
+    assert call["json"]["max_output_tokens"] == helpers.ASK_MAX_OUTPUT_TOKENS
     assert call["json"]["instructions"] and "Question: What is the coverage?" in call["json"]["input"]
+    assert rec.timeouts == [helpers.ASK_TIMEOUT_S]
 
 
-def test_openai_strong_out_of_tokens_is_an_error(keys: Any, monkeypatch: Any) -> None:
+def test_openai_out_of_tokens_is_an_error(keys: Any, monkeypatch: Any) -> None:
     rec = _Recorder([{"json": {
         "status": "incomplete", "incomplete_details": {"reason": "max_output_tokens"},
         "output": [{"type": "reasoning", "summary": []}],
     }}])
     monkeypatch.setattr(httpx, "AsyncClient", rec.factory())
-    res = _ask("openai:strong")
+    res = _ask("openai")
     assert res["answer"] is None and "max_output_tokens" in res["error"]
 
 
-def test_openai_default_model_still_uses_chat_completions(keys: Any, monkeypatch: Any) -> None:
-    rec = _Recorder([{"json": {"choices": [{"message": {"content": "Answer."}, "finish_reason": "stop"}]}}])
+def test_anthropic_reads_text_blocks_after_thinking(keys: Any, monkeypatch: Any) -> None:
+    rec = _Recorder([{"json": {
+        "stop_reason": "end_turn",
+        "content": [{"type": "thinking", "thinking": ""}, {"type": "text", "text": "Coverage is **94.8%** [p. 1]."}],
+    }}])
     monkeypatch.setattr(httpx, "AsyncClient", rec.factory())
-    assert _ask("openai")["answer"] == "Answer."
-    assert rec.calls[0]["url"].endswith("/v1/chat/completions")
-    assert rec.calls[0]["json"]["model"] == "gpt-6-luna"
+    res = _ask("anthropic")
+    assert res["answer"] == "Coverage is **94.8%** [p. 1]."
+    assert res["provider"] == "anthropic (claude-sonnet-5-5)"
+    body, headers = rec.calls[0]["json"], rec.calls[0]["headers"]
+    assert body["model"] == "claude-sonnet-5-5"
+    assert body["max_tokens"] == helpers.ASK_MAX_OUTPUT_TOKENS
+    assert body["fallbacks"] == "default"
+    assert headers["anthropic-beta"] == "server-side-fallback-2026-07-01"
+    assert "thinking" not in body and "output_config" not in body
 
 
-def test_gemini_strong_skips_thoughts_and_never_falls_back_to_flash(keys: Any, monkeypatch: Any) -> None:
+def test_anthropic_refusal_or_empty_answer_is_an_error(keys: Any, monkeypatch: Any) -> None:
+    rec = _Recorder([{"json": {"stop_reason": "refusal", "content": []}}])
+    monkeypatch.setattr(httpx, "AsyncClient", rec.factory())
+    res = _ask("anthropic")
+    assert res["mode"] == "handoff" and res["answer"] is None
+    assert "refusal" in res["error"]
+
+
+def test_gemini_picked_model_skips_thoughts_and_never_falls_back_to_flash(keys: Any, monkeypatch: Any) -> None:
     rec = _Recorder([{"json": {"candidates": [{"content": {"parts": [
         {"text": "thinking out loud", "thought": True}, {"text": "Coverage is 94.8% [p. 1]."},
     ]}, "finishReason": "STOP"}]}}])
     monkeypatch.setattr(httpx, "AsyncClient", rec.factory())
-    res = _ask("gemini:strong")
+    res = _ask("gemini:gemini-4-neon")
     assert res["answer"] == "Coverage is 94.8% [p. 1]."
-    assert rec.calls[0]["url"].endswith("/models/gemini-4-carbon:generateContent")
-    assert rec.calls[0]["json"]["generationConfig"]["maxOutputTokens"] == helpers.STRONG_MAX_TOKENS
+    assert rec.calls[0]["url"].endswith("/models/gemini-4-neon:generateContent")
+    assert rec.calls[0]["json"]["generationConfig"]["maxOutputTokens"] == helpers.ASK_MAX_OUTPUT_TOKENS
 
     busy = _Recorder([{"status": 429, "json": {"error": {"message": "Resource exhausted"}}}])
     monkeypatch.setattr(httpx, "AsyncClient", busy.factory())
-    res = _ask("gemini:strong")
-    assert res["mode"] == "handoff" and "gemini-4-carbon" in res["error"]
+    res = _ask("gemini:gemini-4-neon")
+    assert res["mode"] == "handoff" and "gemini-4-neon" in res["error"]
     assert len(busy.calls) == 1  # no quiet switch to a Flash model
 
 
@@ -181,11 +185,11 @@ def test_gemini_default_model_still_falls_back_to_flash(keys: Any, monkeypatch: 
     assert res["answer"] == "Answer." and res["provider"] == "gemini (gemini-3.8-flash)"
 
 
-def test_paper_ask_endpoint_passes_the_stronger_choice(client: Any, make_paper: Any, keys: Any, monkeypatch: Any) -> None:
-    slug = make_paper(title="Strong Ask Study", summary="A short summary.")["slug"]
-    rec = _Recorder([{"json": {"stop_reason": "end_turn", "content": [{"type": "text", "text": "From the notes."}]}}])
+def test_paper_ask_endpoint_passes_the_picked_model(client: Any, make_paper: Any, keys: Any, monkeypatch: Any) -> None:
+    slug = make_paper(title="Picked Model Ask Study", summary="A short summary.")["slug"]
+    rec = _Recorder([{"json": {"candidates": [{"content": {"parts": [{"text": "From the notes."}]}}]}}])
     monkeypatch.setattr(httpx, "AsyncClient", rec.factory())
-    r = client.post(f"/api/papers/{slug}/ask", json={"question": "Summary?", "notes_only": True, "provider": "anthropic:strong"})
+    r = client.post(f"/api/papers/{slug}/ask", json={"question": "Summary?", "notes_only": True, "provider": "gemini:gemini-4-neon"})
     assert r.status_code == 200, r.text
     assert r.json()["mode"] == "synthesized"
-    assert rec.calls[0]["json"]["model"] == "claude-opus-5-5"
+    assert rec.calls[0]["url"].endswith("/models/gemini-4-neon:generateContent")

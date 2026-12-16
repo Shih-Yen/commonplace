@@ -463,70 +463,64 @@ def run_safe_backup(sync_pdfs_to_icloud: bool = True, keep_snapshots: int = 14) 
     return result
 
 
-# The Model menu's stronger choice for each provider: each one's flagship (Anthropic's is Opus,
-# its default heavy model). Slower and dearer per question than the default (fast) models, so
-# Auto never picks them; RF_<PROVIDER>_STRONG_MODEL changes one.
-STRONG_ASK_MODELS = {
-    "openai": "gpt-6.3-astra",
-    "anthropic": "claude-opus-5-5",
-    "gemini": "gemini-4-carbon",
+# The reader's Ask: the models its Model menu offers for each provider. RF_<PROVIDER>_MODEL picks
+# the provider's default (what Auto and the provider's first entry use); RF_<PROVIDER>_MORE_MODELS
+# adds others, comma-separated (say gpt-6.3-astra or claude-opus-5-5). The built-in lists hold the
+# light and mid-tier models; the flagships cost several times more per question.
+DEFAULT_ASK_MODELS = {
+    "openai": "gpt-6.1-terra",
+    "anthropic": "claude-sonnet-5-5",
+    "gemini": "gemini-4-hydrogen",
+    "ollama": "llama3.1",
 }
-STRONG_SUFFIX = ":strong"
-ASK_TIMEOUT_S = 60.0
-STRONG_ASK_TIMEOUT_S = 300.0
-# Reasoning and thinking tokens count against the output cap; the answer itself stays short.
-STRONG_MAX_TOKENS = 16000
-# Anthropic models that take `output_config.effort` and the server-side refusal fallback.
-_ANTHROPIC_EFFORT_MODELS = {"claude-fable-5-2", "claude-fable-5-1", "claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5"}
+ASK_MENU_MODELS = {  # cheapest first
+    "openai": ["gpt-6-luna", "gpt-6.1-terra", "gpt-6.2-sol"],
+    "anthropic": ["claude-sonnet-5-5"],
+    "gemini": ["gemini-4-hydrogen", "gemini-4-neon"],
+    "ollama": [],
+}
+ASK_PROVIDERS = ("anthropic", "openai", "gemini", "ollama")
+ASK_TIMEOUT_S = 180.0
+# Reasoning and thinking tokens count against the output cap, so leave room; the prompt keeps the
+# answer itself short, and only the tokens used are billed.
+ASK_MAX_OUTPUT_TOKENS = 16000
+# Anthropic models that take the server-side fallback, which retries a refused request elsewhere.
+_ANTHROPIC_FALLBACK_MODELS = {"claude-fable-5-2", "claude-fable-5-1", "claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5"}
+GEMINI_BUSY_FALLBACK = "gemini-3.8-flash"
 
 
-def _split_choice(provider: str) -> tuple[str, bool]:
-    """'openai:strong' → ('openai', True); 'auto' → ('auto', False)."""
-    p = (provider or "auto").strip().lower()
-    if p.endswith(STRONG_SUFFIX):
-        return p[: -len(STRONG_SUFFIX)], True
-    return p, False
+def _split_choice(choice: str) -> tuple[str, str | None]:
+    """'openai' → ('openai', None: its default model); 'openai:gpt-6.2-sol' → ('openai', 'gpt-6.2-sol')."""
+    c = (choice or "auto").strip()
+    name, _, model = c.partition(":")
+    return name.strip().lower(), (model.strip() or None)
 
 
-def _resolve_ask_order(provider: str = "auto") -> tuple[list[str], dict[str, dict[str, str]]]:
+def _resolve_ask_order(provider: str = "auto") -> tuple[list[str], dict[str, dict[str, Any]]]:
+    """Which configured providers to try, in order, and each one's key, default model and menu models.
+
+    `provider` is `auto`, a provider name, or `provider:model` for a model on its menu; a model that
+    is not on the menu runs nothing."""
     from dotenv import load_dotenv
     from backend.config import ROOT_DIR
 
     load_dotenv(ROOT_DIR / ".env", override=True)
-
-    def strong(name: str) -> str:
-        env = f"RF_{name.upper()}_STRONG_MODEL"
-        return os.environ.get(env, "").strip() or STRONG_ASK_MODELS[name]
-
-    cfg = {
-        "anthropic": {
-            "key": os.environ.get("ANTHROPIC_API_KEY", "").strip(),
-            "model": os.environ.get("RF_ANTHROPIC_MODEL", "claude-sonnet-5-5").strip() or "claude-sonnet-5-5",
-            "strong": strong("anthropic"),
-        },
-        "openai": {
-            "key": os.environ.get("OPENAI_API_KEY", "").strip(),
-            "model": os.environ.get("RF_OPENAI_MODEL", "gpt-6-luna").strip() or "gpt-6-luna",
-            "strong": strong("openai"),
-        },
-        "gemini": {
-            "key": os.environ.get("GEMINI_API_KEY", "").strip(),
-            "model": os.environ.get("RF_GEMINI_MODEL", "gemini-4-hydrogen").strip() or "gemini-4-hydrogen",
-            "strong": strong("gemini"),
-        },
-        "ollama": {
-            "key": os.environ.get("OLLAMA_URL", "").strip(),
-            "model": os.environ.get("RF_OLLAMA_MODEL", "llama3.1").strip() or "llama3.1",
-            "strong": "",
-        },
-    }
-    available = [name for name in ("anthropic", "openai", "gemini", "ollama") if cfg[name]["key"]]
-    req_prov, is_strong = _split_choice(provider)
-    if is_strong and not cfg.get(req_prov, {}).get("strong"):
-        req_prov = ""  # no stronger model for this provider (Ollama): nothing to run
+    key_env = {"anthropic": "ANTHROPIC_API_KEY", "openai": "OPENAI_API_KEY", "gemini": "GEMINI_API_KEY", "ollama": "OLLAMA_URL"}
+    cfg: dict[str, dict[str, Any]] = {}
+    for name in ASK_PROVIDERS:
+        up = name.upper()
+        default = os.environ.get(f"RF_{up}_MODEL", "").strip() or DEFAULT_ASK_MODELS[name]
+        more = [m.strip() for m in os.environ.get(f"RF_{up}_MORE_MODELS", "").split(",") if m.strip()]
+        models = list(dict.fromkeys(ASK_MENU_MODELS[name] + more))
+        if default not in models:
+            models.insert(0, default)
+        cfg[name] = {"key": os.environ.get(key_env[name], "").strip(), "model": default, "models": models}
+    available = [name for name in ASK_PROVIDERS if cfg[name]["key"]]
+    req_prov, req_model = _split_choice(provider)
     env_pref = os.environ.get("RF_ASK_PROVIDER", "").strip().lower()
     if req_prov != "auto":
-        order = [req_prov] if req_prov in available else []
+        ok = req_prov in available and (req_model is None or req_model in cfg[req_prov]["models"])
+        order = [req_prov] if ok else []
     else:
         order = list(available)
         if env_pref in order:
@@ -536,36 +530,32 @@ def _resolve_ask_order(provider: str = "auto") -> tuple[list[str], dict[str, dic
 
 
 def get_ask_provider_status(provider: str = "auto") -> dict[str, Any]:
-    """Report which optional LLM provider would run and all model options (without exposing secrets).
+    """Report which optional LLM would run and every model on the menu (without exposing secrets).
 
-    Each provider is listed with its default model (id `openai`) and, apart from Ollama, its
-    stronger model (id `openai:strong`, `strong: true`)."""
+    Each model is listed under its provider: the default as `openai`, the others as
+    `openai:<model>`. A provider without a key is listed with its models, marked not configured."""
     order, cfg = _resolve_ask_order(provider)
-    _, is_strong = _split_choice(provider)
+    _, req_model = _split_choice(provider)
     auto_order, _ = _resolve_ask_order("auto")
     all_names: list[str] = list(auto_order)
     for name in ("openai", "anthropic", "gemini", "ollama"):
         if name not in all_names:
             all_names.append(name)
     providers = [
-        {"id": name, "provider": name, "model": cfg[name]["model"], "configured": bool(cfg[name]["key"]), "strong": False}
-        for name in all_names
-    ] + [
         {
-            "id": name + STRONG_SUFFIX,
+            "id": name if model == cfg[name]["model"] else f"{name}:{model}",
             "provider": name,
-            "model": cfg[name]["strong"],
+            "model": model,
             "configured": bool(cfg[name]["key"]),
-            "strong": True,
+            "default": model == cfg[name]["model"],
         }
         for name in all_names
-        if cfg[name]["strong"]
+        for model in cfg[name]["models"]
     ]
     if not order:
-        return {"has_provider": False, "provider": None, "model": None, "strong": False, "providers": providers}
+        return {"has_provider": False, "provider": None, "model": None, "providers": providers}
     top = order[0]
-    model = cfg[top]["strong"] if is_strong else cfg[top]["model"]
-    return {"has_provider": True, "provider": top, "model": model, "strong": is_strong, "providers": providers}
+    return {"has_provider": True, "provider": top, "model": req_model or cfg[top]["model"], "providers": providers}
 
 
 async def synthesize_answer_optional(
@@ -574,24 +564,25 @@ async def synthesize_answer_optional(
     provider: str = "auto",
     *,
     system_prompt: str | None = None,
-    max_tokens: int = 1400,
+    max_tokens: int = ASK_MAX_OUTPUT_TOKENS,
     cacheable_context: bool = False,
 ) -> dict[str, Any]:
     """Optional LLM synthesis if the user configured an API key or Ollama; otherwise returns handoff mode.
 
-    `provider` is `auto`, a provider (`openai`) for its default model, or `openai:strong` for its
-    stronger model, which gets a larger output cap (room to reason) and a longer timeout."""
+    `provider` is `auto` (each configured provider's default model, in order), a provider, or
+    `provider:model` for another model on that provider's menu."""
     order, cfg = _resolve_ask_order(provider)
-    req_prov, strong = _split_choice(provider)
+    req_prov, req_model = _split_choice(provider)
     if not order:
+        if req_model and req_prov in cfg and cfg[req_prov]["key"]:
+            return {"mode": "handoff", "answer": None, "provider": req_prov,
+                    "error": f"Model '{req_model}' is not on the {req_prov} menu (RF_{req_prov.upper()}_MORE_MODELS adds it)."}
         if req_prov != "auto" and any(cfg[n]["key"] for n in cfg):
             return {"mode": "handoff", "answer": None, "provider": req_prov, "error": f"Provider '{req_prov}' is not configured in .env."}
         return {"mode": "handoff", "answer": None, "provider": None}
-    if strong:
-        max_tokens = max(max_tokens, STRONG_MAX_TOKENS)
 
     def model_for(name: str) -> str:
-        return cfg[name]["strong"] if strong else cfg[name]["model"]
+        return req_model or cfg[name]["model"]
 
     sys_prompt = system_prompt or (
         "You are a technical medical-AI research librarian. Answer the user's question strictly using the provided "
@@ -617,7 +608,7 @@ async def synthesize_answer_optional(
         return f"HTTP {resp.status_code}"
 
     errors: list[str] = []
-    async with httpx.AsyncClient(timeout=STRONG_ASK_TIMEOUT_S if strong else ASK_TIMEOUT_S) as client:
+    async with httpx.AsyncClient(timeout=ASK_TIMEOUT_S) as client:
         for chosen in order:
             try:
                 if chosen == "anthropic" and cfg["anthropic"]["key"]:
@@ -646,10 +637,7 @@ async def synthesize_answer_optional(
                         "system": sys_prompt,
                         "messages": anth_messages,
                     }
-                    if strong and model in _ANTHROPIC_EFFORT_MODELS:
-                        # These models always think: `high` effort for hard questions, and a refused
-                        # request is retried on a fallback model instead of failing.
-                        body["output_config"] = {"effort": "high"}
+                    if model in _ANTHROPIC_FALLBACK_MODELS:
                         body["fallbacks"] = "default"
                         headers["anthropic-beta"] = "server-side-fallback-2026-07-01"
                     r = await client.post("https://api.anthropic.com/v1/messages", headers=headers, json=body)
@@ -657,7 +645,7 @@ async def synthesize_answer_optional(
                         errors.append(f"anthropic ({model}): {_err_msg(r)}")
                         continue
                     data = r.json()
-                    # Thinking blocks come first on models that think; the answer is the text blocks.
+                    # Models that think put thinking blocks first; the answer is the text blocks.
                     text = "".join(b.get("text", "") for b in data.get("content") or [] if b.get("type") == "text")
                     if data.get("stop_reason") == "refusal" or not text.strip():
                         errors.append(f"anthropic ({model}): no answer (stop reason: {data.get('stop_reason')})")
@@ -665,60 +653,38 @@ async def synthesize_answer_optional(
                     return {"mode": "synthesized", "answer": text, "provider": f"anthropic ({model})"}
 
                 if chosen == "openai" and cfg["openai"]["key"]:
+                    # The GPT-6 models are documented on the Responses API (as the primer uses it).
+                    from backend.ingest.primers import _text as _response_text
+
                     openai_key = cfg["openai"]["key"]
                     model = model_for("openai")
-                    if strong:
-                        # The flagship models are served through the Responses API.
-                        from backend.ingest.primers import _text as _response_text
-
-                        r = await client.post(
-                            "https://api.openai.com/v1/responses",
-                            headers={"Authorization": f"Bearer {openai_key}"},
-                            json={
-                                "model": model,
-                                "instructions": sys_prompt,
-                                "input": user_prompt,
-                                "max_output_tokens": max_tokens,
-                            },
-                        )
-                        if r.status_code >= 400:
-                            errors.append(f"openai ({model}): {_err_msg(r)}")
-                            continue
-                        data = r.json()
-                        text = _response_text("openai", data)
-                        if not text.strip():
-                            why = (data.get("incomplete_details") or {}).get("reason") or data.get("status")
-                            errors.append(f"openai ({model}): no answer ({why})")
-                            continue
-                        return {"mode": "synthesized", "answer": text, "provider": f"openai ({model})"}
                     r = await client.post(
-                        "https://api.openai.com/v1/chat/completions",
+                        "https://api.openai.com/v1/responses",
                         headers={"Authorization": f"Bearer {openai_key}"},
                         json={
                             "model": model,
-                            "max_completion_tokens": max_tokens,
-                            "messages": [
-                                {"role": "system", "content": sys_prompt},
-                                {"role": "user", "content": user_prompt},
-                            ],
+                            "instructions": sys_prompt,
+                            "input": user_prompt,
+                            "max_output_tokens": max_tokens,
                         },
                     )
                     if r.status_code >= 400:
                         errors.append(f"openai ({model}): {_err_msg(r)}")
                         continue
-                    choice = r.json()["choices"][0]
-                    text = (choice.get("message") or {}).get("content") or ""
+                    data = r.json()
+                    text = _response_text("openai", data)
                     if not text.strip():
-                        errors.append(f"openai ({model}): no answer ({choice.get('finish_reason')})")
+                        why = (data.get("incomplete_details") or {}).get("reason") or data.get("status")
+                        errors.append(f"openai ({model}): no answer ({why})")
                         continue
                     return {"mode": "synthesized", "answer": text, "provider": f"openai ({model})"}
 
                 if chosen == "gemini" and cfg["gemini"]["key"]:
                     gemini_key = cfg["gemini"]["key"]
                     primary = model_for("gemini")
-                    # A busy or missing default model falls back to Flash; the stronger one does not,
-                    # since a Flash answer would not be what you asked for.
-                    fallback = [] if strong or primary == "gemini-3.8-flash" else ["gemini-3.8-flash"]
+                    # A busy or missing default model falls back to Flash; a model you picked does
+                    # not, since a Flash answer would not be what you asked for.
+                    fallback = [] if req_model or primary == GEMINI_BUSY_FALLBACK else [GEMINI_BUSY_FALLBACK]
                     candidates = [primary] + fallback
                     last_err = ""
                     for model in candidates:
@@ -749,7 +715,7 @@ async def synthesize_answer_optional(
 
                 if chosen == "ollama" and cfg["ollama"]["key"]:
                     ollama_url = cfg["ollama"]["key"]
-                    model = cfg["ollama"]["model"]
+                    model = model_for("ollama")
                     payload: dict[str, Any] = {
                         "model": model,
                         "stream": False,

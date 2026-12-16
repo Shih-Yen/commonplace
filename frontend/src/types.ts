@@ -120,12 +120,12 @@ export interface PdfReferenceItem {
 }
 
 export interface AskProviderOption {
-  /** `openai` for the provider's default model, `openai:strong` for its stronger one. */
+  /** `openai` for the provider's default model, `openai:<model>` for another model on its menu. */
   id: string
   provider?: string
   model: string
   configured: boolean
-  strong?: boolean
+  default?: boolean
 }
 
 export interface AskStatus {

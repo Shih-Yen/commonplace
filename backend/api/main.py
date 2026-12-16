@@ -2089,7 +2089,7 @@ async def ask_paper(slug: str, req: PaperAskReq) -> dict[str, Any]:
         except ValueError:
             ctx_tokens = default_ctx
 
-        max_ans_tokens = 1400
+        max_ans_tokens = 1400  # room kept for the answer; the request's output cap also covers reasoning
         effective_limit = max(10, int(ctx_tokens * 0.9) - (max_ans_tokens if ctx_tokens >= 4000 else 0))
         est = estimate_tokens(context_md)
 
@@ -2131,7 +2131,6 @@ async def ask_paper(slug: str, req: PaperAskReq) -> dict[str, Any]:
             context_md,
             provider=req.provider,
             system_prompt=paper_sys,
-            max_tokens=max_ans_tokens,
             cacheable_context=True,
         )
         ans = synth.get("answer")
