@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react'
-import { AlertTriangle, Check, Copy, Globe, Loader2, NotebookPen, Sparkles, X } from 'lucide-react'
+import { AlertTriangle, Check, ChevronDown, ChevronRight, Copy, Globe, Loader2, NotebookPen, RotateCcw, Sparkles, X } from 'lucide-react'
 import { api } from '../../api'
 import { AskStatus, PaperAskResponse } from '../../types'
 import { MarkdownView } from '../MarkdownView'
@@ -57,8 +57,12 @@ export const AskPanel: React.FC<Props> = ({
   })
   const [loading, setLoading] = useState(false)
   const [result, setResult] = useState<PaperAskResponse | null>(null)
+  // The conversation so far (answered exchanges, oldest first); each new question sends it along.
+  const [thread, setThread] = useState<PaperAskResponse[]>([])
+  const [compaction, setCompaction] = useState<Record<string, unknown> | null>(null)
+  const [openOlder, setOpenOlder] = useState<Set<number>>(new Set())
   const [copiedPrompt, setCopiedPrompt] = useState(false)
-  const [savedNote, setSavedNote] = useState(false)
+  const [savedNote, setSavedNote] = useState<number | null>(null)
 
   useEffect(() => {
     api
@@ -119,9 +123,19 @@ export const AskPanel: React.FC<Props> = ({
   const webAvailable = !!effectiveProvider && effectiveProvider.id !== 'ollama'
   const webOn = web && webAvailable
 
-  useEffect(() => {
+  const newChat = () => {
     setResult(null)
+    setThread([])
+    setCompaction(null)
+    setOpenOlder(new Set())
+    setSavedNote(null)
+  }
+
+  useEffect(() => {
+    newChat()
   }, [paperSlug, pdfId])
+
+  const historyPayload = () => thread.map((e) => ({ question: e.question, answer: e.answer || '' }))
 
   useEffect(() => {
     if (!focusContext) return
@@ -148,7 +162,6 @@ export const AskPanel: React.FC<Props> = ({
     const range = opts?.overrideRange ?? [Math.max(1, pageStart), Math.max(pageStart, pageEnd)]
 
     setLoading(true)
-    setSavedNote(false)
     try {
       const res: PaperAskResponse = await api.askPaper(paperSlug, {
         question: q,
@@ -160,8 +173,15 @@ export const AskPanel: React.FC<Props> = ({
         provider: providerChoice === 'handoff' ? 'auto' : providerChoice,
         mode: opts?.handoffOnly || providerChoice === 'handoff' ? 'handoff' : 'auto',
         web: webOn,
+        history: historyPayload(),
+        compaction,
       })
       setResult(res)
+      if (res.mode === 'synthesized' && res.answer) {
+        setThread((t) => [...t, res])
+        setCompaction(res.compaction ?? null)
+        setQuestion('')
+      }
     } finally {
       setLoading(false)
     }
@@ -179,6 +199,7 @@ export const AskPanel: React.FC<Props> = ({
         selection: focusContext?.selection ?? null,
         figure: focusContext?.figure ?? null,
         mode: 'handoff',
+        history: historyPayload(),
       })
       text = res.handoff_prompt
       setResult(res)
@@ -190,14 +211,73 @@ export const AskPanel: React.FC<Props> = ({
     }
   }
 
-  const saveAnswerToNotes = async () => {
-    if (!onAppendNotes || !result?.answer) return
-    const sources = (result.sources || []).map((s) => `- [${s.title || s.url}](${s.url})`).join('\n')
-    const block = `### Q: ${result.question}\n${result.answer}${sources ? `\n\nWeb sources:\n${sources}` : ''}`
+  const saveAnswerToNotes = async (ex: PaperAskResponse, idx: number) => {
+    if (!onAppendNotes || !ex.answer) return
+    const sources = (ex.sources || []).map((s) => `- [${s.title || s.url}](${s.url})`).join('\n')
+    const block = `### Q: ${ex.question}\n${ex.answer}${sources ? `\n\nWeb sources:\n${sources}` : ''}`
     await onAppendNotes(block)
-    setSavedNote(true)
-    setTimeout(() => setSavedNote(false), 2000)
+    setSavedNote(idx)
+    setTimeout(() => setSavedNote((v) => (v === idx ? null : v)), 2000)
   }
+
+  const renderExchange = (ex: PaperAskResponse, idx: number) => (
+    <div className="space-y-2.5">
+      <div className="flex items-center justify-between gap-2 text-[10px] font-mono text-indigo-300">
+        <span>
+          {ex.provider}
+          {ex.web ? ' · web' : ''}
+        </span>
+        <span>{ex.included_pages?.length ? `${ex.included_pages.length}p sent` : 'notes'}</span>
+      </div>
+
+      {(ex.compacted || (ex.history_dropped || 0) > 0) && (
+        <div className="text-[10px] text-stone-400 italic">
+          {ex.compacted
+            ? 'OpenAI compacted the earlier conversation to fit; the paper was sent in full.'
+            : `The ${ex.history_dropped} oldest exchange${ex.history_dropped === 1 ? ' was' : 's were'} left out to fit the context budget.`}
+        </div>
+      )}
+
+      {ex.unverifiable_pages && ex.unverifiable_pages.length > 0 && (
+        <div className="rounded bg-amber-950/70 border border-amber-800 px-2 py-1 text-[10px] text-amber-200 flex items-center gap-1.5">
+          <AlertTriangle className="w-3 h-3 shrink-0 text-amber-400" />
+          Cited pages not in sent context: {ex.unverifiable_pages.map((p) => `p.${p}`).join(', ')}
+        </div>
+      )}
+
+      <div className="text-stone-100 prose-invert text-xs leading-relaxed">
+        <MarkdownView content={ex.answer || ''} />
+      </div>
+
+      {ex.sources && ex.sources.length > 0 && (
+        <div className="border-t border-stone-800 pt-2 space-y-1">
+          <div className="text-[10px] font-semibold text-sky-300 flex items-center gap-1">
+            <Globe className="w-3 h-3" />
+            Web sources
+          </div>
+          <ol className="list-decimal pl-4 space-y-0.5 text-[11px] text-stone-300">
+            {ex.sources.map((s) => (
+              <li key={s.url} className="break-words">
+                <a href={s.url} target="_blank" rel="noopener noreferrer" className="text-sky-300 hover:text-sky-200 underline">
+                  {s.title || s.url}
+                </a>
+              </li>
+            ))}
+          </ol>
+        </div>
+      )}
+
+      {onAppendNotes && (
+        <button
+          onClick={() => saveAnswerToNotes(ex, idx)}
+          className="w-full py-1.5 px-2.5 rounded bg-stone-800 hover:bg-stone-700 text-stone-200 inline-flex items-center justify-center gap-1.5 text-[11px]"
+        >
+          {savedNote === idx ? <Check className="w-3 h-3 text-emerald-400" /> : <NotebookPen className="w-3 h-3" />}
+          {savedNote === idx ? 'Appended to Personal Notes' : 'Save Answer to Personal Notes'}
+        </button>
+      )}
+    </div>
+  )
 
   return (
     <div className="h-full flex flex-col p-3 gap-2.5 overflow-y-auto text-xs">
@@ -287,7 +367,7 @@ export const AskPanel: React.FC<Props> = ({
       <textarea
         value={question}
         onChange={(e) => setQuestion(e.target.value)}
-        placeholder="Ask about methods, proofs, assumptions, or this figure..."
+        placeholder={thread.length ? 'Ask a follow-up...' : 'Ask about methods, proofs, assumptions, or this figure...'}
         rows={3}
         className="w-full rounded-lg bg-stone-900 border border-stone-800 p-2 text-xs text-stone-100 placeholder:text-stone-500 focus:outline-none focus:border-indigo-500 resize-y"
       />
@@ -332,7 +412,8 @@ export const AskPanel: React.FC<Props> = ({
         <div className="text-[10px] text-stone-400">
           {effectiveProvider ? (
             <span>
-              Sends {scope === 'notes' ? 'paper notes' : scope === 'range' ? `pages ${pageStart}–${pageEnd}` : 'full PDF'} to{' '}
+              Sends {scope === 'notes' ? 'paper notes' : scope === 'range' ? `pages ${pageStart}–${pageEnd}` : 'full PDF'}
+              {thread.length ? ` and the ${thread.length} earlier exchange${thread.length === 1 ? '' : 's'}` : ''} to{' '}
               <strong className="text-stone-300">
                 {effectiveProvider.name} ({effectiveProvider.model})
               </strong>{' '}
@@ -412,54 +493,56 @@ export const AskPanel: React.FC<Props> = ({
         </div>
       )}
 
-      {result && result.answer && (
-        <div className="rounded-lg bg-stone-900 border border-stone-800 p-3 space-y-2.5">
-          <div className="flex items-center justify-between gap-2 text-[10px] font-mono text-indigo-300">
+      {thread.length > 0 && (
+        <div className="space-y-2">
+          <div className="flex items-center justify-between text-[10px] text-stone-400">
             <span>
-              {result.provider}
-              {result.web ? ' · web' : ''}
+              Conversation · {thread.length} question{thread.length === 1 ? '' : 's'}
             </span>
-            <span>{result.included_pages?.length ? `${result.included_pages.length}p sent` : 'notes'}</span>
-          </div>
-
-          {result.unverifiable_pages && result.unverifiable_pages.length > 0 && (
-            <div className="rounded bg-amber-950/70 border border-amber-800 px-2 py-1 text-[10px] text-amber-200 flex items-center gap-1.5">
-              <AlertTriangle className="w-3 h-3 shrink-0 text-amber-400" />
-              Cited pages not in sent context: {result.unverifiable_pages.map((p) => `p.${p}`).join(', ')}
-            </div>
-          )}
-
-          <div className="text-stone-100 prose-invert text-xs leading-relaxed">
-            <MarkdownView content={result.answer} />
-          </div>
-
-          {result.sources && result.sources.length > 0 && (
-            <div className="border-t border-stone-800 pt-2 space-y-1">
-              <div className="text-[10px] font-semibold text-sky-300 flex items-center gap-1">
-                <Globe className="w-3 h-3" />
-                Web sources
-              </div>
-              <ol className="list-decimal pl-4 space-y-0.5 text-[11px] text-stone-300">
-                {result.sources.map((s) => (
-                  <li key={s.url} className="break-words">
-                    <a href={s.url} target="_blank" rel="noopener noreferrer" className="text-sky-300 hover:text-sky-200 underline">
-                      {s.title || s.url}
-                    </a>
-                  </li>
-                ))}
-              </ol>
-            </div>
-          )}
-
-          {onAppendNotes && (
             <button
-              onClick={saveAnswerToNotes}
-              className="w-full py-1.5 px-2.5 rounded bg-stone-800 hover:bg-stone-700 text-stone-200 inline-flex items-center justify-center gap-1.5 text-[11px]"
+              onClick={newChat}
+              disabled={loading}
+              className="inline-flex items-center gap-1 text-stone-400 hover:text-stone-200 disabled:opacity-40"
+              title="Start over: the next question is sent without the earlier ones"
             >
-              {savedNote ? <Check className="w-3 h-3 text-emerald-400" /> : <NotebookPen className="w-3 h-3" />}
-              {savedNote ? 'Appended to Personal Notes' : 'Save Answer to Personal Notes'}
+              <RotateCcw className="w-3 h-3" />
+              New chat
             </button>
-          )}
+          </div>
+          {/* Newest first: the latest answer sits right under the question box; earlier ones fold. */}
+          {thread
+            .map((ex, idx) => ({ ex, idx }))
+            .reverse()
+            .map(({ ex, idx }) => {
+              const latest = idx === thread.length - 1
+              const open = latest || openOlder.has(idx)
+              return (
+                <div key={idx} className="rounded-lg bg-stone-900 border border-stone-800 p-3 space-y-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      !latest &&
+                      setOpenOlder((s) => {
+                        const n = new Set(s)
+                        if (n.has(idx)) n.delete(idx)
+                        else n.add(idx)
+                        return n
+                      })
+                    }
+                    className={`w-full text-left text-[11px] font-medium text-stone-200 flex items-start gap-1 ${latest ? 'cursor-default' : 'hover:text-white'}`}
+                  >
+                    {!latest &&
+                      (open ? (
+                        <ChevronDown className="w-3 h-3 mt-0.5 shrink-0" />
+                      ) : (
+                        <ChevronRight className="w-3 h-3 mt-0.5 shrink-0" />
+                      ))}
+                    <span>Q: {ex.question}</span>
+                  </button>
+                  {open && renderExchange(ex, idx)}
+                </div>
+              )
+            })}
         </div>
       )}
 

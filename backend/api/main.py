@@ -1972,6 +1972,10 @@ class PaperAskReq(BaseModel):
     provider: str = "auto"
     mode: str = "auto"
     web: bool = False  # let the model search the web for what the paper does not cover
+    # Earlier exchanges in this Ask conversation ({question, answer}, oldest first), and the
+    # compaction state the last answer returned (OpenAI), sent back unchanged.
+    history: list[dict[str, Any]] | None = None
+    compaction: dict[str, Any] | None = None
 
 
 @app.get("/api/ask/status")
@@ -2070,10 +2074,20 @@ async def ask_paper(slug: str, req: PaperAskReq) -> dict[str, Any]:
         if page_blocks:
             context_md += "\n\n### Full PDF Text (page-tagged)\n" + "\n\n".join(page_blocks)
 
+        history = [
+            {"question": str(h.get("question") or "").strip(), "answer": str(h.get("answer") or "").strip()}
+            for h in (req.history or [])
+            if isinstance(h, dict) and h.get("question") and h.get("answer")
+        ]
+        earlier = ""
+        if history:
+            earlier = "Earlier in this conversation:\n\n" + "\n\n".join(
+                f"Q: {h['question']}\nA: {h['answer']}" for h in history
+            ) + "\n\n"
         handoff_prompt = (
             f"Answer this question strictly using the paper context below. Cite specific pages as `[p. N]` when "
             f"referencing PDF text, bold decisive numbers, and note any missing evidence.\n\n"
-            f"Question: {question}\n\n{context_md}"
+            f"{earlier}Question: {question}\n\n{context_md}"
         )
 
         # Offline budget check (never truncate silently)
@@ -2144,6 +2158,11 @@ async def ask_paper(slug: str, req: PaperAskReq) -> dict[str, Any]:
             system_prompt=paper_sys,
             cacheable_context=True,
             web=req.web,
+            history=history,
+            # What is left of the budget after the paper and the question; OpenAI compacts at the budget.
+            history_budget=max(0, effective_limit - est - estimate_tokens(question)),
+            compaction=req.compaction,
+            compact_threshold=effective_limit,
         )
         ans = synth.get("answer")
         allowed = set(included_pages)
@@ -2162,6 +2181,10 @@ async def ask_paper(slug: str, req: PaperAskReq) -> dict[str, Any]:
             "error": synth.get("error"),
             "web": req.web,
             "sources": synth.get("sources") or [],
+            "history_used": synth.get("history_used") or 0,
+            "history_dropped": synth.get("history_dropped") or 0,
+            "compaction": synth.get("compaction"),
+            "compacted": bool(synth.get("compacted")),
             "included_pages": included_pages,
             "total_pages": total_pages,
             "unverifiable_pages": unverifiable,

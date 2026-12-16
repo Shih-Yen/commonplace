@@ -620,6 +620,42 @@ def _gemini_sources(cand: dict[str, Any]) -> list[dict[str, str]]:
     return sources
 
 
+# Follow-up questions in the reader's Ask. Earlier exchanges ride after the paper, so the paper
+# stays a stable, cacheable prefix. OpenAI compacts a long conversation itself (server-side
+# compaction on the Responses API); for the other providers the oldest exchanges are left out
+# when the paper and the conversation no longer fit the Ask budget.
+def _exchanges(history: list[dict[str, Any]] | None) -> list[dict[str, str]]:
+    out: list[dict[str, str]] = []
+    for h in history or []:
+        q, a = str(h.get("question") or "").strip(), str(h.get("answer") or "").strip()
+        if q and a:
+            out.append({"question": q, "answer": a})
+    return out
+
+
+def _fit_history(history: list[dict[str, str]], budget_tokens: int | None) -> tuple[list[dict[str, str]], int]:
+    """The most recent exchanges that fit the budget, oldest first, and how many were left out."""
+    if budget_tokens is None:
+        return history, 0
+    from backend.pdf.page_text import estimate_tokens
+
+    kept: list[dict[str, str]] = []
+    used = 0
+    for h in reversed(history):
+        cost = estimate_tokens(h["question"]) + estimate_tokens(h["answer"]) + 8
+        if used + cost > budget_tokens:
+            break
+        kept.append(h)
+        used += cost
+    kept.reverse()
+    return kept, len(history) - len(kept)
+
+
+def _is_compaction_item(item: Any) -> bool:
+    kind = str(item.get("type") or "") if isinstance(item, dict) else ""
+    return kind.startswith("compaction") and kind != "compaction_trigger"
+
+
 async def synthesize_answer_optional(
     question: str,
     context_md: str,
@@ -629,12 +665,20 @@ async def synthesize_answer_optional(
     max_tokens: int = ASK_MAX_OUTPUT_TOKENS,
     cacheable_context: bool = False,
     web: bool = False,
+    history: list[dict[str, Any]] | None = None,
+    history_budget: int | None = None,
+    compaction: dict[str, Any] | None = None,
+    compact_threshold: int | None = None,
 ) -> dict[str, Any]:
     """Optional LLM synthesis if the user configured an API key or Ollama; otherwise returns handoff mode.
 
     `provider` is `auto` (each configured provider's default model, in order), a provider, or
     `provider:model` for another model on that provider's menu. With `web`, the model may search
-    the web with its provider's search tool, and the pages it used come back as `sources`."""
+    the web with its provider's search tool, and the pages it used come back as `sources`.
+
+    `history` holds earlier exchanges ({question, answer}, oldest first) for a follow-up. OpenAI
+    gets them all and compacts past `compact_threshold` tokens, returning a `compaction` state to
+    send back next time; other providers get the most recent ones that fit `history_budget`."""
     order, cfg = _resolve_ask_order(provider)
     req_prov, req_model = _split_choice(provider)
     if not order:
@@ -648,8 +692,38 @@ async def synthesize_answer_optional(
     def model_for(name: str) -> str:
         return req_model or cfg[name]["model"]
 
-    def done(text: str, name: str, model: str, sources: list[dict[str, str]] | None = None) -> dict[str, Any]:
-        return {"mode": "synthesized", "answer": text, "provider": f"{name} ({model})", "sources": sources or []}
+    exchanges = _exchanges(history)
+    fitted, dropped_for_fit = _fit_history(exchanges, history_budget)
+
+    def done(
+        text: str,
+        name: str,
+        model: str,
+        sources: list[dict[str, str]] | None = None,
+        *,
+        used: int | None = None,
+        dropped: int | None = None,
+        compaction_state: dict[str, Any] | None = None,
+        compacted: bool = False,
+    ) -> dict[str, Any]:
+        return {
+            "mode": "synthesized",
+            "answer": text,
+            "provider": f"{name} ({model})",
+            "sources": sources or [],
+            "history_used": len(fitted) if used is None else used,
+            "history_dropped": dropped_for_fit if dropped is None else dropped,
+            "compaction": compaction_state,
+            "compacted": compacted,
+        }
+
+    def chat_turns(user_first: str) -> list[tuple[str, str]]:
+        """(role, text) turns: the earlier exchanges that fit, then the new question."""
+        turns: list[tuple[str, str]] = []
+        for h in fitted:
+            turns += [("user", f"Question: {h['question']}"), ("assistant", h["answer"])]
+        turns.append(("user", user_first))
+        return turns
 
     sys_prompt = system_prompt or (
         "You are a technical medical-AI research librarian. Answer the user's question strictly using the provided "
@@ -682,15 +756,16 @@ async def synthesize_answer_optional(
                     anthropic_key = cfg["anthropic"]["key"]
                     model = model_for("anthropic")
                     if cacheable_context:
+                        turns = chat_turns(f"Question: {question}")
                         anth_messages: list[dict[str, Any]] = [
                             {
                                 "role": "user",
                                 "content": [
                                     {"type": "text", "text": context_md, "cache_control": {"type": "ephemeral"}},
-                                    {"type": "text", "text": f"Question: {question}"},
+                                    {"type": "text", "text": turns[0][1]},
                                 ],
                             }
-                        ]
+                        ] + [{"role": role, "content": text} for role, text in turns[1:]]
                     else:
                         anth_messages = [{"role": "user", "content": user_prompt}]
                     headers = {
@@ -744,19 +819,63 @@ async def synthesize_answer_optional(
 
                     openai_key = cfg["openai"]["key"]
                     model = model_for("openai")
+                    # A compaction from an earlier answer by this model stands in for the exchanges it covers.
+                    covered_raw = compaction.get("covered") if isinstance(compaction, dict) else None
+                    state = compaction if (
+                        isinstance(compaction, dict)
+                        and compaction.get("provider") == "openai"
+                        and compaction.get("model") == model
+                        and isinstance(compaction.get("item"), dict)
+                        and isinstance(covered_raw, int)
+                        and 0 <= covered_raw <= len(exchanges)
+                    ) else None
+                    covered = int(state["covered"]) if state else 0
+
+                    def oa_input(hist: list[dict[str, str]], with_state: bool) -> Any:
+                        if not cacheable_context:
+                            return user_prompt
+                        # The compaction item first (the server reads nothing before it), then the
+                        # paper verbatim, then the exchanges since, then the new question.
+                        items: list[dict[str, Any]] = [state["item"]] if (with_state and state) else []
+                        items.append({"role": "user", "content": f"Context:\n{context_md}"})
+                        for h in hist:
+                            items.append({"role": "user", "content": f"Question: {h['question']}"})
+                            items.append({"role": "assistant", "content": h["answer"]})
+                        items.append({"role": "user", "content": f"Question: {question}"})
+                        return items
+
                     oa_body: dict[str, Any] = {
                         "model": model,
                         "instructions": sys_prompt,
-                        "input": user_prompt,
+                        "input": oa_input(exchanges[covered:], True),
                         "max_output_tokens": max_tokens,
+                        "store": False,
                     }
                     if web:
                         oa_body["tools"] = [{"type": "web_search"}]
+                    sent_verbatim, dropped_here = len(exchanges) - covered, 0
+                    if cacheable_context and exchanges and compact_threshold:
+                        oa_body["context_management"] = [
+                            {"type": "compaction", "compact_threshold": max(1000, int(compact_threshold))}
+                        ]
                     r = await client.post(
                         "https://api.openai.com/v1/responses",
                         headers={"Authorization": f"Bearer {openai_key}"},
                         json=oa_body,
                     )
+                    if r.status_code == 400 and "context_management" in oa_body and re.search(
+                        r"context_management|compact", r.text, re.I
+                    ):
+                        # This model or account does not take compaction: leave out the oldest
+                        # exchanges instead, as for the other providers.
+                        oa_body.pop("context_management")
+                        oa_body["input"] = oa_input(fitted, False)
+                        state, sent_verbatim, dropped_here = None, len(fitted), dropped_for_fit
+                        r = await client.post(
+                            "https://api.openai.com/v1/responses",
+                            headers={"Authorization": f"Bearer {openai_key}"},
+                            json=oa_body,
+                        )
                     if r.status_code >= 400:
                         errors.append(f"openai ({model}): {_err_msg(r)}")
                         continue
@@ -766,7 +885,18 @@ async def synthesize_answer_optional(
                         why = (data.get("incomplete_details") or {}).get("reason") or data.get("status")
                         errors.append(f"openai ({model}): no answer ({why})")
                         continue
-                    return done(text, "openai", model, _openai_sources(data) if web else [])
+                    new_items = [o for o in data.get("output") or [] if _is_compaction_item(o)]
+                    if new_items:
+                        # Covers every earlier exchange; this one is sent verbatim next time.
+                        new_state: dict[str, Any] | None = {
+                            "provider": "openai", "model": model, "item": new_items[-1], "covered": len(exchanges),
+                        }
+                    else:
+                        new_state = state
+                    return done(
+                        text, "openai", model, _openai_sources(data) if web else [],
+                        used=sent_verbatim, dropped=dropped_here, compaction_state=new_state, compacted=bool(new_items),
+                    )
 
                 if chosen == "gemini" and cfg["gemini"]["key"]:
                     gemini_key = cfg["gemini"]["key"]
@@ -775,9 +905,19 @@ async def synthesize_answer_optional(
                     # not, since a Flash answer would not be what you asked for.
                     fallback = [] if req_model or primary == GEMINI_BUSY_FALLBACK else [GEMINI_BUSY_FALLBACK]
                     candidates = [primary] + fallback
+                    if cacheable_context:
+                        turns = chat_turns(f"Question: {question}")
+                        gm_contents: list[dict[str, Any]] = [
+                            {"role": "user", "parts": [{"text": f"Context:\n{context_md}\n\n{turns[0][1]}"}]}
+                        ] + [
+                            {"role": "model" if role == "assistant" else "user", "parts": [{"text": text}]}
+                            for role, text in turns[1:]
+                        ]
+                    else:
+                        gm_contents = [{"parts": [{"text": user_prompt}]}]
                     gm_body: dict[str, Any] = {
                         "systemInstruction": {"parts": [{"text": sys_prompt}]},
-                        "contents": [{"parts": [{"text": user_prompt}]}],
+                        "contents": gm_contents,
                         "generationConfig": {"maxOutputTokens": max_tokens},
                     }
                     if web:
@@ -809,13 +949,17 @@ async def synthesize_answer_optional(
                     # A local model has no web search: it answers from the paper even with web on.
                     ollama_url = cfg["ollama"]["key"]
                     model = model_for("ollama")
+                    if cacheable_context:
+                        turns = chat_turns(f"Question: {question}")
+                        ol_messages = [{"role": "user", "content": f"Context:\n{context_md}\n\n{turns[0][1]}"}] + [
+                            {"role": role, "content": text} for role, text in turns[1:]
+                        ]
+                    else:
+                        ol_messages = [{"role": "user", "content": user_prompt}]
                     payload: dict[str, Any] = {
                         "model": model,
                         "stream": False,
-                        "messages": [
-                            {"role": "system", "content": sys_prompt},
-                            {"role": "user", "content": user_prompt},
-                        ],
+                        "messages": [{"role": "system", "content": sys_prompt}] + ol_messages,
                     }
                     num_ctx_raw = os.environ.get("RF_OLLAMA_NUM_CTX", "").strip()
                     if num_ctx_raw.isdigit() and int(num_ctx_raw) > 0:
@@ -834,4 +978,8 @@ async def synthesize_answer_optional(
         "provider": order[0] if order else None,
         "error": " | ".join(errors) if errors else None,
         "sources": [],
+        "history_used": 0,
+        "history_dropped": 0,
+        "compaction": None,
+        "compacted": False,
     }
