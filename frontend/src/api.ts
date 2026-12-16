@@ -151,6 +151,8 @@ export const api = {
       provider?: string
       mode?: 'auto' | 'handoff'
       web?: boolean
+      history?: { question: string; answer: string }[]
+      compaction?: Record<string, unknown> | null
     },
   ) => req<any>(`/api/papers/${encodeURIComponent(slug)}/ask`, { method: 'POST', body: JSON.stringify(body) }),
   extResolve: (body: { page: any; ids: any; pdf_candidates?: string[] }) =>

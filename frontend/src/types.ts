@@ -151,6 +151,11 @@ export interface PaperAskResponse {
   /** Whether the model was allowed to search the web, and the pages it used. */
   web?: boolean
   sources?: { url: string; title: string }[]
+  /** Follow-ups: earlier exchanges sent verbatim, left out to fit, and the provider's compaction state. */
+  history_used?: number
+  history_dropped?: number
+  compaction?: Record<string, unknown> | null
+  compacted?: boolean
 }
 
 export interface PaperPdfAttachment {

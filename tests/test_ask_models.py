@@ -301,3 +301,146 @@ def test_paper_ask_with_web_changes_the_instructions_and_returns_sources(
     assert data["web"] is False and data["sources"] == []
     assert "tools" not in rec.calls[1]["json"]
     assert "strictly" in rec.calls[1]["json"]["systemInstruction"]["parts"][0]["text"]
+
+
+# --- Follow-up questions (conversation history and compaction) ---
+
+HIST = [
+    {"question": "What is the coverage?", "answer": "94.8% [p. 1]."},
+    {"question": "And the baseline?", "answer": "77.2% [p. 1]."},
+]
+OA_ANSWER = {"type": "message", "content": [{"type": "output_text", "text": "It improves by 17.6 points [p. 1]."}]}
+
+
+def _follow_up(provider: str, **kw: Any) -> dict[str, Any]:
+    return asyncio.run(synthesize_answer_optional(
+        "How large is the gain?", "PAPER TEXT [p. 1]", provider=provider, cacheable_context=True, **kw,
+    ))
+
+
+def test_openai_follow_up_sends_the_conversation_after_the_paper_and_asks_for_compaction(keys: Any, monkeypatch: Any) -> None:
+    rec = _Recorder([{"json": {"output": [OA_ANSWER]}}, {"json": {"output": [OA_ANSWER]}}])
+    monkeypatch.setattr(httpx, "AsyncClient", rec.factory())
+    res = _follow_up("openai", history=HIST, compact_threshold=50_000)
+    body = rec.calls[0]["json"]
+    assert body["input"] == [
+        {"role": "user", "content": "Context:\nPAPER TEXT [p. 1]"},
+        {"role": "user", "content": "Question: What is the coverage?"},
+        {"role": "assistant", "content": "94.8% [p. 1]."},
+        {"role": "user", "content": "Question: And the baseline?"},
+        {"role": "assistant", "content": "77.2% [p. 1]."},
+        {"role": "user", "content": "Question: How large is the gain?"},
+    ]
+    assert body["context_management"] == [{"type": "compaction", "compact_threshold": 50_000}]
+    assert body["store"] is False
+    assert (res["history_used"], res["history_dropped"], res["compacted"], res["compaction"]) == (2, 0, False, None)
+
+    _follow_up("openai", compact_threshold=50_000)  # a first question: nothing to compact
+    first = rec.calls[1]["json"]
+    assert "context_management" not in first
+    assert first["input"] == [
+        {"role": "user", "content": "Context:\nPAPER TEXT [p. 1]"},
+        {"role": "user", "content": "Question: How large is the gain?"},
+    ]
+
+
+def test_openai_compaction_item_replaces_the_exchanges_it_covers(keys: Any, monkeypatch: Any) -> None:
+    item = {"type": "compaction", "id": "cmp_1", "encrypted_content": "opaque"}
+    rec = _Recorder([{"json": {"output": [item, OA_ANSWER]}}, {"json": {"output": [OA_ANSWER]}}])
+    monkeypatch.setattr(httpx, "AsyncClient", rec.factory())
+    res = _follow_up("openai", history=HIST, compact_threshold=50_000)
+    assert res["compacted"] is True
+    state = res["compaction"]
+    assert state == {"provider": "openai", "model": "gpt-6.1-terra", "item": item, "covered": 2}
+
+    # Next question: the compaction item, then the paper in full, then only the exchange since.
+    history = HIST + [{"question": "How large is the gain?", "answer": "It improves by 17.6 points [p. 1]."}]
+    res2 = _follow_up("openai", history=history, compaction=state, compact_threshold=50_000)
+    assert rec.calls[1]["json"]["input"] == [
+        item,
+        {"role": "user", "content": "Context:\nPAPER TEXT [p. 1]"},
+        {"role": "user", "content": "Question: How large is the gain?"},
+        {"role": "assistant", "content": "It improves by 17.6 points [p. 1]."},
+        {"role": "user", "content": "Question: How large is the gain?"},
+    ]
+    assert res2["history_used"] == 1 and res2["compacted"] is False
+    assert res2["compaction"] == state  # carried forward until the next compaction
+
+
+def test_openai_ignores_a_compaction_from_another_model(keys: Any, monkeypatch: Any) -> None:
+    rec = _Recorder([{"json": {"output": [OA_ANSWER]}}])
+    monkeypatch.setattr(httpx, "AsyncClient", rec.factory())
+    other = {"provider": "openai", "model": "gpt-6-luna", "item": {"type": "compaction", "id": "c"}, "covered": 2}
+    res = _follow_up("openai:gpt-6.2-sol", history=HIST, compaction=other, compact_threshold=50_000)
+    items = rec.calls[0]["json"]["input"]
+    assert items[0]["content"].startswith("Context:") and len(items) == 6
+    assert res["compaction"] is None
+
+
+def test_openai_without_compaction_support_leaves_out_the_oldest_exchanges(keys: Any, monkeypatch: Any) -> None:
+    rec = _Recorder([
+        {"status": 400, "json": {"error": {"message": "Unsupported parameter: 'context_management'."}}},
+        {"json": {"output": [OA_ANSWER]}},
+    ])
+    monkeypatch.setattr(httpx, "AsyncClient", rec.factory())
+    res = _follow_up("openai", history=HIST, history_budget=20, compact_threshold=50_000)
+    retry = rec.calls[1]["json"]
+    assert "context_management" not in retry
+    assert [i["content"] for i in retry["input"]] == [
+        "Context:\nPAPER TEXT [p. 1]", "Question: And the baseline?", "77.2% [p. 1].", "Question: How large is the gain?",
+    ]
+    assert (res["history_used"], res["history_dropped"]) == (1, 1)
+
+
+def test_anthropic_follow_up_alternates_turns_after_the_cached_paper(keys: Any, monkeypatch: Any) -> None:
+    rec = _Recorder([{"json": {"stop_reason": "end_turn", "content": [{"type": "text", "text": "17.6 points."}]}}] * 2)
+    monkeypatch.setattr(httpx, "AsyncClient", rec.factory())
+    res = _follow_up("anthropic", history=HIST)
+    msgs = rec.calls[0]["json"]["messages"]
+    assert msgs[0] == {"role": "user", "content": [
+        {"type": "text", "text": "PAPER TEXT [p. 1]", "cache_control": {"type": "ephemeral"}},
+        {"type": "text", "text": "Question: What is the coverage?"},
+    ]}
+    assert [m["role"] for m in msgs] == ["user", "assistant", "user", "assistant", "user"]
+    assert msgs[-1] == {"role": "user", "content": "Question: How large is the gain?"}
+    assert "context_management" not in rec.calls[0]["json"]
+    assert res["history_used"] == 2 and res["compaction"] is None
+
+    res = _follow_up("anthropic", history=HIST, history_budget=20)  # room for one exchange only
+    msgs = rec.calls[1]["json"]["messages"]
+    assert msgs[0]["content"][1]["text"] == "Question: And the baseline?" and len(msgs) == 3
+    assert (res["history_used"], res["history_dropped"]) == (1, 1)
+
+
+def test_gemini_follow_up_uses_user_and_model_roles(keys: Any, monkeypatch: Any) -> None:
+    rec = _Recorder([{"json": {"candidates": [{"content": {"parts": [{"text": "17.6 points."}]}}]}}])
+    monkeypatch.setattr(httpx, "AsyncClient", rec.factory())
+    _follow_up("gemini", history=HIST)
+    contents = rec.calls[0]["json"]["contents"]
+    assert [c["role"] for c in contents] == ["user", "model", "user", "model", "user"]
+    assert contents[0]["parts"][0]["text"] == "Context:\nPAPER TEXT [p. 1]\n\nQuestion: What is the coverage?"
+    assert contents[-1]["parts"][0]["text"] == "Question: How large is the gain?"
+
+
+def test_paper_ask_follow_up_through_the_endpoint(client: Any, make_paper: Any, keys: Any, monkeypatch: Any) -> None:
+    slug = make_paper(title="Follow-up Ask Study", summary="A short summary.")["slug"]
+    rec = _Recorder([{"json": {"candidates": [{"content": {"parts": [{"text": "17.6 points."}]}}]}}])
+    monkeypatch.setattr(httpx, "AsyncClient", rec.factory())
+    body = {"question": "How large is the gain?", "notes_only": True, "provider": "gemini", "history": HIST}
+    data = client.post(f"/api/papers/{slug}/ask", json=body).json()
+    assert data["mode"] == "synthesized" and data["history_used"] == 2 and data["history_dropped"] == 0
+    assert len(rec.calls[0]["json"]["contents"]) == 5
+
+    # The $0 copy carries the conversation too.
+    data = client.post(f"/api/papers/{slug}/ask", json={**body, "mode": "handoff"}).json()
+    assert "Earlier in this conversation:" in data["handoff_prompt"]
+    assert "Q: And the baseline?\nA: 77.2% [p. 1]." in data["handoff_prompt"]
+
+    # A tight budget leaves the oldest exchanges out rather than refusing.
+    monkeypatch.setenv("RF_ASK_CONTEXT_TOKENS", "2000")
+    rec2 = _Recorder([{"json": {"candidates": [{"content": {"parts": [{"text": "OK."}]}}]}}])
+    monkeypatch.setattr(httpx, "AsyncClient", rec2.factory())
+    long_hist = [{"question": f"Question {i}?", "answer": "word " * 400} for i in range(6)]
+    data = client.post(f"/api/papers/{slug}/ask", json={**body, "history": long_hist}).json()
+    assert data["mode"] == "synthesized" and data["history_dropped"] > 0
+    assert data["history_used"] + data["history_dropped"] == 6
