@@ -148,6 +148,9 @@ export interface PaperAskResponse {
   unverifiable_pages?: number[]
   suggestions?: string[]
   handoff_prompt: string
+  /** Whether the model was allowed to search the web, and the pages it used. */
+  web?: boolean
+  sources?: { url: string; title: string }[]
 }
 
 export interface PaperPdfAttachment {

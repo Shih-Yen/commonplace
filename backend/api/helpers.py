@@ -557,6 +557,68 @@ def get_ask_provider_status(provider: str = "auto") -> dict[str, Any]:
     top = order[0]
     return {"has_provider": True, "provider": top, "model": req_model or cfg[top]["model"], "providers": providers}
 
+# Web search in the reader's Ask (off unless asked for): each provider's own server-side search
+# tool, which the model calls when the paper does not cover something. Every search is billed on
+# top of tokens, so Anthropic's is capped per question. Ollama stays paper-only.
+WEB_ASK_TIMEOUT_S = 300.0
+WEB_MAX_SEARCHES = 5
+WEB_MAX_SOURCES = 12
+MAX_PAUSE_RESUMES = 4
+# Claude models that take the web search tool with dynamic filtering; older ones get the basic one.
+_ANTHROPIC_DYNAMIC_WEB = re.compile(r"^claude-(fable|mythos|opus-5|sonnet-5|haiku-5|opus-4-[678]|sonnet-4-6)")
+
+
+def _anthropic_web_tool(model: str) -> dict[str, Any]:
+    kind = "web_search_20260318" if _ANTHROPIC_DYNAMIC_WEB.match(model) else "web_search_20250305"
+    return {"type": kind, "name": "web_search", "max_uses": WEB_MAX_SEARCHES}
+
+
+def _add_source(sources: list[dict[str, str]], url: Any, title: Any) -> None:
+    url = str(url or "").strip()
+    if not url.startswith(("http://", "https://")) or len(sources) >= WEB_MAX_SOURCES:
+        return
+    if any(s["url"] == url for s in sources):
+        return
+    sources.append({"url": url, "title": str(title or "").strip()[:200]})
+
+
+def _anthropic_sources(blocks: list[dict[str, Any]]) -> list[dict[str, str]]:
+    """The pages Claude cited; if it cited none, the pages its searches returned."""
+    cited: list[dict[str, str]] = []
+    for b in blocks:
+        if b.get("type") == "text":
+            for c in b.get("citations") or []:
+                if c.get("type") == "web_search_result_location":
+                    _add_source(cited, c.get("url"), c.get("title"))
+    if cited:
+        return cited
+    found: list[dict[str, str]] = []
+    for b in blocks:
+        if b.get("type") == "web_search_tool_result" and isinstance(b.get("content"), list):
+            for r in b["content"]:
+                _add_source(found, r.get("url"), r.get("title"))
+    return found
+
+
+def _openai_sources(data: dict[str, Any]) -> list[dict[str, str]]:
+    sources: list[dict[str, str]] = []
+    for item in data.get("output") or []:
+        if item.get("type") != "message":
+            continue
+        for c in item.get("content") or []:
+            for a in c.get("annotations") or []:
+                if a.get("type") == "url_citation":
+                    _add_source(sources, a.get("url"), a.get("title"))
+    return sources
+
+
+def _gemini_sources(cand: dict[str, Any]) -> list[dict[str, str]]:
+    sources: list[dict[str, str]] = []
+    for chunk in (cand.get("groundingMetadata") or {}).get("groundingChunks") or []:
+        web = chunk.get("web") or {}
+        _add_source(sources, web.get("uri"), web.get("title"))
+    return sources
+
 
 async def synthesize_answer_optional(
     question: str,
@@ -566,11 +628,13 @@ async def synthesize_answer_optional(
     system_prompt: str | None = None,
     max_tokens: int = ASK_MAX_OUTPUT_TOKENS,
     cacheable_context: bool = False,
+    web: bool = False,
 ) -> dict[str, Any]:
     """Optional LLM synthesis if the user configured an API key or Ollama; otherwise returns handoff mode.
 
     `provider` is `auto` (each configured provider's default model, in order), a provider, or
-    `provider:model` for another model on that provider's menu."""
+    `provider:model` for another model on that provider's menu. With `web`, the model may search
+    the web with its provider's search tool, and the pages it used come back as `sources`."""
     order, cfg = _resolve_ask_order(provider)
     req_prov, req_model = _split_choice(provider)
     if not order:
@@ -583,6 +647,9 @@ async def synthesize_answer_optional(
 
     def model_for(name: str) -> str:
         return req_model or cfg[name]["model"]
+
+    def done(text: str, name: str, model: str, sources: list[dict[str, str]] | None = None) -> dict[str, Any]:
+        return {"mode": "synthesized", "answer": text, "provider": f"{name} ({model})", "sources": sources or []}
 
     sys_prompt = system_prompt or (
         "You are a technical medical-AI research librarian. Answer the user's question strictly using the provided "
@@ -608,14 +675,14 @@ async def synthesize_answer_optional(
         return f"HTTP {resp.status_code}"
 
     errors: list[str] = []
-    async with httpx.AsyncClient(timeout=ASK_TIMEOUT_S) as client:
+    async with httpx.AsyncClient(timeout=WEB_ASK_TIMEOUT_S if web else ASK_TIMEOUT_S) as client:
         for chosen in order:
             try:
                 if chosen == "anthropic" and cfg["anthropic"]["key"]:
                     anthropic_key = cfg["anthropic"]["key"]
                     model = model_for("anthropic")
                     if cacheable_context:
-                        anth_messages = [
+                        anth_messages: list[dict[str, Any]] = [
                             {
                                 "role": "user",
                                 "content": [
@@ -640,17 +707,36 @@ async def synthesize_answer_optional(
                     if model in _ANTHROPIC_FALLBACK_MODELS:
                         body["fallbacks"] = "default"
                         headers["anthropic-beta"] = "server-side-fallback-2026-07-01"
-                    r = await client.post("https://api.anthropic.com/v1/messages", headers=headers, json=body)
-                    if r.status_code >= 400:
-                        errors.append(f"anthropic ({model}): {_err_msg(r)}")
+                    if web:
+                        body["tools"] = [_anthropic_web_tool(model)]
+                    blocks: list[dict[str, Any]] = []
+                    data: dict[str, Any] = {}
+                    failed = False
+                    for _ in range(MAX_PAUSE_RESUMES + 1):
+                        r = await client.post("https://api.anthropic.com/v1/messages", headers=headers, json=body)
+                        if r.status_code >= 400:
+                            errors.append(f"anthropic ({model}): {_err_msg(r)}")
+                            failed = True
+                            break
+                        data = r.json()
+                        blocks.extend(data.get("content") or [])
+                        if data.get("stop_reason") != "pause_turn":
+                            break
+                        # The server-side search loop paused: send its turn back unchanged to resume
+                        # (with the container its search filtering ran in).
+                        body["messages"] = body["messages"] + [{"role": "assistant", "content": data.get("content") or []}]
+                        container = (data.get("container") or {}).get("id")
+                        if container:
+                            body["container"] = container
+                    if failed:
                         continue
-                    data = r.json()
                     # Models that think put thinking blocks first; the answer is the text blocks.
-                    text = "".join(b.get("text", "") for b in data.get("content") or [] if b.get("type") == "text")
-                    if data.get("stop_reason") == "refusal" or not text.strip():
-                        errors.append(f"anthropic ({model}): no answer (stop reason: {data.get('stop_reason')})")
+                    text = "".join(b.get("text", "") for b in blocks if b.get("type") == "text")
+                    stop = data.get("stop_reason")
+                    if stop in ("refusal", "pause_turn") or not text.strip():
+                        errors.append(f"anthropic ({model}): no answer (stop reason: {stop})")
                         continue
-                    return {"mode": "synthesized", "answer": text, "provider": f"anthropic ({model})"}
+                    return done(text, "anthropic", model, _anthropic_sources(blocks) if web else [])
 
                 if chosen == "openai" and cfg["openai"]["key"]:
                     # The GPT-6 models are documented on the Responses API (as the primer uses it).
@@ -658,15 +744,18 @@ async def synthesize_answer_optional(
 
                     openai_key = cfg["openai"]["key"]
                     model = model_for("openai")
+                    oa_body: dict[str, Any] = {
+                        "model": model,
+                        "instructions": sys_prompt,
+                        "input": user_prompt,
+                        "max_output_tokens": max_tokens,
+                    }
+                    if web:
+                        oa_body["tools"] = [{"type": "web_search"}]
                     r = await client.post(
                         "https://api.openai.com/v1/responses",
                         headers={"Authorization": f"Bearer {openai_key}"},
-                        json={
-                            "model": model,
-                            "instructions": sys_prompt,
-                            "input": user_prompt,
-                            "max_output_tokens": max_tokens,
-                        },
+                        json=oa_body,
                     )
                     if r.status_code >= 400:
                         errors.append(f"openai ({model}): {_err_msg(r)}")
@@ -677,7 +766,7 @@ async def synthesize_answer_optional(
                         why = (data.get("incomplete_details") or {}).get("reason") or data.get("status")
                         errors.append(f"openai ({model}): no answer ({why})")
                         continue
-                    return {"mode": "synthesized", "answer": text, "provider": f"openai ({model})"}
+                    return done(text, "openai", model, _openai_sources(data) if web else [])
 
                 if chosen == "gemini" and cfg["gemini"]["key"]:
                     gemini_key = cfg["gemini"]["key"]
@@ -686,16 +775,19 @@ async def synthesize_answer_optional(
                     # not, since a Flash answer would not be what you asked for.
                     fallback = [] if req_model or primary == GEMINI_BUSY_FALLBACK else [GEMINI_BUSY_FALLBACK]
                     candidates = [primary] + fallback
+                    gm_body: dict[str, Any] = {
+                        "systemInstruction": {"parts": [{"text": sys_prompt}]},
+                        "contents": [{"parts": [{"text": user_prompt}]}],
+                        "generationConfig": {"maxOutputTokens": max_tokens},
+                    }
+                    if web:
+                        gm_body["tools"] = [{"google_search": {}}]
                     last_err = ""
                     for model in candidates:
                         r = await client.post(
                             f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
                             headers={"x-goog-api-key": gemini_key, "Content-Type": "application/json"},
-                            json={
-                                "systemInstruction": {"parts": [{"text": sys_prompt}]},
-                                "contents": [{"parts": [{"text": user_prompt}]}],
-                                "generationConfig": {"maxOutputTokens": max_tokens},
-                            },
+                            json=gm_body,
                         )
                         if r.status_code >= 400:
                             last_err = f"gemini ({model}): {_err_msg(r)}"
@@ -708,12 +800,13 @@ async def synthesize_answer_optional(
                         if not text.strip():
                             last_err = f"gemini ({model}): no answer ({cand.get('finishReason')})"
                             break
-                        return {"mode": "synthesized", "answer": text, "provider": f"gemini ({model})"}
+                        return done(text, "gemini", model, _gemini_sources(cand) if web else [])
                     if last_err:
                         errors.append(last_err)
                         continue
 
                 if chosen == "ollama" and cfg["ollama"]["key"]:
+                    # A local model has no web search: it answers from the paper even with web on.
                     ollama_url = cfg["ollama"]["key"]
                     model = model_for("ollama")
                     payload: dict[str, Any] = {
@@ -731,8 +824,7 @@ async def synthesize_answer_optional(
                     if r.status_code >= 400:
                         errors.append(f"ollama ({model}): {_err_msg(r)}")
                         continue
-                    text = r.json()["message"]["content"]
-                    return {"mode": "synthesized", "answer": text, "provider": f"ollama ({model})"}
+                    return done(r.json()["message"]["content"], "ollama", model)
             except Exception as e:
                 errors.append(f"{chosen}: {str(e)[:200]}")
 
@@ -741,4 +833,5 @@ async def synthesize_answer_optional(
         "answer": None,
         "provider": order[0] if order else None,
         "error": " | ".join(errors) if errors else None,
+        "sources": [],
     }

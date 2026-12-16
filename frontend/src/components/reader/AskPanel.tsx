@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react'
-import { AlertTriangle, Check, Copy, Loader2, NotebookPen, Sparkles, X } from 'lucide-react'
+import { AlertTriangle, Check, Copy, Globe, Loader2, NotebookPen, Sparkles, X } from 'lucide-react'
 import { api } from '../../api'
 import { AskStatus, PaperAskResponse } from '../../types'
 import { MarkdownView } from '../MarkdownView'
@@ -19,6 +19,7 @@ interface Props {
 }
 
 const PROVIDER_LS_KEY = 'rf-ask-provider'
+const WEB_LS_KEY = 'rf-ask-web'
 const PROVIDER_NAMES: Record<string, string> = {
   openai: 'OpenAI',
   anthropic: 'Anthropic',
@@ -46,6 +47,14 @@ export const AskPanel: React.FC<Props> = ({
       return 'auto'
     }
   })
+  // Off unless turned on: with it, the model may also search the web (billed per search).
+  const [web, setWeb] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(WEB_LS_KEY) === '1'
+    } catch {
+      return false
+    }
+  })
   const [loading, setLoading] = useState(false)
   const [result, setResult] = useState<PaperAskResponse | null>(null)
   const [copiedPrompt, setCopiedPrompt] = useState(false)
@@ -71,6 +80,12 @@ export const AskPanel: React.FC<Props> = ({
     } catch {}
   }, [providerChoice])
 
+  useEffect(() => {
+    try {
+      localStorage.setItem(WEB_LS_KEY, web ? '1' : '0')
+    } catch {}
+  }, [web])
+
   const configuredProviders = (askStatus?.providers || []).filter((p) => p.configured)
   // A provider without a key is listed once, by name.
   const unconfiguredProviders = (askStatus?.providers || []).filter((p) => !p.configured && p.default !== false)
@@ -94,12 +109,15 @@ export const AskPanel: React.FC<Props> = ({
     if (providerChoice === 'handoff') return null
     if (providerChoice === 'auto') {
       return askStatus?.has_provider && askStatus.provider
-        ? { name: nameOf({ id: askStatus.provider }), model: askStatus.model || '' }
+        ? { id: askStatus.provider, name: nameOf({ id: askStatus.provider }), model: askStatus.model || '' }
         : null
     }
     const found = configuredProviders.find((p) => p.id === providerChoice)
-    return found ? { name: nameOf(found), model: found.model } : null
+    return found ? { id: found.provider || found.id, name: nameOf(found), model: found.model } : null
   })()
+  // Web search needs a cloud model: Ollama and the $0 handoff answer from the paper only.
+  const webAvailable = !!effectiveProvider && effectiveProvider.id !== 'ollama'
+  const webOn = web && webAvailable
 
   useEffect(() => {
     setResult(null)
@@ -141,6 +159,7 @@ export const AskPanel: React.FC<Props> = ({
         figure: focusContext?.figure ?? null,
         provider: providerChoice === 'handoff' ? 'auto' : providerChoice,
         mode: opts?.handoffOnly || providerChoice === 'handoff' ? 'handoff' : 'auto',
+        web: webOn,
       })
       setResult(res)
     } finally {
@@ -173,7 +192,8 @@ export const AskPanel: React.FC<Props> = ({
 
   const saveAnswerToNotes = async () => {
     if (!onAppendNotes || !result?.answer) return
-    const block = `### Q: ${result.question}\n${result.answer}`
+    const sources = (result.sources || []).map((s) => `- [${s.title || s.url}](${s.url})`).join('\n')
+    const block = `### Q: ${result.question}\n${result.answer}${sources ? `\n\nWeb sources:\n${sources}` : ''}`
     await onAppendNotes(block)
     setSavedNote(true)
     setTimeout(() => setSavedNote(false), 2000)
@@ -201,6 +221,25 @@ export const AskPanel: React.FC<Props> = ({
               {s.label}
             </button>
           ))}
+          {/* Web is not a fourth scope: it adds to whichever scope is picked. */}
+          <span className="w-px self-stretch my-1 bg-stone-700" aria-hidden="true" />
+          <button
+            type="button"
+            onClick={() => setWeb((w) => !w)}
+            disabled={!webAvailable}
+            aria-pressed={webOn}
+            title={
+              webAvailable
+                ? 'Let the model search the web for what the paper does not cover. Each search is billed on top of tokens.'
+                : 'Web search needs a cloud model (OpenAI, Anthropic or Gemini).'
+            }
+            className={`px-2.5 py-1 rounded-md text-[11px] font-medium inline-flex items-center gap-1 transition disabled:opacity-40 ${
+              webOn ? 'bg-sky-700 text-white' : 'text-stone-400 hover:text-stone-200'
+            }`}
+          >
+            <Globe className="w-3 h-3" />
+            Web
+          </button>
         </div>
 
         {scope === 'range' && (
@@ -297,7 +336,7 @@ export const AskPanel: React.FC<Props> = ({
               <strong className="text-stone-300">
                 {effectiveProvider.name} ({effectiveProvider.model})
               </strong>{' '}
-              on click.
+              on click{webOn ? ', and lets it search the web' : ''}.
             </span>
           ) : (
             <span>$0 local handoff mode — no remote API call.</span>
@@ -376,7 +415,10 @@ export const AskPanel: React.FC<Props> = ({
       {result && result.answer && (
         <div className="rounded-lg bg-stone-900 border border-stone-800 p-3 space-y-2.5">
           <div className="flex items-center justify-between gap-2 text-[10px] font-mono text-indigo-300">
-            <span>{result.provider}</span>
+            <span>
+              {result.provider}
+              {result.web ? ' · web' : ''}
+            </span>
             <span>{result.included_pages?.length ? `${result.included_pages.length}p sent` : 'notes'}</span>
           </div>
 
@@ -390,6 +432,24 @@ export const AskPanel: React.FC<Props> = ({
           <div className="text-stone-100 prose-invert text-xs leading-relaxed">
             <MarkdownView content={result.answer} />
           </div>
+
+          {result.sources && result.sources.length > 0 && (
+            <div className="border-t border-stone-800 pt-2 space-y-1">
+              <div className="text-[10px] font-semibold text-sky-300 flex items-center gap-1">
+                <Globe className="w-3 h-3" />
+                Web sources
+              </div>
+              <ol className="list-decimal pl-4 space-y-0.5 text-[11px] text-stone-300">
+                {result.sources.map((s) => (
+                  <li key={s.url} className="break-words">
+                    <a href={s.url} target="_blank" rel="noopener noreferrer" className="text-sky-300 hover:text-sky-200 underline">
+                      {s.title || s.url}
+                    </a>
+                  </li>
+                ))}
+              </ol>
+            </div>
+          )}
 
           {onAppendNotes && (
             <button
