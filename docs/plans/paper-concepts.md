@@ -76,9 +76,11 @@ like the collection "+ New…" field.
 - **Typing: the bank.** The same search the Concepts page uses (names, aliases, descriptions, and
   meaning), up to 8 rows with paper counts. A row says why it matched when the name alone does not
   show it: "alias: UQ" or "similar meaning".
-- **Last row: Create concept "…"**, shown when no concept has exactly that name or alias. If the
-  typed text is an exact name or alias, that concept is the first row and Enter picks it, so the
-  same concept cannot be created twice by retyping it.
+- **First row: Create concept "…"**, highlighted so Enter creates it, with the matching concepts
+  below it; shown when no concept has exactly that name or alias. If the typed text is an exact
+  name or alias, there is no Create row: that concept is the first row and Enter picks it, so the
+  same concept cannot be created twice by retyping it. (Create was the last row at first; it moved
+  to the top so that naming a new concept is one keystroke.)
 - A concept you create starts with a name only. The daily deep-read run already writes descriptions
   for concepts that have none (`rf concept-queue`), and the weekly hygiene check flags it if it
   duplicates an existing concept.

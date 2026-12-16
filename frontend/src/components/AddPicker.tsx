@@ -21,7 +21,7 @@ export interface PickerItem {
 
 export interface PickerList {
   items: PickerItem[]
-  /** Offer "Create …" for this text as the last row. */
+  /** Offer "Create …" for this text (the last row, or the first with `createFirst`). */
   create?: string | null
   /** A small heading above the items, e.g. "Suggested". */
   header?: string
@@ -42,6 +42,8 @@ interface Props {
   reloadKey?: unknown
   createLabel?: (name: string) => string
   createHint?: string
+  /** List "Create …" first, highlighted, so Enter creates; the matches follow. */
+  createFirst?: boolean
   /** Throw to show an error; the box closes after a pick that succeeds. */
   onPick: (pick: { item: PickerItem } | { create: string }) => Promise<void>
   /** Keep the "+ Add" button closed while something else is busy. */
@@ -62,6 +64,7 @@ export const AddPicker: React.FC<Props> = ({
   reloadKey,
   createLabel = (name) => `Create “${name}”`,
   createHint,
+  createFirst = false,
   onPick,
   disabled,
 }) => {
@@ -100,10 +103,10 @@ export const AddPicker: React.FC<Props> = ({
     }
   }, [open, query, reloadKey])
 
-  const rows: Row[] = [
-    ...(list?.items || []).map((item) => ({ kind: 'item' as const, item })),
-    ...(list?.create ? [{ kind: 'create' as const, name: list.create }] : []),
-  ]
+  const itemRows: Row[] = (list?.items || []).map((item) => ({ kind: 'item' as const, item }))
+  const createRows: Row[] = list?.create ? [{ kind: 'create' as const, name: list.create }] : []
+  const rows: Row[] = createFirst ? [...createRows, ...itemRows] : [...itemRows, ...createRows]
+  const firstItem = rows.findIndex((r) => r.kind === 'item')
   const stale = loadedFor !== query.trim()
   const current = rows[active]
 
@@ -207,34 +210,41 @@ export const AddPicker: React.FC<Props> = ({
             )
           ) : (
             <>
-              {list?.header && (
-                <li className="px-3 pt-1 pb-1.5 text-[11px] uppercase tracking-wider text-stone-400">{list.header}</li>
-              )}
               {rows.map((row, i) => (
-                <li
-                  key={row.kind === 'item' ? row.item.key : `create:${row.name}`}
-                  id={`${listId}-${i}`}
-                  role="option"
-                  aria-selected={i === active}
-                  tabIndex={-1}
-                  onMouseDown={(e) => e.preventDefault()}
-                  onMouseEnter={() => setActive(i)}
-                  onClick={() => pick(row)}
-                  className={`px-3 py-1.5 text-xs cursor-pointer ${i === active ? 'bg-indigo-50' : ''} ${
-                    row.kind === 'create' ? 'border-t border-stone-100 mt-1 pt-2' : ''
-                  }`}
-                >
-                  {row.kind === 'item' ? (
-                    <>
-                      <div className="font-medium text-stone-800">{row.item.label}</div>
-                      {row.item.meta && <div className="text-[11px] text-stone-400">{row.item.meta}</div>}
-                    </>
-                  ) : (
-                    <span className="text-stone-700 inline-flex items-center gap-1">
-                      <Plus size={12} /> {createLabel(row.name)}
-                    </span>
+                <React.Fragment key={row.kind === 'item' ? row.item.key : `create:${row.name}`}>
+                  {i === firstItem && list?.header && (
+                    <li className="px-3 pt-1 pb-1.5 text-[11px] uppercase tracking-wider text-stone-400">{list.header}</li>
                   )}
-                </li>
+                  <li
+                    id={`${listId}-${i}`}
+                    role="option"
+                    aria-selected={i === active}
+                    tabIndex={-1}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onMouseEnter={() => setActive(i)}
+                    onClick={() => pick(row)}
+                    className={`px-3 py-1.5 text-xs cursor-pointer ${i === active ? 'bg-indigo-50' : ''} ${
+                      row.kind !== 'create'
+                        ? ''
+                        : !createFirst
+                          ? 'border-t border-stone-100 mt-1 pt-2'
+                          : rows.length > 1
+                            ? 'border-b border-stone-100 mb-1 pb-2'
+                            : ''
+                    }`}
+                  >
+                    {row.kind === 'item' ? (
+                      <>
+                        <div className="font-medium text-stone-800">{row.item.label}</div>
+                        {row.item.meta && <div className="text-[11px] text-stone-400">{row.item.meta}</div>}
+                      </>
+                    ) : (
+                      <span className="text-stone-700 inline-flex items-center gap-1">
+                        <Plus size={12} /> {createLabel(row.name)}
+                      </span>
+                    )}
+                  </li>
+                </React.Fragment>
               ))}
             </>
           )}

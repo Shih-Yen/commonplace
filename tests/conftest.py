@@ -38,6 +38,9 @@ for _var in (
     "GEMINI_API_KEY",
     "OLLAMA_URL",
     "RF_ASK_PROVIDER",
+    "RF_OPENAI_STRONG_MODEL",
+    "RF_ANTHROPIC_STRONG_MODEL",
+    "RF_GEMINI_STRONG_MODEL",
 ):
     os.environ.pop(_var, None)
 

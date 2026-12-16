@@ -72,17 +72,24 @@ export const AskPanel: React.FC<Props> = ({
   }, [providerChoice])
 
   const configuredProviders = (askStatus?.providers || []).filter((p) => p.configured)
-  const unconfiguredProviders = (askStatus?.providers || []).filter((p) => !p.configured)
+  const fastProviders = configuredProviders.filter((p) => !p.strong)
+  const strongProviders = configuredProviders.filter((p) => p.strong)
+  // A provider without a key is listed once, under its default model.
+  const unconfiguredProviders = (askStatus?.providers || []).filter((p) => !p.configured && !p.strong)
+  const nameOf = (p: { id: string; provider?: string }) => {
+    const id = p.provider || p.id
+    return PROVIDER_NAMES[id] || id
+  }
 
   const effectiveProvider = (() => {
     if (providerChoice === 'handoff') return null
     if (providerChoice === 'auto') {
       return askStatus?.has_provider && askStatus.provider
-        ? { id: askStatus.provider, model: askStatus.model || '' }
+        ? { name: nameOf({ id: askStatus.provider }), model: askStatus.model || '', strong: false }
         : null
     }
     const found = configuredProviders.find((p) => p.id === providerChoice)
-    return found ? { id: found.id, model: found.model } : null
+    return found ? { name: nameOf(found), model: found.model, strong: !!found.strong } : null
   })()
 
   useEffect(() => {
@@ -255,15 +262,28 @@ export const AskPanel: React.FC<Props> = ({
                 ? `Auto — ${PROVIDER_NAMES[askStatus.provider] || askStatus.provider} (${askStatus.model})`
                 : 'Auto — $0 Local Handoff'}
             </option>
-            {configuredProviders.map((p) => (
-              <option key={p.id} value={p.id}>
-                {PROVIDER_NAMES[p.id] || p.id} ({p.model})
-              </option>
-            ))}
+            {fastProviders.length > 0 && (
+              <optgroup label="Fast">
+                {fastProviders.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {nameOf(p)} ({p.model})
+                  </option>
+                ))}
+              </optgroup>
+            )}
+            {strongProviders.length > 0 && (
+              <optgroup label="Stronger: slower, costs more">
+                {strongProviders.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {nameOf(p)} ({p.model})
+                  </option>
+                ))}
+              </optgroup>
+            )}
             <option value="handoff">$0 Local Handoff (no API call)</option>
             {unconfiguredProviders.map((p) => (
               <option key={p.id} value={p.id} disabled>
-                {PROVIDER_NAMES[p.id] || p.id} — add key in .env
+                {nameOf(p)} — add key in .env
               </option>
             ))}
           </select>
@@ -274,9 +294,9 @@ export const AskPanel: React.FC<Props> = ({
             <span>
               Sends {scope === 'notes' ? 'paper notes' : scope === 'range' ? `pages ${pageStart}–${pageEnd}` : 'full PDF'} to{' '}
               <strong className="text-stone-300">
-                {effectiveProvider.id} ({effectiveProvider.model})
+                {effectiveProvider.name} ({effectiveProvider.model})
               </strong>{' '}
-              on click.
+              on click.{effectiveProvider.strong && ' An answer can take a minute or two.'}
             </span>
           ) : (
             <span>$0 local handoff mode — no remote API call.</span>

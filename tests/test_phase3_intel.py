@@ -251,7 +251,7 @@ def test_ask_paper_handoff_budget_cache_and_page_check(
             captured_payloads.append(kwargs.get("json") or {})
             return httpx.Response(
                 200,
-                json={"content": [{"text": "Empirical coverage is 94.8% [p. 1], see also [p. 99]."}]},
+                json={"content": [{"type": "text", "text": "Empirical coverage is 94.8% [p. 1], see also [p. 99]."}]},
                 request=httpx.Request("POST", url),
             )
 
