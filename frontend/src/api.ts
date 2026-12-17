@@ -1,4 +1,5 @@
 import type {
+  AskHistory,
   ConceptUpkeep,
   KeyFigureRef,
   KeyFiguresState,
@@ -155,6 +156,19 @@ export const api = {
       compaction?: Record<string, unknown> | null
     },
   ) => req<any>(`/api/papers/${encodeURIComponent(slug)}/ask`, { method: 'POST', body: JSON.stringify(body) }),
+  askHistory: (slug: string) => req<AskHistory>(`/api/papers/${encodeURIComponent(slug)}/ask/history`),
+  updateAskExchange: (slug: string, id: number, body: { pinned?: boolean; discarded?: boolean }) =>
+    req<AskHistory>(`/api/papers/${encodeURIComponent(slug)}/ask/history/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    }),
+  newAskChat: (slug: string) =>
+    req<AskHistory>(`/api/papers/${encodeURIComponent(slug)}/ask/new-chat`, { method: 'POST' }),
+  undoNewAskChat: (slug: string, undo: { cleared: number[]; kept: number[] }) =>
+    req<AskHistory>(`/api/papers/${encodeURIComponent(slug)}/ask/new-chat/undo`, {
+      method: 'POST',
+      body: JSON.stringify(undo),
+    }),
   extResolve: (body: { page: any; ids: any; pdf_candidates?: string[] }) =>
     req<any>('/api/ext/v1/resolve', { method: 'POST', body: JSON.stringify(body) }),
   extImport: (body: {

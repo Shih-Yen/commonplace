@@ -64,6 +64,7 @@ from backend.db.concepts import (
 from backend.ingest.concept_upkeep import overview_status, run_hygiene, upkeep_status
 from backend.db.embeddings import embed_single_concept, embed_single_paper, embed_single_survey, embed_single_topic
 from backend.db.schema import get_conn, init_db, sync_concept_fts, sync_paper_fts, sync_survey_fts
+from backend.db import ask_history
 from backend.db.search import search_concepts, search_papers
 from backend.db.paper_concepts import add_concept_to_paper, concept_options, paper_concepts, unlink_paper_concept
 from backend.db.paper_labels import (
@@ -869,6 +870,7 @@ def get_paper(slug: str) -> dict[str, Any]:
             "retraction_status": r["retraction_status"],
             "retraction_checked_at": r["retraction_checked_at"],
             "pdfs": pdfs,
+            "pinned_qa": ask_history.pinned_qa(conn, pid),
             "figures": json.loads(r["figures_json"] or "[]"),
             "confidence": r["confidence"],
             "confidence_reason": r["confidence_reason"],
@@ -2173,7 +2175,30 @@ async def ask_paper(slug: str, req: PaperAskReq) -> dict[str, Any]:
         # Only `[p. N]` cites are checked against the pages sent; web statements cite their sources.
         unverifiable = find_unverifiable_pages(ans or "", allowed) if ans else []
 
+        # Keep the answered question with the paper, so the conversation outlives the reader.
+        exchange = None
+        if synth["mode"] == "synthesized" and ans:
+            exchange = ask_history.save_exchange(
+                conn,
+                paper["id"],
+                question,
+                ans,
+                {
+                    "provider": synth.get("provider"),
+                    "web": req.web,
+                    "sources": synth.get("sources") or [],
+                    "included_pages": included_pages,
+                    "unverifiable_pages": unverifiable,
+                    "compacted": bool(synth.get("compacted")),
+                    "history_dropped": synth.get("history_dropped") or 0,
+                    "pdf_id": prow["id"] if prow else None,
+                    "scope": "notes" if req.notes_only else ("range" if req.pages else "all"),
+                },
+                synth.get("compaction"),
+            )
+
         return {
+            "exchange": exchange,
             "question": question,
             "mode": synth["mode"],
             "provider": synth.get("provider"),
@@ -2190,6 +2215,79 @@ async def ask_paper(slug: str, req: PaperAskReq) -> dict[str, Any]:
             "unverifiable_pages": unverifiable,
             "handoff_prompt": handoff_prompt,
         }
+    finally:
+        conn.close()
+
+
+def _paper_id_or_404(conn: Any, slug: str) -> int:
+    row = conn.execute("SELECT id FROM papers WHERE slug = ?", (slug,)).fetchone()
+    if not row:
+        raise HTTPException(404, "Paper not found")
+    return row["id"]
+
+
+def _reindex_paper(conn: Any, pid: int) -> None:
+    """Pinned Q&As are searched with the paper's notes."""
+    sync_paper_fts(conn, pid)
+    embed_single_paper(conn, pid)
+    conn.commit()
+
+
+@app.get("/api/papers/{slug}/ask/history")
+def get_ask_history(slug: str) -> dict[str, Any]:
+    """The paper's Ask conversation, its pinned Q&As from earlier chats, and the compaction state."""
+    conn = get_conn()
+    try:
+        pid = _paper_id_or_404(conn, slug)
+        ask_history.purge_discarded(conn)  # past their Undo
+        return ask_history.history(conn, pid)
+    finally:
+        conn.close()
+
+
+class AskExchangeUpdate(BaseModel):
+    pinned: bool | None = None
+    discarded: bool | None = None
+
+
+@app.patch("/api/papers/{slug}/ask/history/{exchange_id}")
+def update_ask_exchange(slug: str, exchange_id: int, body: AskExchangeUpdate) -> dict[str, Any]:
+    """Pin, unpin, discard or restore (Undo) one Q&A. Returns the history as it now stands."""
+    conn = get_conn()
+    try:
+        pid = _paper_id_or_404(conn, slug)
+        if not ask_history.update_exchange(conn, pid, exchange_id, pinned=body.pinned, discarded=body.discarded):
+            raise HTTPException(404, "Q&A not found")
+        _reindex_paper(conn, pid)
+        return ask_history.history(conn, pid)
+    finally:
+        conn.close()
+
+
+@app.post("/api/papers/{slug}/ask/new-chat")
+def new_ask_chat(slug: str) -> dict[str, Any]:
+    """Start over: unpinned Q&As are cleared, pinned ones stay. Returns the ids for Undo."""
+    conn = get_conn()
+    try:
+        pid = _paper_id_or_404(conn, slug)
+        undo = ask_history.new_chat(conn, pid)
+        return {**ask_history.history(conn, pid), "undo": undo}
+    finally:
+        conn.close()
+
+
+class AskNewChatUndo(BaseModel):
+    cleared: list[int] = []
+    kept: list[int] = []
+
+
+@app.post("/api/papers/{slug}/ask/new-chat/undo")
+def undo_new_ask_chat(slug: str, body: AskNewChatUndo) -> dict[str, Any]:
+    conn = get_conn()
+    try:
+        pid = _paper_id_or_404(conn, slug)
+        ask_history.undo_new_chat(conn, pid, body.cleared, body.kept)
+        return ask_history.history(conn, pid)
     finally:
         conn.close()
 

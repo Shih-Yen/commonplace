@@ -5,6 +5,7 @@ All notable changes to Commonplace. Versions follow [Semantic Versioning](https:
 ## [Unreleased]
 
 ### Added
+- **Ask keeps its conversations, with Pin and Discard.** Every answered question in the reader's Ask is saved with the paper, so the conversation survives switching side tabs, closing the reader and coming back later. Each Q&A has **Pin** and **Discard**; **New chat** clears unpinned ones and moves pinned ones to **Pinned** (shown, not sent with new questions); Discard, Unpin and New chat offer **Undo**. Pinned Q&As appear on the paper page under **Pinned Q&A** and are indexed for search with your notes. Nothing new is sent to a model.
 - **Personal Notes show formatted.** On the paper page, notes render as Markdown (tables, math, clickable `[[paper]]` and `[[concepts/…]]` links), and **Edit** or a double-click opens the source in a box that grows with it; **Save Notes** or Cmd/Ctrl+Enter saves, **Cancel** drops the changes. Empty notes open in the editor. Stored and indexed as before.
 - **A paper's labels in three rows: Topics, Collections, Concepts.** They sit under the paper's details and always show, even when empty.
 - **Topics you can open, add and remove.** In the *Topics* row, a topic or plan opens Search & Library filtered to it; **×** removes it from this paper after a confirmation, and agents will not add it back to that paper; **+ Add** lists active topics and plans with their descriptions.

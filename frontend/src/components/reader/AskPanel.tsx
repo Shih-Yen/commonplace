@@ -1,7 +1,22 @@
-import React, { useEffect, useState } from 'react'
-import { AlertTriangle, Check, ChevronDown, ChevronRight, Copy, Globe, Loader2, NotebookPen, RotateCcw, Sparkles, X } from 'lucide-react'
+import React, { useEffect, useRef, useState } from 'react'
+import {
+  AlertTriangle,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  Copy,
+  Globe,
+  Loader2,
+  NotebookPen,
+  Pin,
+  PinOff,
+  RotateCcw,
+  Sparkles,
+  Trash2,
+  X,
+} from 'lucide-react'
 import { api } from '../../api'
-import { AskStatus, PaperAskResponse } from '../../types'
+import { AskExchange, AskHistory, AskStatus, PaperAskResponse } from '../../types'
 import { MarkdownView } from '../MarkdownView'
 
 export interface AskFocusContext {
@@ -57,12 +72,19 @@ export const AskPanel: React.FC<Props> = ({
   })
   const [loading, setLoading] = useState(false)
   const [result, setResult] = useState<PaperAskResponse | null>(null)
-  // The conversation so far (answered exchanges, oldest first); each new question sends it along.
-  const [thread, setThread] = useState<PaperAskResponse[]>([])
+  // The conversation so far (oldest first), kept with the paper; each new question sends it along.
+  const [thread, setThread] = useState<AskExchange[]>([])
+  // Pinned Q&As from earlier chats (newest first): shown, not sent.
+  const [pinnedEarlier, setPinnedEarlier] = useState<AskExchange[]>([])
   const [compaction, setCompaction] = useState<Record<string, unknown> | null>(null)
-  const [openOlder, setOpenOlder] = useState<Set<number>>(new Set())
+  // Folded/unfolded exchanges, by id (the latest answer is always open).
+  const [openIds, setOpenIds] = useState<Set<number>>(new Set())
   const [copiedPrompt, setCopiedPrompt] = useState(false)
   const [savedNote, setSavedNote] = useState<number | null>(null)
+  const [busyId, setBusyId] = useState<number | null>(null)
+  // The last Discard, Unpin or New chat can be undone for a few seconds.
+  const [undo, setUndo] = useState<{ label: string; run: () => Promise<AskHistory> } | null>(null)
+  const undoTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   useEffect(() => {
     api
@@ -123,17 +145,103 @@ export const AskPanel: React.FC<Props> = ({
   const webAvailable = !!effectiveProvider && effectiveProvider.id !== 'ollama'
   const webOn = web && webAvailable
 
-  const newChat = () => {
-    setResult(null)
-    setThread([])
-    setCompaction(null)
-    setOpenOlder(new Set())
-    setSavedNote(null)
+  const applyHistory = (h: AskHistory) => {
+    setThread(h.chat)
+    setPinnedEarlier(h.pinned)
+    setCompaction(h.compaction ?? null)
   }
 
+  const offerUndo = (label: string, run: () => Promise<AskHistory>) => {
+    if (undoTimer.current) clearTimeout(undoTimer.current)
+    setUndo({ label, run })
+    undoTimer.current = setTimeout(() => setUndo(null), 8000)
+  }
+
+  const runUndo = async () => {
+    if (!undo) return
+    const run = undo.run
+    setUndo(null)
+    if (undoTimer.current) clearTimeout(undoTimer.current)
+    try {
+      applyHistory(await run())
+    } catch {
+      applyHistory(await api.askHistory(paperSlug)) // too late to undo: show what is saved
+    }
+  }
+
+  // The conversation is kept with the paper: load it when the reader opens (or moves to another paper).
   useEffect(() => {
-    newChat()
-  }, [paperSlug, pdfId])
+    let cancelled = false
+    setResult(null)
+    setThread([])
+    setPinnedEarlier([])
+    setCompaction(null)
+    setOpenIds(new Set())
+    setSavedNote(null)
+    setUndo(null)
+    api
+      .askHistory(paperSlug)
+      .then((h) => !cancelled && applyHistory(h))
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [paperSlug])
+
+  useEffect(
+    () => () => {
+      if (undoTimer.current) clearTimeout(undoTimer.current)
+    },
+    [],
+  )
+
+  const newChat = async () => {
+    const h = await api.newAskChat(paperSlug)
+    applyHistory(h)
+    setResult(null)
+    setOpenIds(new Set())
+    const cleared = h.undo?.cleared.length || 0
+    if (h.undo && (cleared || h.undo.kept.length)) {
+      const undoData = h.undo
+      offerUndo(
+        cleared ? `Cleared ${cleared} question${cleared === 1 ? '' : 's'}` : 'New chat started',
+        () => api.undoNewAskChat(paperSlug, undoData),
+      )
+    }
+  }
+
+  const setPinned = async (ex: AskExchange, pinned: boolean) => {
+    setBusyId(ex.id)
+    try {
+      applyHistory(await api.updateAskExchange(paperSlug, ex.id, { pinned }))
+      // Unpinning a Q&A from an earlier chat removes it: offer Undo.
+      if (!pinned && !ex.in_chat) {
+        offerUndo('Unpinned and removed', () =>
+          api.updateAskExchange(paperSlug, ex.id, { pinned: true, discarded: false }),
+        )
+      }
+    } finally {
+      setBusyId(null)
+    }
+  }
+
+  const discard = async (ex: AskExchange) => {
+    setBusyId(ex.id)
+    try {
+      applyHistory(await api.updateAskExchange(paperSlug, ex.id, { discarded: true }))
+      offerUndo('Discarded', () => api.updateAskExchange(paperSlug, ex.id, { discarded: false }))
+    } finally {
+      setBusyId(null)
+    }
+  }
+
+  const toggleOpen = (id: number) =>
+    setOpenIds((s) => {
+      const n = new Set(s)
+      if (n.has(id)) n.delete(id)
+      else n.add(id)
+      return n
+    })
 
   const historyPayload = () => thread.map((e) => ({ question: e.question, answer: e.answer || '' }))
 
@@ -177,10 +285,12 @@ export const AskPanel: React.FC<Props> = ({
         compaction,
       })
       setResult(res)
-      if (res.mode === 'synthesized' && res.answer) {
-        setThread((t) => [...t, res])
+      if (res.mode === 'synthesized' && res.answer && res.exchange) {
+        const saved = res.exchange
+        setThread((t) => [...t, saved])
         setCompaction(res.compaction ?? null)
         setQuestion('')
+        setUndo(null) // a New chat cannot be undone once the next question is asked
       }
     } finally {
       setLoading(false)
@@ -211,16 +321,16 @@ export const AskPanel: React.FC<Props> = ({
     }
   }
 
-  const saveAnswerToNotes = async (ex: PaperAskResponse, idx: number) => {
+  const saveAnswerToNotes = async (ex: AskExchange) => {
     if (!onAppendNotes || !ex.answer) return
     const sources = (ex.sources || []).map((s) => `- [${s.title || s.url}](${s.url})`).join('\n')
     const block = `### Q: ${ex.question}\n${ex.answer}${sources ? `\n\nWeb sources:\n${sources}` : ''}`
     await onAppendNotes(block)
-    setSavedNote(idx)
-    setTimeout(() => setSavedNote((v) => (v === idx ? null : v)), 2000)
+    setSavedNote(ex.id)
+    setTimeout(() => setSavedNote((v) => (v === ex.id ? null : v)), 2000)
   }
 
-  const renderExchange = (ex: PaperAskResponse, idx: number) => (
+  const renderExchange = (ex: AskExchange) => (
     <div className="space-y-2.5">
       <div className="flex items-center justify-between gap-2 text-[10px] font-mono text-indigo-300">
         <span>
@@ -269,15 +379,81 @@ export const AskPanel: React.FC<Props> = ({
 
       {onAppendNotes && (
         <button
-          onClick={() => saveAnswerToNotes(ex, idx)}
+          onClick={() => saveAnswerToNotes(ex)}
           className="w-full py-1.5 px-2.5 rounded bg-stone-800 hover:bg-stone-700 text-stone-200 inline-flex items-center justify-center gap-1.5 text-[11px]"
         >
-          {savedNote === idx ? <Check className="w-3 h-3 text-emerald-400" /> : <NotebookPen className="w-3 h-3" />}
-          {savedNote === idx ? 'Appended to Personal Notes' : 'Save Answer to Personal Notes'}
+          {savedNote === ex.id ? <Check className="w-3 h-3 text-emerald-400" /> : <NotebookPen className="w-3 h-3" />}
+          {savedNote === ex.id ? 'Appended to Personal Notes' : 'Save Answer to Personal Notes'}
         </button>
       )}
     </div>
   )
+
+  // One Q&A: the question (click to fold), Pin and Discard, then the answer when open.
+  const renderCard = (ex: AskExchange, latest: boolean) => {
+    const open = latest || openIds.has(ex.id)
+    const busy = busyId === ex.id
+    return (
+      <div
+        key={ex.id}
+        className={`rounded-lg border p-3 space-y-2 ${ex.is_pinned ? 'bg-stone-900 border-amber-800/60' : 'bg-stone-900 border-stone-800'}`}
+      >
+        <div className="flex items-start gap-1.5">
+          <button
+            type="button"
+            onClick={() => !latest && toggleOpen(ex.id)}
+            className={`flex-1 min-w-0 text-left text-[11px] font-medium text-stone-200 flex items-start gap-1 ${latest ? 'cursor-default' : 'hover:text-white'}`}
+          >
+            {!latest &&
+              (open ? (
+                <ChevronDown className="w-3 h-3 mt-0.5 shrink-0" />
+              ) : (
+                <ChevronRight className="w-3 h-3 mt-0.5 shrink-0" />
+              ))}
+            <span>Q: {ex.question}</span>
+          </button>
+          {ex.in_chat ? (
+            <>
+              <button
+                type="button"
+                onClick={() => setPinned(ex, !ex.is_pinned)}
+                disabled={busy}
+                aria-pressed={ex.is_pinned}
+                title={
+                  ex.is_pinned
+                    ? 'Unpin'
+                    : 'Pin: keep it after New chat, show it on the paper page and include it in search'
+                }
+                className={`p-0.5 rounded disabled:opacity-40 ${ex.is_pinned ? 'text-amber-400 hover:text-amber-300' : 'text-stone-500 hover:text-stone-200'}`}
+              >
+                <Pin className="w-3 h-3" fill={ex.is_pinned ? 'currentColor' : 'none'} />
+              </button>
+              <button
+                type="button"
+                onClick={() => discard(ex)}
+                disabled={busy || loading}
+                title="Discard: delete this Q&A; it is no longer sent with follow-ups"
+                className="p-0.5 rounded text-stone-500 hover:text-red-300 disabled:opacity-40"
+              >
+                <Trash2 className="w-3 h-3" />
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setPinned(ex, false)}
+              disabled={busy}
+              title="Unpin: removes this Q&A (it is not in the current conversation)"
+              className="p-0.5 rounded text-amber-400 hover:text-red-300 disabled:opacity-40"
+            >
+              <PinOff className="w-3 h-3" />
+            </button>
+          )}
+        </div>
+        {open && renderExchange(ex)}
+      </div>
+    )
+  }
 
   return (
     <div className="h-full flex flex-col p-3 gap-2.5 overflow-y-auto text-xs">
@@ -493,6 +669,26 @@ export const AskPanel: React.FC<Props> = ({
         </div>
       )}
 
+      {undo && (
+        <div className="rounded-lg bg-stone-800 border border-stone-700 px-2.5 py-1.5 flex items-center justify-between text-[11px] text-stone-200">
+          <span>{undo.label}</span>
+          <button onClick={runUndo} className="font-semibold text-indigo-300 hover:text-indigo-200">
+            Undo
+          </button>
+        </div>
+      )}
+
+      {pinnedEarlier.length > 0 && (
+        <div className="space-y-1.5">
+          <div className="flex items-center gap-1 text-[10px] text-amber-300/90">
+            <Pin className="w-3 h-3" fill="currentColor" />
+            Pinned · {pinnedEarlier.length}
+            <span className="text-stone-500">· from earlier chats, not sent with questions</span>
+          </div>
+          {pinnedEarlier.map((ex) => renderCard(ex, false))}
+        </div>
+      )}
+
       {thread.length > 0 && (
         <div className="space-y-2">
           <div className="flex items-center justify-between text-[10px] text-stone-400">
@@ -503,46 +699,14 @@ export const AskPanel: React.FC<Props> = ({
               onClick={newChat}
               disabled={loading}
               className="inline-flex items-center gap-1 text-stone-400 hover:text-stone-200 disabled:opacity-40"
-              title="Start over: the next question is sent without the earlier ones"
+              title="Start over: unpinned questions are cleared; pinned ones move to Pinned"
             >
               <RotateCcw className="w-3 h-3" />
               New chat
             </button>
           </div>
           {/* Newest first: the latest answer sits right under the question box; earlier ones fold. */}
-          {thread
-            .map((ex, idx) => ({ ex, idx }))
-            .reverse()
-            .map(({ ex, idx }) => {
-              const latest = idx === thread.length - 1
-              const open = latest || openOlder.has(idx)
-              return (
-                <div key={idx} className="rounded-lg bg-stone-900 border border-stone-800 p-3 space-y-2">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      !latest &&
-                      setOpenOlder((s) => {
-                        const n = new Set(s)
-                        if (n.has(idx)) n.delete(idx)
-                        else n.add(idx)
-                        return n
-                      })
-                    }
-                    className={`w-full text-left text-[11px] font-medium text-stone-200 flex items-start gap-1 ${latest ? 'cursor-default' : 'hover:text-white'}`}
-                  >
-                    {!latest &&
-                      (open ? (
-                        <ChevronDown className="w-3 h-3 mt-0.5 shrink-0" />
-                      ) : (
-                        <ChevronRight className="w-3 h-3 mt-0.5 shrink-0" />
-                      ))}
-                    <span>Q: {ex.question}</span>
-                  </button>
-                  {open && renderExchange(ex, idx)}
-                </div>
-              )
-            })}
+          {[...thread].reverse().map((ex, i) => renderCard(ex, i === 0))}
         </div>
       )}
 

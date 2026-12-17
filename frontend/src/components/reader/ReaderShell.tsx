@@ -167,6 +167,12 @@ export const ReaderShell: React.FC<ReaderProps> = ({
     return saved === 'outline' || saved === 'figures' || saved === 'refs' || saved === 'ask' ? saved : 'highlights'
   })
   const [panelWidth, setPanelWidth] = useState(() => clampWidth(Number(lsGet(LS.panelWidth)) || PANEL_DEFAULT))
+  // Once opened, Ask stays mounted (hidden) while another tab shows, so a question in flight,
+  // a draft and the conversation survive a look at Highlights or Figures.
+  const [askMounted, setAskMounted] = useState(() => panelTab === 'ask')
+  useEffect(() => {
+    if (panelTab === 'ask') setAskMounted(true)
+  }, [panelTab])
   const [dragging, setDragging] = useState(false)
   const [outline, setOutline] = useState<OutlineItem[] | null>(null)
   const [selection, setSelection] = useState<ViewerSelection | null>(null)
@@ -952,15 +958,17 @@ export const ReaderShell: React.FC<ReaderProps> = ({
                     }}
                   />
                 )}
-                {panelTab === 'ask' && (
-                  <AskPanel
-                    paperSlug={paperSlug}
-                    pdfId={activePdf.id}
-                    currentPage={currentPage}
-                    focusContext={askFocus}
-                    onClearFocus={() => setAskFocus(null)}
-                    onAppendNotes={onAppendNotes}
-                  />
+                {(askMounted || panelTab === 'ask') && (
+                  <div className={panelTab === 'ask' ? 'h-full' : 'hidden'}>
+                    <AskPanel
+                      paperSlug={paperSlug}
+                      pdfId={activePdf.id}
+                      currentPage={currentPage}
+                      focusContext={askFocus}
+                      onClearFocus={() => setAskFocus(null)}
+                      onAppendNotes={onAppendNotes}
+                    />
+                  </div>
                 )}
               </div>
             </aside>
