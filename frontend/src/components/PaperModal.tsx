@@ -63,6 +63,9 @@ export const PaperModal: React.FC<Props> = ({
   const [loading, setLoading] = useState(false)
   const [notes, setNotes] = useState('')
   const [savingNotes, setSavingNotes] = useState(false)
+  // Notes show formatted (Markdown) unless being edited; empty notes open straight in the editor.
+  const [editingNotes, setEditingNotes] = useState(false)
+  const notesBoxRef = useRef<HTMLTextAreaElement | null>(null)
   const [copiedBib, setCopiedBib] = useState(false)
   const [deepReadPromptState, setDeepReadPromptState] = useState<'idle' | 'copied' | 'error'>('idle')
   const [deepReadPrompt, setDeepReadPrompt] = useState<string | null>(null)
@@ -103,6 +106,7 @@ export const PaperModal: React.FC<Props> = ({
       .then(([p, cols, tops, plans]) => {
         setPaper(p)
         setNotes(p.user_notes || '')
+        setEditingNotes(!(p.user_notes || '').trim())
         setConfDraft((p.confidence || 'medium').toLowerCase())
         setConfReasonDraft(p.confidence_reason || '')
         setAllCollections(cols)
@@ -174,10 +178,24 @@ export const PaperModal: React.FC<Props> = ({
     setSavingNotes(true)
     try {
       await patch({ user_notes: notes })
+      if (notes.trim()) setEditingNotes(false)
     } finally {
       setSavingNotes(false)
     }
   }
+
+  const cancelNotesEdit = () => {
+    setNotes(paper?.user_notes || '')
+    setEditingNotes(false)
+  }
+
+  // The editor grows with the notes (up to a cap, then it scrolls).
+  useEffect(() => {
+    const el = notesBoxRef.current
+    if (!el || !editingNotes) return
+    el.style.height = 'auto'
+    el.style.height = `${Math.min(Math.max(el.scrollHeight, 72), 560)}px`
+  }, [notes, editingNotes])
 
   const handlePdfUpload = async (files: FileList | File[], replacePdfId?: number) => {
     if (!paper) return
@@ -273,10 +291,13 @@ export const PaperModal: React.FC<Props> = ({
   }
 
   const appendBlockToNotes = async (block: string) => {
+    const hadUnsavedEdits = notesRef.current !== (paper?.user_notes || '')
     const merged = appendToNotes(notesRef.current, block)
     notesRef.current = merged
     setNotes(merged)
     await patch({ user_notes: merged })
+    // Show the result formatted, unless it landed in the middle of an edit.
+    if (!hadUnsavedEdits) setEditingNotes(false)
   }
 
   const appendAnnotationsToNotes = async (pdf: PaperPdfAttachment) => {
@@ -1369,21 +1390,60 @@ export const PaperModal: React.FC<Props> = ({
                 <h2 className="text-xs font-semibold uppercase tracking-wider text-amber-900">
                   Personal Notes & Marginalia
                 </h2>
-                <button
-                  onClick={handleSaveNotes}
-                  disabled={savingNotes}
-                  className="text-xs px-2.5 py-1 rounded bg-amber-600 hover:bg-amber-700 text-white font-medium disabled:opacity-50"
-                >
-                  {savingNotes ? 'Saving...' : 'Save Notes'}
-                </button>
+                {editingNotes ? (
+                  <div className="flex items-center gap-2">
+                    {(paper.user_notes || '').trim() && (
+                      <button
+                        onClick={cancelNotesEdit}
+                        disabled={savingNotes}
+                        className="text-xs px-2 py-1 rounded text-amber-900 hover:bg-amber-100 disabled:opacity-50"
+                      >
+                        Cancel
+                      </button>
+                    )}
+                    <button
+                      onClick={handleSaveNotes}
+                      disabled={savingNotes}
+                      title="Save (Cmd/Ctrl+Enter)"
+                      className="text-xs px-2.5 py-1 rounded bg-amber-600 hover:bg-amber-700 text-white font-medium disabled:opacity-50"
+                    >
+                      {savingNotes ? 'Saving...' : 'Save Notes'}
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    onClick={() => setEditingNotes(true)}
+                    title="Edit the Markdown (or double-click the notes)"
+                    className="text-xs px-2.5 py-1 rounded border border-amber-300 text-amber-900 hover:bg-amber-100 font-medium"
+                  >
+                    Edit
+                  </button>
+                )}
               </div>
-              <textarea
-                value={notes}
-                onChange={(e) => setNotes(e.target.value)}
-                rows={3}
-                placeholder="Add your own critique, grant-relevance notes, or follow-up ideas (indexed for hybrid search)..."
-                className="w-full rounded-lg border border-amber-200 bg-white p-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-amber-400"
-              />
+              {editingNotes ? (
+                <textarea
+                  ref={notesBoxRef}
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+                      e.preventDefault()
+                      handleSaveNotes()
+                    }
+                  }}
+                  rows={3}
+                  autoFocus={!!(paper.user_notes || '').trim()}
+                  placeholder="Add your own critique, grant-relevance notes, or follow-up ideas. Markdown works, including [[paper-slug]] and [[concepts/slug]] links (indexed for hybrid search)..."
+                  className="w-full rounded-lg border border-amber-200 bg-white p-2.5 text-sm font-mono leading-relaxed resize-y focus:outline-none focus:ring-2 focus:ring-amber-400"
+                />
+              ) : (
+                <div
+                  onDoubleClick={() => setEditingNotes(true)}
+                  className="rounded-lg border border-amber-200 bg-white px-3 py-2 text-sm max-h-[560px] overflow-y-auto"
+                >
+                  <MarkdownView content={notes} onOpenPaper={onOpenPaper} onOpenConcept={onOpenConcept} />
+                </div>
+              )}
             </div>
 
             {/* Full Body / Deep-Read Content */}

@@ -5,6 +5,7 @@ All notable changes to Commonplace. Versions follow [Semantic Versioning](https:
 ## [Unreleased]
 
 ### Added
+- **Personal Notes show formatted.** On the paper page, notes render as Markdown (tables, math, clickable `[[paper]]` and `[[concepts/…]]` links), and **Edit** or a double-click opens the source in a box that grows with it; **Save Notes** or Cmd/Ctrl+Enter saves, **Cancel** drops the changes. Empty notes open in the editor. Stored and indexed as before.
 - **A paper's labels in three rows: Topics, Collections, Concepts.** They sit under the paper's details and always show, even when empty.
 - **Topics you can open, add and remove.** In the *Topics* row, a topic or plan opens Search & Library filtered to it; **×** removes it from this paper after a confirmation, and agents will not add it back to that paper; **+ Add** lists active topics and plans with their descriptions.
 - **Collections → Manage** on the paper page renames, recolors, deletes or **hides** collections. A hidden collection (say *Cite in Grant*) leaves the paper page's *Collections* row, except on papers already in it, and stays in Search & Library. The same eye button is in the sidebar's **Manage**.
