@@ -4,6 +4,10 @@ All notable changes to Commonplace. Versions follow [Semantic Versioning](https:
 
 ## [Unreleased]
 
+## [1.3.0] — 2026-12-16
+
+A paper's page is now yours to curate: Topics, Collections and Concepts rows you can add to and prune (agents respect what you remove), hidden concepts and collections, Back navigation, and Personal Notes that show formatted. The reader's Ask grows into a research conversation: a menu of mid-tier models, a Web toggle, follow-up questions with OpenAI's built-in compaction, and conversations kept with each paper, with Pin, Discard and a Pinned Q&A list on the paper page.
+
 ### Added
 - **Ask keeps its conversations, with Pin and Discard.** Every answered question in the reader's Ask is saved with the paper, so the conversation survives switching side tabs, closing the reader and coming back later. Each Q&A has **Pin** and **Discard**; **New chat** clears unpinned ones and moves pinned ones to **Pinned** (shown, not sent with new questions); Discard, Unpin and New chat offer **Undo**. Pinned Q&As appear on the paper page under **Pinned Q&A** and are indexed for search with your notes. Nothing new is sent to a model.
 - **Personal Notes show formatted.** On the paper page, notes render as Markdown (tables, math, clickable `[[paper]]` and `[[concepts/…]]` links), and **Edit** or a double-click opens the source in a box that grows with it; **Save Notes** or Cmd/Ctrl+Enter saves, **Cancel** drops the changes. Empty notes open in the editor. Stored and indexed as before.
@@ -125,6 +129,7 @@ Initial public release of Commonplace: structured editorial briefings, 3-tier cr
 
 > Earlier `v2.x` tags belong to the private *Research Feed* history before the public restart at 1.0.0 and are not part of this changelog.
 
+[1.3.0]: https://github.com/Shih-Yen/commonplace/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/Shih-Yen/commonplace/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/Shih-Yen/commonplace/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/Shih-Yen/commonplace/releases/tag/v1.0.0
