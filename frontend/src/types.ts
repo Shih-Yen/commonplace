@@ -135,6 +135,35 @@ export interface AskStatus {
   providers?: AskProviderOption[]
 }
 
+/** One answered question in the reader's Ask, kept with its paper until discarded. */
+export interface AskExchange {
+  id: number
+  question: string
+  answer: string
+  provider?: string | null
+  web?: boolean
+  sources?: { url: string; title: string }[]
+  included_pages: number[]
+  unverifiable_pages?: number[]
+  compacted?: boolean
+  history_dropped?: number
+  pdf_id?: number | null
+  scope?: string
+  is_pinned: boolean
+  /** Part of the current conversation (sent with follow-ups). */
+  in_chat: boolean
+  created_at: string
+}
+
+export interface AskHistory {
+  /** The current conversation, oldest first. */
+  chat: AskExchange[]
+  /** Pinned Q&As from earlier chats, newest first. */
+  pinned: AskExchange[]
+  compaction: Record<string, unknown> | null
+  undo?: { cleared: number[]; kept: number[] }
+}
+
 export interface PaperAskResponse {
   question: string
   mode: 'synthesized' | 'handoff' | 'too_long'
@@ -156,6 +185,8 @@ export interface PaperAskResponse {
   history_dropped?: number
   compaction?: Record<string, unknown> | null
   compacted?: boolean
+  /** The answered question as saved with the paper. */
+  exchange?: AskExchange | null
 }
 
 export interface PaperPdfAttachment {
@@ -182,6 +213,8 @@ export interface PaperDetail extends PaperSummary {
   abstract: string
   pdfs?: PaperPdfAttachment[]
   pinned_pi_topics?: { slug: string; name: string; researcher_id?: number; researcher_name?: string }[]
+  /** Q&As pinned in the reader's Ask, newest first. */
+  pinned_qa?: AskExchange[]
   key_claims: string[]
   methods: string
   results: string

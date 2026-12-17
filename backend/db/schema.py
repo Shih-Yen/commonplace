@@ -459,6 +459,24 @@ CREATE TABLE IF NOT EXISTS app_meta (
     value TEXT DEFAULT ''
 );
 
+-- The reader's Ask: each answered question, kept with its paper until discarded. `in_chat` marks the
+-- current conversation (sent with follow-ups); New chat clears unpinned ones and keeps pinned ones.
+-- Pinned Q&As show on the paper page and are indexed with its notes.
+CREATE TABLE IF NOT EXISTS paper_ask_exchanges (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    paper_id INTEGER NOT NULL REFERENCES papers(id) ON DELETE CASCADE,
+    question TEXT NOT NULL,
+    answer TEXT NOT NULL,
+    meta_json TEXT DEFAULT '{}',
+    compaction_json TEXT DEFAULT '',
+    is_pinned INTEGER DEFAULT 0,
+    in_chat INTEGER DEFAULT 1,
+    is_discarded INTEGER DEFAULT 0,
+    discarded_at TEXT,
+    created_at TEXT DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_paper_ask_exchanges_paper ON paper_ask_exchanges(paper_id, in_chat);
+
 -- FTS5 virtual tables (standalone; synchronized via Python helpers)
 CREATE VIRTUAL TABLE IF NOT EXISTS papers_fts USING fts5(
     paper_id UNINDEXED,
@@ -674,7 +692,15 @@ def sync_paper_fts(conn: sqlite3.Connection, paper_id: int) -> None:
         (paper_id,),
     ).fetchall()
     ann_blob = "\n".join(r[0] for r in ann_rows if r[0])
-    notes_combined = "\n".join(x for x in (row["user_notes"] or "", ann_blob) if x)
+    try:
+        qa_rows = conn.execute(
+            "SELECT question, answer FROM paper_ask_exchanges WHERE paper_id = ? AND is_pinned = 1 AND is_discarded = 0 ORDER BY id",
+            (paper_id,),
+        ).fetchall()
+    except sqlite3.OperationalError:  # a database that predates Ask history
+        qa_rows = []
+    qa_blob = "\n".join(f"Q: {q['question']}\nA: {q['answer']}" for q in qa_rows)
+    notes_combined = "\n".join(x for x in (row["user_notes"] or "", ann_blob, qa_blob) if x)
     conn.execute(
         """
         INSERT INTO papers_fts (

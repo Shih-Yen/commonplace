@@ -43,7 +43,23 @@ def text_hash(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
 
 
-def paper_embed_text(row: sqlite3.Row) -> str:
+def pinned_questions(conn: sqlite3.Connection, paper_ids: list[int] | None = None) -> dict[int, list[str]]:
+    """Questions of each paper's pinned Ask Q&As (oldest first), for its embedding text."""
+    sql = "SELECT paper_id, question FROM paper_ask_exchanges WHERE is_pinned = 1 AND is_discarded = 0"
+    args: tuple = ()
+    if paper_ids is not None:
+        sql += f" AND paper_id IN ({','.join('?' * len(paper_ids))})"
+        args = tuple(paper_ids)
+    out: dict[int, list[str]] = {}
+    try:
+        for r in conn.execute(sql + " ORDER BY id", args).fetchall():
+            out.setdefault(r[0], []).append(r[1])
+    except sqlite3.OperationalError:  # a database that predates Ask history
+        return {}
+    return out
+
+
+def paper_embed_text(row: sqlite3.Row, pinned: list[str] | None = None) -> str:
     claims = " ".join(json.loads(row["key_claims_json"] or "[]")[:6])
     tags = ", ".join(json.loads(row["tags_json"] or "[]"))
     datasets = ", ".join(json.loads(row["datasets_json"] or "[]"))
@@ -57,6 +73,7 @@ def paper_embed_text(row: sqlite3.Row) -> str:
         f"Claims: {claims[:900]}" if claims else "",
         f"Datasets: {datasets}" if datasets else "",
         f"Tags: {tags}" if tags else "",
+        f"Pinned questions: {' | '.join(pinned)[:600]}" if pinned else "",
         f"Notes: {row['user_notes']}" if row["user_notes"] else "",
     ]
     return "\n".join(p for p in parts if p).strip()[:3200]
@@ -151,7 +168,8 @@ def embed_single_paper(conn: sqlite3.Connection, paper_id: int) -> int:
     row = conn.execute("SELECT * FROM papers WHERE id = ?", (paper_id,)).fetchone()
     if not row:
         return 0
-    return _upsert_batch(conn, "paper", "main", [(row["id"], paper_embed_text(row))])
+    pinned = pinned_questions(conn, [paper_id]).get(paper_id)
+    return _upsert_batch(conn, "paper", "main", [(row["id"], paper_embed_text(row, pinned))])
 
 
 def embed_single_concept(conn: sqlite3.Connection, concept_id: int) -> int:
@@ -177,8 +195,9 @@ def embed_single_survey(conn: sqlite3.Connection, survey_id: int) -> int:
 
 def sync_all_embeddings(conn: sqlite3.Connection, batch_size: int = 64) -> dict[str, int]:
     papers = conn.execute("SELECT * FROM papers").fetchall()
+    pinned = pinned_questions(conn)
     n_p = _upsert_batch(
-        conn, "paper", "main", [(r["id"], paper_embed_text(r)) for r in papers], batch_size=batch_size
+        conn, "paper", "main", [(r["id"], paper_embed_text(r, pinned.get(r["id"]))) for r in papers], batch_size=batch_size
     )
 
     concepts = conn.execute("SELECT * FROM concepts").fetchall()

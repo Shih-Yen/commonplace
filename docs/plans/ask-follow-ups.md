@@ -2,7 +2,10 @@
 
 ## Now
 
-The reader's Ask keeps a conversation per open paper. Each question is sent as: the paper
+The reader's Ask keeps a conversation per paper, saved in `paper_ask_exchanges` (see
+`backend/db/ask_history.py`): it survives closing the reader, and **Pin**, **Discard** and **New
+chat** curate it. Only the current conversation (`in_chat`) is sent; pinned Q&As from earlier chats
+are shown, not sent, and are indexed for search with the paper's notes. Each question is sent as: the paper
 context (notes plus page-tagged text, verbatim and first, so providers can cache it), then the
 earlier exchanges (question and answer text, oldest first), then the new question.
 
@@ -11,9 +14,10 @@ the answer reserve):
 
 - **OpenAI**: server-side compaction on the Responses API
   (`context_management: [{"type": "compaction", "compact_threshold": <budget>}]`, `store: false`).
-  A compaction item in the reply is kept by the browser with the model and how many exchanges it
-  covers, and sent back first in the next request, followed by the paper in full and the
-  exchanges since. It is used only with the model that made it. If the request is refused for
+  A compaction item in the reply is saved with that exchange, with the model and how many
+  exchanges it covers, and sent back first in the next request, followed by the paper in full and
+  the exchanges since. Discarding an exchange that a saved item covers drops that item, so the
+  discarded text cannot come back inside a summary. It is used only with the model that made it. If the request is refused for
   compaction, Ask retries once without it, leaving out the oldest exchanges.
 - **Anthropic, Gemini, Ollama**: the oldest exchanges are left out until the request fits, and the
   answer says how many.

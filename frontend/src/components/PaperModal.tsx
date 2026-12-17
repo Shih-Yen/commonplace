@@ -7,6 +7,8 @@ import {
   BookOpen,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
   Code2,
   Copy,
   Download,
@@ -66,6 +68,9 @@ export const PaperModal: React.FC<Props> = ({
   // Notes show formatted (Markdown) unless being edited; empty notes open straight in the editor.
   const [editingNotes, setEditingNotes] = useState(false)
   const notesBoxRef = useRef<HTMLTextAreaElement | null>(null)
+  // Pinned Q&A from the reader's Ask: folded to one line until opened.
+  const [showPinnedQa, setShowPinnedQa] = useState(false)
+  const [openQaId, setOpenQaId] = useState<number | null>(null)
   const [copiedBib, setCopiedBib] = useState(false)
   const [deepReadPromptState, setDeepReadPromptState] = useState<'idle' | 'copied' | 'error'>('idle')
   const [deepReadPrompt, setDeepReadPrompt] = useState<string | null>(null)
@@ -107,6 +112,8 @@ export const PaperModal: React.FC<Props> = ({
         setPaper(p)
         setNotes(p.user_notes || '')
         setEditingNotes(!(p.user_notes || '').trim())
+        setShowPinnedQa(false)
+        setOpenQaId(null)
         setConfDraft((p.confidence || 'medium').toLowerCase())
         setConfReasonDraft(p.confidence_reason || '')
         setAllCollections(cols)
@@ -1447,6 +1454,72 @@ export const PaperModal: React.FC<Props> = ({
               )}
             </div>
 
+            {/* Pinned Q&A (pinned in the reader's Ask) */}
+            {paper.pinned_qa && paper.pinned_qa.length > 0 && (
+              <div className="border border-stone-200 rounded-xl">
+                <button
+                  type="button"
+                  onClick={() => setShowPinnedQa((v) => !v)}
+                  aria-expanded={showPinnedQa}
+                  className="w-full flex items-center gap-1.5 px-4 py-2.5 text-xs font-semibold uppercase tracking-wider text-stone-600 hover:text-stone-900"
+                >
+                  {showPinnedQa ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
+                  <Pin className="w-3 h-3" />
+                  Pinned Q&amp;A · {paper.pinned_qa.length}
+                  <span className="ml-auto normal-case tracking-normal font-normal text-stone-400">
+                    pinned in the reader&apos;s Ask
+                  </span>
+                </button>
+                {showPinnedQa && (
+                  <ul className="border-t border-stone-200 divide-y divide-stone-100">
+                    {paper.pinned_qa.map((qa) => {
+                      const open = openQaId === qa.id
+                      return (
+                        <li key={qa.id} className="px-4 py-2">
+                          <button
+                            type="button"
+                            onClick={() => setOpenQaId(open ? null : qa.id)}
+                            aria-expanded={open}
+                            className="w-full text-left text-sm font-medium text-stone-800 hover:text-indigo-700 flex items-start gap-1.5"
+                          >
+                            {open ? (
+                              <ChevronDown className="w-3.5 h-3.5 mt-0.5 shrink-0" />
+                            ) : (
+                              <ChevronRight className="w-3.5 h-3.5 mt-0.5 shrink-0" />
+                            )}
+                            <span>{qa.question}</span>
+                          </button>
+                          {open && (
+                            <div className="mt-2 pl-5 text-sm space-y-2">
+                              <MarkdownView content={qa.answer} onOpenPaper={onOpenPaper} onOpenConcept={onOpenConcept} />
+                              {qa.sources && qa.sources.length > 0 && (
+                                <ol className="list-decimal pl-4 text-xs text-stone-500 space-y-0.5">
+                                  {qa.sources.map((src) => (
+                                    <li key={src.url} className="break-words">
+                                      <a href={src.url} target="_blank" rel="noopener noreferrer" className="underline hover:text-stone-800">
+                                        {src.title || src.url}
+                                      </a>
+                                    </li>
+                                  ))}
+                                </ol>
+                              )}
+                              <div className="text-[11px] text-stone-400">
+                                {qa.provider}
+                                {qa.web ? ' · web' : ''}
+                                {qa.created_at
+                                  ? ` · ${new Date(qa.created_at.replace(' ', 'T') + 'Z').toLocaleDateString()}`
+                                  : ''}
+                              </div>
+                            </div>
+                          )}
+                        </li>
+                      )
+                    })}
+                  </ul>
+                )}
+              </div>
+            )}
+
             {/* Full Body / Deep-Read Content */}
             <div className="border-t border-stone-200 pt-5">
               <MarkdownView
@@ -1465,7 +1538,14 @@ export const PaperModal: React.FC<Props> = ({
           paperTitle={paper.title}
           pdfs={paper.pdfs}
           initialPdfId={readerPdfId}
-          onClose={() => setReaderPdfId(null)}
+          onClose={() => {
+            setReaderPdfId(null)
+            // Pins made in the reader's Ask show here once it closes.
+            api
+              .paper(paper.slug)
+              .then(setPaper)
+              .catch(() => {})
+          }}
           onSaved={async () => {
             const fresh = await api.paper(paper.slug)
             setPaper(fresh)
