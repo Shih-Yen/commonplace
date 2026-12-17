@@ -402,4 +402,15 @@ The paper page's *Topics*, *Collections* and *Concepts* rows. All local-only; no
 | `paper_topic_removals (paper_id, topic_id)`, `paper_plan_removals (paper_id, plan_id)` | The same for topics and plans (`backend/db/paper_labels.py` `link_paper_topic`, `link_paper_plan`) |
 | `collections.is_hidden` | `1` = not offered on the paper page's *Collections* row (still listed in Search & Library) |
 | `concepts.is_hidden` | `1` = hidden by the user everywhere except the Concepts page's *hidden* filter; links kept, agent links refused (`backend/db/paper_concepts.py` `is_hidden`) |
+| `paper_ask_exchanges` | Each answered question in the reader's Ask (§10): `question`, `answer`, `meta_json`, `compaction_json`, `is_pinned`, `in_chat`, `is_discarded`, `discarded_at`. Deleted with its paper. |
+
+## 10. Reader Ask: models, Web, follow-ups and history (v1.3.0)
+
+All local routes; the only remote call is the model request of `POST /api/papers/{slug}/ask` when a provider key is set. None sets `is_read`.
+
+- `POST /api/papers/{slug}/ask` also takes `"web": true` (the model may search the web; not Ollama or the handoff), `"history": [{"question", "answer"}]` (the current conversation, oldest first) and `"compaction"` (the state the last answer returned, sent back unchanged). `provider` may name a model, e.g. `openai:gpt-6.2-sol`. The reply adds `web`, `sources` (`[{"url", "title"}]`), `history_used`, `history_dropped`, `compaction`, `compacted` and `exchange`: the answered question as saved (`mode` `synthesized` only).
+- `GET /api/papers/{slug}/ask/history` — `{"chat": [...], "pinned": [...], "compaction"}`: the current conversation (oldest first), pinned Q&As from earlier chats (newest first; shown, not sent) and the compaction state the next question sends back. Deletes Q&As discarded more than 2 minutes ago.
+- `PATCH /api/papers/{slug}/ask/history/{id}` — `{"pinned"?, "discarded"?}`; returns the history. Unpinning a Q&A outside the conversation discards it. Discarding a Q&A clears any saved compaction state that covered it. Pinned Q&As are indexed with the paper's notes (`papers_fts.user_notes`) and their questions join its embedding text.
+- `POST /api/papers/{slug}/ask/new-chat` — discards unpinned Q&As of the conversation and moves pinned ones out of it; returns the history plus `undo: {"cleared", "kept"}`. `POST /api/papers/{slug}/ask/new-chat/undo` with that `undo` restores them unless a question was asked since.
+- `GET /api/papers/{slug}` returns `pinned_qa` (newest first).
 
