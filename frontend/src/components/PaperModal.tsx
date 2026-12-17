@@ -163,6 +163,15 @@ export const PaperModal: React.FC<Props> = ({
     }
   }, [queuedSlug])
 
+  // The editor grows with the notes (up to a cap, then it scrolls).
+  // Every hook stays above the early return below, or opening a paper crashes the app.
+  useEffect(() => {
+    const el = notesBoxRef.current
+    if (!el || !editingNotes) return
+    el.style.height = 'auto'
+    el.style.height = `${Math.min(Math.max(el.scrollHeight, 72), 560)}px`
+  }, [notes, editingNotes])
+
   if (!slug) return null
 
   const patch = async (fields: Record<string, any>) => {
@@ -188,14 +197,6 @@ export const PaperModal: React.FC<Props> = ({
     setNotes(paper?.user_notes || '')
     setEditingNotes(false)
   }
-
-  // The editor grows with the notes (up to a cap, then it scrolls).
-  useEffect(() => {
-    const el = notesBoxRef.current
-    if (!el || !editingNotes) return
-    el.style.height = 'auto'
-    el.style.height = `${Math.min(Math.max(el.scrollHeight, 72), 560)}px`
-  }, [notes, editingNotes])
 
   const handlePdfUpload = async (files: FileList | File[], replacePdfId?: number) => {
     if (!paper) return
